@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient, SURVEY_API } from "../services/api";
 import { savePendingFields } from "../services/autosave";
-import { Survey, QUESTION_TYPES } from "../types/survey";
+import { Survey } from "../types/survey";
+import { parseQuestions } from "../lib/questionImport";
 import styles from "./BulkQuestionImporter.module.css";
 export default function BulkQuestionImporter({
   surveyId,
@@ -22,43 +23,7 @@ export default function BulkQuestionImporter({
   const [error, setError] = useState("");
   const parsed = useMemo(() => {
     try {
-      if (!input.trim()) return { questions: [], error: "" };
-      let questions: any[];
-      if (input.trim().startsWith("[")) {
-        const value = JSON.parse(input);
-        if (!Array.isArray(value)) throw Error(t("jsonArray"));
-        questions = value;
-      } else
-        questions = input
-          .split(/\r?\n/)
-          .map((v) =>
-            v.trim().replace(/^(?:[-*•]\s+|[0-9۰-۹٠-٩]+[.)،:]\s*)/, ""),
-          )
-          .filter(Boolean)
-          .map((question_text) => ({
-            question_text,
-            question_type: "text",
-            is_required: false,
-            options: [],
-            validation_rules: {},
-          }));
-      if (questions.length < 1 || questions.length > 100)
-        throw Error(t("limit"));
-      const types = new Set(QUESTION_TYPES);
-      questions = questions.map((q, index) => {
-        if (
-          !q ||
-          typeof q !== "object" ||
-          typeof q.question_text !== "string" ||
-          !q.question_text.trim()
-        )
-          throw Error(t("invalidQuestion", { number: index + 1 }));
-        const question_type = q.question_type || "text";
-        if (!types.has(question_type))
-          throw Error(t("invalidType", { number: index + 1 }));
-        return { ...q, question_text: q.question_text.trim(), question_type };
-      });
-      return { questions, error: "" };
+      return { questions: parseQuestions(input, t), error: "" };
     } catch (e) {
       return {
         questions: [],
@@ -100,6 +65,28 @@ export default function BulkQuestionImporter({
           placeholder={t("pasteExample")}
         />
       </label>
+      <label>
+        {t("jsonFile")}
+        <input type="file" accept=".json,application/json" disabled={disabled || busy}
+          onChange={async event => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            setBusy(true);
+            setError("");
+            setInput("");
+            try {
+              if (file.size > 2 * 1024 * 1024) throw Error();
+              const content = await file.text();
+              if (!/^[\[{]/.test(content.trim())) throw Error();
+              setInput(content);
+            } catch {
+              setError(t("jsonFileError"));
+            } finally {
+              setBusy(false);
+            }
+          }} />
+      </label>
       <details>
         <summary>{t("jsonHelp")}</summary>
         <pre>
@@ -112,8 +99,8 @@ export default function BulkQuestionImporter({
                 validation_rules: { min: 0, max: 10 },
               },
               {
-                question_text: t("sampleChoice"),
-                question_type: "single_choice",
+                question: t("sampleChoice"),
+                type: "single_choice",
                 options: [t("optionOne"), t("optionTwo")],
               },
             ],
@@ -131,7 +118,7 @@ export default function BulkQuestionImporter({
             {parsed.questions.map((q, i) => (
               <li key={i}>
                 <span>{q.question_text}</span>
-                <small>{typeLabel(`type_${q.question_type}`)}</small>
+                <small>{typeLabel(`type_${q.question_type}`)} {q.options.join(" · ")}</small>
               </li>
             ))}
           </ol>
