@@ -1,4 +1,17 @@
 {
+  "flow": {
+    "title": "Test survey paths",
+    "help": "Save your rules first. Try sample answers here without recording a response. Select a question to edit it.",
+    "reset": "Clear answers",
+    "visible": "Shown",
+    "page": "Page condition failed",
+    "condition": "Display condition failed",
+    "skipped": "Skipped by a jump",
+    "ended": "After completion",
+    "rule": "Rule {{number}}",
+    "end": "Finish",
+    "invalid": "Fix missing or out-of-order reference"
+  },
   "loading": "Loading…",
   "back": "Back",
   "surveys": "Surveys",

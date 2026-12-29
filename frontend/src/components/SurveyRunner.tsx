@@ -3,68 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Survey, Question, QUESTION_CAPABILITIES } from "../types/survey";
 import { apiClient, SURVEY_API } from "../services/api";
 import QuestionContent from "./QuestionContent";
+import { activeQuestions, present } from "../lib/logic";
+export { activeQuestions, isVisible } from "../lib/logic";
 type Answers = Record<string, any>;
-function present(v: any) {
-  return (
-    v !== undefined &&
-    v !== null &&
-    v !== "" &&
-    (!Array.isArray(v) || v.length > 0) &&
-    (typeof v !== "object" || Array.isArray(v) || Object.keys(v).length > 0)
-  );
-}
-export function isVisible(q: Question, answers: Answers) {
-  const rule = q.validation_rules?.display_if;
-  if (!rule) return true;
-  const value = answers[rule.question];
-  switch (rule.operator) {
-    case "answered":
-      return present(value);
-    case "equals":
-      return value === rule.value;
-    case "not_equals":
-      return value !== rule.value;
-    case "contains":
-      return Array.isArray(value)
-        ? value.includes(rule.value)
-        : typeof value === "string" &&
-            typeof rule.value === "string" &&
-            value.includes(rule.value);
-    case "greater_than":
-      return present(value) && Number(value) > Number(rule.value);
-    case "less_than":
-      return present(value) && Number(value) < Number(rule.value);
-    default:
-      return false;
-  }
-}
-export function activeQuestions(survey: Survey, answers: Answers) {
-  const all = survey.sections.flatMap((s) => s.questions);
-  const result: Question[] = [];
-  const reachableAnswers: Answers = {};
-  for (let i = 0; i < all.length; i++) {
-    const q = all[i];
-    if (!isVisible(q, reachableAnswers)) continue;
-    result.push(q);
-    const answer = answers[q.id];
-    reachableAnswers[q.id] = answer;
-    const destination =
-      typeof answer === "object"
-        ? undefined
-        : q.validation_rules?.jump_to?.[
-            typeof answer === "boolean"
-              ? answer
-                ? "true"
-                : "false"
-              : String(answer)
-          ];
-    if (destination) {
-      const next = all.findIndex((item) => item.id === destination);
-      if (next > i) i = next - 1;
-    }
-  }
-  return result;
-}
 function validate(
   q: Question,
   value: any,

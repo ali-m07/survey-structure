@@ -1,4 +1,17 @@
 {
+  "flow": {
+    "title": "Simuler le parcours",
+    "help": "Enregistrez les règles puis simulez des réponses sans les enregistrer. Sélectionnez une question pour la modifier.",
+    "reset": "Effacer les réponses",
+    "visible": "Affichée",
+    "page": "Condition de page non remplie",
+    "condition": "Condition non remplie",
+    "skipped": "Ignorée par un saut",
+    "ended": "Après la fin",
+    "rule": "Règle {{number}}",
+    "end": "Fin",
+    "invalid": "Corriger la référence absente ou mal placée"
+  },
   "loading": "Chargement…",
   "back": "Retour",
   "surveys": "Questionnaires",

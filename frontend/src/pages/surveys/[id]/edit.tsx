@@ -1,3 +1,5 @@
+import LogicConditions from "../../../components/LogicConditions";
+import FlowInspector from "../../../components/FlowInspector";
 import BulkQuestionImporter from "../../../components/BulkQuestionImporter";
 import QuestionAnswerPreview from "../../../components/QuestionAnswerPreview";
 import GoalSurveyComposer from "../../../components/GoalSurveyComposer";
@@ -268,6 +270,10 @@ export default function Builder() {
                   }
                 }}
               />
+              <FlowInspector key={survey.id} survey={survey} select={q => action(async () => {
+                setSelectedSection(q.section);
+                setSelectedQuestion(q.id);
+              })} />
             </div>
             <aside className={styles.toolbox}>
               <h2>{t("studio.addType")}</h2>
@@ -1020,15 +1026,6 @@ function questionDefaults(
           : {};
   return { options, validation_rules };
 }
-function conditionDefault(question?: Question) {
-  return question?.question_type === "boolean"
-    ? true
-    : question && ["number", "rating", "nps"].includes(question.question_type)
-      ? question.question_type === "rating"
-        ? (question.validation_rules?.min ?? 1)
-        : 0
-      : question?.options?.[0] || "";
-}
 function localDateTime(value: string) {
   const date = new Date(value);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
@@ -1099,12 +1096,6 @@ function RuleEditor({
     setRules(next);
     setStatus(t("unsaved"));
   };
-  const eligible = earlier.filter(
-    (q) => !["matrix", "ranking"].includes(q.question_type),
-  );
-  const source = earlier.find((q) => q.id === rules.display_if?.question);
-  const numeric =
-    source && ["number", "rating", "nps"].includes(source.question_type);
   const triggerOptions =
     question.question_type === "boolean"
       ? ["true", "false"]
@@ -1172,167 +1163,13 @@ function RuleEditor({
             />
           </label>
         ))}
-      <div className="border p-3 rounded space-y-2">
-        <h3>{extra("conditionTitle")}</h3>
-        <p>
-          {eligible.length ? extra("conditionHint") : extra("firstQuestion")}
-        </p>
-        <label className="block">
-          {t("conditional")}
-          <select
-            className="border p-2 block w-full"
-            disabled={!eligible.length}
-            value={rules.display_if?.question || ""}
-            onChange={(e) =>
-              update(
-                "display_if",
-                e.target.value
-                  ? {
-                      question: Number(e.target.value),
-                      operator:
-                        earlier.find((q) => q.id === Number(e.target.value))
-                          ?.question_type === "multiple_choice"
-                          ? "contains"
-                          : "equals",
-                      value: conditionDefault(
-                        earlier.find((q) => q.id === Number(e.target.value)),
-                      ),
-                    }
-                  : undefined,
-              )
-            }
-          >
-            <option value="">{t("always")}</option>
-            {eligible.map((q) => (
-              <option key={q.id} value={q.id}>
-                {q.question_text}
-              </option>
-            ))}
-          </select>
-        </label>
-        {rules.display_if && (
-          <>
-            <label className="block">
-              {t("condition")}
-              <select
-                className="border p-2 block"
-                value={rules.display_if.operator}
-                onChange={(e) =>
-                  update("display_if", {
-                    ...rules.display_if,
-                    operator: e.target.value,
-                  })
-                }
-              >
-                {[
-                  ...(source?.question_type === "multiple_choice"
-                    ? [["contains", t("contains")]]
-                    : [
-                        ["equals", t("equals")],
-                        ["not_equals", t("notEquals")],
-                      ]),
-                  ...(["text", "email"].includes(source?.question_type || "")
-                    ? [["contains", t("contains")]]
-                    : []),
-                  ...(numeric
-                    ? [
-                        ["greater_than", t("greater")],
-                        ["less_than", t("less")],
-                      ]
-                    : []),
-                  ["answered", t("answered")],
-                ].map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {rules.display_if.operator !== "answered" &&
-              (source?.question_type === "boolean" ? (
-                <label>
-                  {t("answer")}
-                  <select
-                    className="border p-2"
-                    value={String(rules.display_if.value)}
-                    onChange={(e) =>
-                      update("display_if", {
-                        ...rules.display_if,
-                        value: e.target.value === "true",
-                      })
-                    }
-                  >
-                    <option value="true">{t("yes")}</option>
-                    <option value="false">{t("no")}</option>
-                  </select>
-                </label>
-              ) : source &&
-                (source.options?.length ||
-                  ["nps", "rating"].includes(source.question_type)) ? (
-                <label className="block">
-                  {t("value")}
-                  <select
-                    value={String(rules.display_if.value ?? "")}
-                    onChange={(e) => {
-                      const value = e.currentTarget.value;
-                      update("display_if", {
-                        ...rules.display_if,
-                        value: numeric ? Number(value) : value,
-                      });
-                    }}
-                  >
-                    {(source.question_type === "nps"
-                      ? Array.from({ length: 11 }, (_, i) => i)
-                      : source.question_type === "rating"
-                        ? Array.from(
-                            {
-                              length: Math.min(
-                                101,
-                                Math.max(
-                                  1,
-                                  (source.validation_rules?.max ?? 5) -
-                                    (source.validation_rules?.min ?? 1) +
-                                    1,
-                                ),
-                              ),
-                            },
-                            (_, i) => i + (source.validation_rules?.min ?? 1),
-                          )
-                        : source.options
-                    ).map((v) => (
-                      <option key={String(v)} value={String(v)}>
-                        {String(v)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <label className="block">
-                  {t("value")}
-                  <input
-                    className="border p-2 block"
-                    type={numeric ? "number" : "text"}
-                    list={`choices-${question.id}`}
-                    value={String(rules.display_if.value ?? "")}
-                    onChange={(e) =>
-                      update("display_if", {
-                        ...rules.display_if,
-                        value: numeric
-                          ? Number(e.target.value)
-                          : e.target.value,
-                      })
-                    }
-                  />
-                  <datalist id={`choices-${question.id}`}>
-                    {(source?.options || []).map((v) => (
-                      <option key={v} value={v} />
-                    ))}
-                  </datalist>
-                </label>
-              ))}
-          </>
-        )}
-      </div>
+      <LogicConditions
+        question={question}
+        earlier={earlier}
+        later={later}
+        rules={rules}
+        update={update}
+      />
       {QUESTION_CAPABILITIES[question.question_type]?.jump &&
         (later.length ? (
           <details className="border p-3 rounded space-y-2">

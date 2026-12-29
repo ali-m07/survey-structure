@@ -1,3 +1,5 @@
+export type Predicate = { question: number; operator: string; value?: unknown };
+export type Condition = Predicate | { all: Condition[] } | { any: Condition[] };
 export interface Rules {
   presentation?: "dropdown";
   min?: number;
@@ -8,7 +10,9 @@ export interface Rules {
   max_choices?: number;
   rows?: string[];
   columns?: string[];
-  display_if?: { question: number; operator: string; value?: unknown };
+  display_if?: Condition;
+  page_if?: Condition;
+  routes?: { when: Condition; target: number | "end" }[];
   jump_to?: Record<string, number>;
 }
 export interface Question {

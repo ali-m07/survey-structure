@@ -1,3 +1,4 @@
+from app.surveys.services.logic import remap_logic
 from app.surveys.services.rich_content import remap_question_piping
 import secrets
 import io
@@ -194,8 +195,7 @@ class SurveyViewSet(ScopedViewSet):
                 remap[q.id] = new.id
         for q in Question.objects.filter(section__survey=copy):
             rules = q.validation_rules
-            if rules.get('display_if'): rules['display_if']['question'] = remap.get(rules['display_if']['question'])
-            if rules.get('jump_to'): rules['jump_to'] = {k:remap.get(v) for k,v in rules['jump_to'].items()}
+            remap_logic(rules, remap)
             q.validation_rules = rules
             q.question_text = remap_question_piping(q.question_text, remap)
             q.question_html = remap_question_piping(q.question_html, remap)
@@ -245,8 +245,7 @@ class SectionViewSet(ScopedViewSet):
             remap[q.id] = new.id
         for q in copied.questions.all():
             rules = q.validation_rules
-            if rules.get('display_if'): rules['display_if']['question'] = remap.get(rules['display_if']['question'],rules['display_if']['question'])
-            if rules.get('jump_to'): rules['jump_to'] = {k:remap.get(v,v) for k,v in rules['jump_to'].items()}
+            remap_logic(rules, remap)
             q.question_text = remap_question_piping(q.question_text, remap)
             q.question_html = remap_question_piping(q.question_html, remap)
             q.validation_rules=rules;q.save()

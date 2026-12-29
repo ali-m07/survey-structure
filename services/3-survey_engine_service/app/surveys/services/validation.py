@@ -14,10 +14,7 @@ def ordered_questions(survey):
 def questions(survey):
     return [q for section in ordered_questions(survey) for q in section.questions.order_by('order','id')]
 
-def validate_presentation(kind, rules):
-    if "presentation" in rules and (kind != "single_choice" or rules["presentation"] != "dropdown"):
-        raise ValidationError({"presentation": "Dropdown presentation requires a single-choice question."})
-
+from .logic import matches, path, validate_flow
 
 def validate_presentation(kind, rules):
     if "presentation" in rules and (kind != "single_choice" or rules["presentation"] != "dropdown"):
@@ -35,7 +32,6 @@ def validate_structure(survey):
         rules = q.validation_rules
         if not isinstance(rules, dict) or not isinstance(q.options, list):
             raise ValidationError('Question settings must be an object and options an array.')
-        validate_presentation(q.question_type, rules)
         validate_presentation(q.question_type, rules)
         if any(not isinstance(v,str) for v in q.options):
             raise ValidationError('Options must be strings.')
@@ -59,11 +55,6 @@ def validate_structure(survey):
         for reference in re.findall(r'\{\{(\d+)\}\}',q.question_text + getattr(q, 'question_html', '')):
             source=int(reference)
             if source not in positions or positions[source]>=positions[q.id]: raise ValidationError('Answer piping must refer to earlier questions.')
-        condition = rules.get('display_if')
-        if condition:
-            source = condition.get('question')
-            if not isinstance(source,int) or isinstance(source,bool) or source not in positions or positions[source] >= positions[q.id] or condition.get('operator') not in OPERATORS:
-                raise ValidationError('Display conditions must refer to an earlier question and supported operator.')
         if rules.get('jump_to') and q.question_type not in ('single_choice','scale','boolean','number','rating','nps','date','text','email'): raise ValidationError('Branch triggers require scalar answers.')
         for target in rules.get('jump_to', {}).values():
             if not isinstance(target,int) or isinstance(target,bool) or target not in positions or positions[target] <= positions[q.id]:
@@ -71,37 +62,10 @@ def validate_structure(survey):
     if survey.starts_at and survey.ends_at and survey.ends_at <= survey.starts_at:
         raise ValidationError('End date must be after start date.')
 
-def matches(condition, values):
-    actual = values.get(condition['question'])
-    expected = condition.get('value')
-    operator = condition['operator']
-    if operator == 'answered': return actual is not None and actual != '' and actual != []
-    if operator == 'equals': return actual == expected
-    if operator == 'not_equals': return actual != expected
-    if operator == 'contains':
-        try: return isinstance(actual, (list,str)) and expected in actual
-        except TypeError: return False
-    try:
-        return float(actual) > float(expected) if operator == 'greater_than' else float(actual) < float(expected)
-    except (TypeError, ValueError): return False
+    validate_flow(qs)
 
 def active_questions(survey, values):
-    qs = questions(survey)
-    visible = []
-    active_values = {}
-    skip_until = None
-    for q in qs:
-        if skip_until is not None:
-            if q.id != skip_until: continue
-            skip_until = None
-        rules = q.validation_rules
-        if rules.get('display_if') and not matches(rules['display_if'], active_values): continue
-        visible.append(q)
-        value = values.get(q.id)
-        active_values[q.id] = value
-        key = str(value).lower() if isinstance(value,bool) else str(value)
-        skip_until = rules.get('jump_to', {}).get(key)
-    return visible
+    return list(path(questions(survey), values))
 
 def validate_value(q, value):
     kind, rules = q.question_type, q.validation_rules
