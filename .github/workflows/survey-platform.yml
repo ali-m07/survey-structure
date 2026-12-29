@@ -109,6 +109,7 @@ jobs:
       USE_SQLITE: 'True'
       SECRET_KEY: ci-only-survey-key-not-for-deployment
       API_PROXY_URL: http://127.0.0.1:8003
+      NEXT_PUBLIC_API_URL: ''
       E2E_BASE_URL: http://127.0.0.1:3000
       E2E_USERNAME: browser-check
       E2E_PASSWORD: ephemeral-ci-only
