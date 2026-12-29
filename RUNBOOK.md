@@ -1,5 +1,11 @@
 # Survey Builder Runbook
 
+## Authoring regression checks
+
+From the repository root run `python scripts/run-tests.py --install` with Python 3.12 and Node 20. Use `--suite backend --postgres` with DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_USER and DATABASE_PASSWORD pointing to a disposable PostgreSQL instance with database creation rights. Django creates a separate test database. SQLite skips the row lock scenario.
+
+For browser checks use an isolated local stack with an editor account. In frontend run `npm ci` and `npx playwright install chromium`. Set E2E_USERNAME, E2E_PASSWORD and E2E_BASE_URL for the web service. From the repository root run `python scripts/run-tests.py --suite browser`. The journey creates and removes its own temporary draft. Inspect logs/browser and test-results for screenshots and failures. CI provisions both services and an ephemeral account automatically.
+
 ## Deployment phase 1: Windows and local development
 
 Prerequisites are Python 3.12, Node 20 or later, and permission to install dependencies. Run from the repository root:

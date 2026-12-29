@@ -25,7 +25,7 @@
   "delete": "Supprimer",
   "confirmQuestion": "Supprimer cette question ?",
   "moveTo": "Déplacer vers",
-  "questionText": "Texte de la question (référence : {{identifiant de question}})",
+  "questionText": "Texte de la question (insérez la réponse à la question d’identifiant 12 avec {{12}})",
   "type": "Type",
   "required": "Obligatoire",
   "options": "Options de réponse",

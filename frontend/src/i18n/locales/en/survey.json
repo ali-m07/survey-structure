@@ -25,7 +25,7 @@
   "delete": "Delete",
   "confirmQuestion": "Delete this question?",
   "moveTo": "Move to",
-  "questionText": "Question text (answer reference: {{question ID}})",
+  "questionText": "Question text (insert the answer to question ID 12 with {{12}})",
   "type": "Type",
   "required": "Required",
   "options": "Answer options",
