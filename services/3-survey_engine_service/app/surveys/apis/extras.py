@@ -1,5 +1,6 @@
 from app.surveys.services.logic import remap_logic
 from app.surveys.services.rich_content import sanitize_question_html, remap_question_piping
+from app.surveys.services.choices import option_ids as create_option_ids, remap_option_translations
 import secrets
 from django.contrib.auth.models import User
 from django.db import transaction
@@ -33,7 +34,9 @@ def use_template(request,pk):
     for section in data['sections']:
         new_section=Section.objects.create(survey=survey,title=section['title'],description=section.get('description',''),order=section['order'])
         for q in section['questions']:
-            new=Question.objects.create(section=new_section,question_html=sanitize_question_html(q.get('question_html', '')),**{k:q[k] for k in ('question_text','question_type','is_required','order','options','validation_rules')});remap[q['id']]=new.id
+            new=Question.objects.create(section=new_section,question_html=sanitize_question_html(q.get('question_html', '')),option_ids=create_option_ids(q.get('options', [])),**{k:q[k] for k in ('question_text','question_type','is_required','order','options','validation_rules')},option_translations=q.get('option_translations',{}));remap[q['id']]=new.id
+            new.option_translations = remap_option_translations(q.get('option_ids', []), new.option_ids, q.get('option_translations', {}))
+            new.save(update_fields=["option_translations"])
     for q in Question.objects.filter(section__survey=survey):
         rules=q.validation_rules
         remap_logic(rules, remap)

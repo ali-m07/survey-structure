@@ -1,5 +1,6 @@
 from app.surveys.services.logic import remap_logic
 from app.surveys.services.rich_content import remap_question_piping
+from app.surveys.services.choices import option_ids as create_option_ids, remap_option_translations
 import secrets
 import io
 from django.http import HttpResponse
@@ -191,7 +192,9 @@ class SurveyViewSet(ScopedViewSet):
         for section in source.sections.all():
             new_section = Section.objects.create(survey=copy,title=section.title,description=section.description,order=section.order)
             for q in section.questions.all():
-                new = Question.objects.create(section=new_section,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,validation_rules=q.validation_rules)
+                new = Question.objects.create(section=new_section,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,option_ids=create_option_ids(q.options),option_translations=q.option_translations,validation_rules=q.validation_rules)
+                new.option_translations = remap_option_translations(q.option_ids, new.option_ids, q.option_translations)
+                new.save(update_fields=["option_translations"])
                 remap[q.id] = new.id
         for q in Question.objects.filter(section__survey=copy):
             rules = q.validation_rules
@@ -241,7 +244,9 @@ class SectionViewSet(ScopedViewSet):
         copied = Section.objects.create(survey=source.survey,title=source.title+' (copy)',description=source.description,order=source.order+1)
         remap = {}
         for q in source.questions.all():
-            new = Question.objects.create(section=copied,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,validation_rules=q.validation_rules)
+            new = Question.objects.create(section=copied,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,option_ids=create_option_ids(q.options),option_translations=q.option_translations,validation_rules=q.validation_rules)
+            new.option_translations = remap_option_translations(q.option_ids, new.option_ids, q.option_translations)
+            new.save(update_fields=["option_translations"])
             remap[q.id] = new.id
         for q in copied.questions.all():
             rules = q.validation_rules

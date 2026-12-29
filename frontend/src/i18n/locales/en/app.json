@@ -1,4 +1,9 @@
 {
+  "surveys.editDetails": "Edit title and description",
+  "surveys.save": "Save",
+  "surveys.cancel": "Cancel",
+  "surveys.statusFilter": "Filter by status",
+  "surveys.allStatuses": "All statuses",
   "nav.workspace": "Workspace",
   "nav.surveys": "Surveys",
   "nav.analytics": "Analytics",

@@ -1,4 +1,9 @@
 {
+  "surveys.editDetails": "ویرایش عنوان و توضیح",
+  "surveys.save": "ذخیره",
+  "surveys.cancel": "انصراف",
+  "surveys.statusFilter": "فیلتر وضعیت",
+  "surveys.allStatuses": "همهٔ وضعیت‌ها",
   "nav.workspace": "فضای کار",
   "nav.surveys": "پرسشنامه‌ها",
   "nav.analytics": "تحلیل",

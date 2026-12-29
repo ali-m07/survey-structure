@@ -143,6 +143,8 @@ def check_reachability(questions, by_id, refs):
     domains = {}
     for ref in refs:
         q = by_id[ref]
+        if q.validation_rules.get("allow_other"):
+            return
         if q.question_type == "boolean":
             options = [True, False]
         elif q.question_type == "nps":

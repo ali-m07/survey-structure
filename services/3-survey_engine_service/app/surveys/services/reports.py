@@ -2,6 +2,7 @@ import csv, io, json, re
 from collections import Counter
 from django.http import HttpResponse
 from app.surveys.services.validation import questions
+from app.surveys.services.choices import display_choice
 
 def filtered(survey, params):
     from datetime import date
@@ -24,8 +25,16 @@ def analytics(survey, params):
         dist = Counter()
         for value in values:
             for item in value if isinstance(value,list) else [value]:
-                dist[json.dumps(item,ensure_ascii=False) if isinstance(item,dict) else str(item)] += 1
-        item = {'id':q.id,'text':q.question_text,'type':q.question_type,'count':len(values),'distribution':dict(dist)}
+                shown = display_choice(item)
+                dist[json.dumps(shown,ensure_ascii=False) if isinstance(shown,dict) else str(shown)] += 1
+        item = {
+            'id':q.id,
+            'text':q.question_text,
+            'type':q.question_type,
+            'count':len(values),
+            'distribution':dict(dist),
+            'options':[{'id': option_id, 'label': label} for label, option_id in zip(q.options, q.option_ids)],
+        }
         nums = [v for v in values if isinstance(v,(float,int)) and not isinstance(v,bool)]
         if q.question_type=='text':
             stop={'the','and','a','an','to','of','in','is','it','for','on','with','this','that','از','به','در','و','که','این','را','با','برای','یک','است','هم','بود','من'}
@@ -43,7 +52,7 @@ def export(survey,params):
     rows = []
     for submission in filtered(survey,params).prefetch_related('answers'):
         values = {a.question_id:a.answer_value for a in submission.answers.all()}
-        rows.append([submission.id,submission.submitted_at.isoformat()]+[json.dumps(values.get(q.id,''),ensure_ascii=False) for q in qs])
+        rows.append([submission.id,submission.submitted_at.isoformat()]+[json.dumps(display_choice(values.get(q.id,'')),ensure_ascii=False) for q in qs])
     if kind == 'xlsx':
         from openpyxl import Workbook
         book=Workbook();sheet=book.active;sheet.title='Responses';sheet.append(headers)
@@ -86,6 +95,7 @@ def export(survey,params):
                 else: current=candidate
             if current: line(current,size)
         def answer(value):
+            value = display_choice(value)
             if value is True: return 'بله'
             if value is False: return 'خیر'
             if isinstance(value,list): return '، '.join(str(v) for v in value)

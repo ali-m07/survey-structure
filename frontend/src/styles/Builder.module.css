@@ -168,10 +168,61 @@
   background: #fdfbfe;
 }
 .question > div:first-child {
-  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
   align-items: center;
   border-bottom: 1px solid #ece4ec;
   padding-bottom: 14px;
+}
+.question > div:first-child > span {
+  margin-inline-end: auto;
+}
+.question > div:first-child > button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 8px;
+  border: 1px solid #ded2de;
+  border-radius: 9px;
+  background: #fff;
+  color: #633270;
+}
+.question > div:first-child > button:not(:disabled):hover {
+  background: #eee2f0;
+  border-color: #9762a2;
+}
+.question > div:first-child > button:disabled {
+  background: #f7f4f7;
+  color: #948a96;
+}
+.canvas > section > div:first-child > button[aria-label] {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 8px;
+  border: 1px solid #ded2de;
+  border-radius: 9px;
+  background: #fff;
+  color: #633270;
+}
+.canvas > section > div:first-child > button[aria-label]:not(:disabled):hover {
+  background: #eee2f0;
+  border-color: #9762a2;
+}
+.canvas > section > div:first-child > button[aria-label]:disabled {
+  color: #948a96;
+  background: #f7f4f7;
+}
+/* Keep the question number and move controls scannable while scrolling a long draft. */
+.question > div:first-child {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: #fff;
 }
 .question button {
   padding: 8px;
@@ -255,6 +306,12 @@
 .builder :focus-visible {
   outline: 3px solid #b080bd;
   outline-offset: 3px;
+}
+.outline button:focus-visible,
+.question > div:first-child > button:focus-visible,
+.canvas > section > div:first-child > button[aria-label]:focus-visible {
+  position: relative;
+  z-index: 2;
 }
 @media (max-width: 900px) {
   .layout {

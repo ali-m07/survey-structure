@@ -12,7 +12,7 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import Link from "next/link";
 import { apiClient, SURVEY_API } from "../../../services/api";
-import { Survey, Question, QUESTION_TYPES, QUESTION_GROUPS, QUESTION_CAPABILITIES } from "../../../types/survey";
+import { Survey, Question, QUESTION_TYPES, QUESTION_GROUPS, QUESTION_CAPABILITIES, COMMON_QUESTION_TYPES } from "../../../types/survey";
 import { AutoField } from "../../../components/AutoField";
 import { SurveyRunner } from "../../../components/SurveyRunner";
 import { registerSave, savePendingFields } from "../../../services/autosave";
@@ -26,6 +26,7 @@ export default function Builder() {
   const [survey, setSurvey] = useState<Survey>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [preview, setPreview] = useState(false);
   const [selectedSection, setSelectedSection] = useState<number>();
   const [selectedQuestion, setSelectedQuestion] = useState<number>();
@@ -34,8 +35,11 @@ export default function Builder() {
     if (!id) return;
     try {
       setSurvey(await apiClient.get(`${SURVEY_API}/surveys/${id}/`));
+      setError("");
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     }
   };
   useEffect(() => {
@@ -64,13 +68,16 @@ export default function Builder() {
     });
     return () => cancelAnimationFrame(frame);
   }, [selectedQuestion, survey]);
-  const action = async (fn: () => Promise<unknown>) => {
+  const action = async (fn: () => Promise<unknown>, confirmSave = false) => {
+    if (busy) return;
     setBusy(true);
+    setSaved(false);
     setError("");
     try {
       await savePendingFields();
       await fn();
-      await load();
+      const loaded = await load();
+      if (confirmSave && loaded) setSaved(true);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -157,14 +164,14 @@ export default function Builder() {
       setSelectedQuestion(question.id);
     });
   return (
-    <main dir={direction} className={styles.builder}>
+    <main dir={direction} className={styles.builder} onChangeCapture={() => setSaved(false)}>
       <Head>
         <title>
           {t("builder")} | {survey.title}
         </title>
       </Head>
       <div className={styles.container}>
-        <nav className="flex gap-4">
+        <nav className="flex flex-wrap items-center gap-4">
           <LanguageSwitcher />
           <Link
             href="/surveys"
@@ -188,16 +195,16 @@ export default function Builder() {
             disabled={busy}
             onClick={() =>
               action(async () => {
-                await load();
-                setPreview(!preview);
+                setPreview((current) => !current);
               })
             }
           >
             {preview ? t("edit") : t("preview")}
           </button>
-          <button disabled={busy} onClick={() => action(async () => {})}>
+          <button disabled={busy} onClick={() => action(async () => {}, true)}>
             {t("saveAll")}
           </button>
+          <span role="status">{busy ? t("loading") : saved ? t("saved") : ""}</span>
         </nav>
         <header className={styles.heading}>
           <div>
@@ -278,11 +285,21 @@ export default function Builder() {
             <aside className={styles.toolbox}>
               <h2>{t("studio.addType")}</h2>
               <p>{t("studio.typeHint")}</p>
+              <div className={styles.types}>
+                {COMMON_QUESTION_TYPES.map((type) => (
+                  <button key={type} onClick={() => createQuestion(type)}>
+                    <TypeIcon type={type} />
+                    <span>{t(`type_${type}`)}</span>
+                  </button>
+                ))}
+              </div>
+              <details>
+                <summary>{extra("allQuestionTypes")}</summary>
               {QUESTION_GROUPS.map(({group, types}) => (
                 <section key={group} className={styles.typeGroup}>
                   <h3>{extra("group_" + group)}</h3>
                   <div className={styles.types}>
-                {types.map((type) => (
+                {types.filter((type) => !COMMON_QUESTION_TYPES.includes(type)).map((type) => (
                   <button key={type} onClick={() => createQuestion(type)}>
                     <TypeIcon type={type} />
                     <span>{t(`type_${type}`)}</span>
@@ -291,6 +308,7 @@ export default function Builder() {
               </div>
                 </section>
               ))}
+              </details>
               <OutlineDisclosure
                 activeId={activeQuestion?.id}
                 label={activeQuestion?.question_text || t("studio.outline")}
@@ -702,6 +720,19 @@ export default function Builder() {
                                   questionUpdate(q, { question_text })
                                 }
                               />
+                              <details className={styles.richEditor} open={Boolean(q.validation_rules?.secondary_text)}>
+                                <summary>{t('secondaryLanguage')}</summary>
+                                <AutoField
+                                  label={t('secondaryQuestion')}
+                                  value={q.validation_rules?.secondary_text || ''}
+                                  multiline
+                                  onSave={(secondary_text) =>
+                                    questionUpdate(q, {
+                                      validation_rules: { ...q.validation_rules, secondary_text: secondary_text.trim() },
+                                    })
+                                  }
+                                />
+                              </details>
                               <details className={styles.richEditor}>
                                 <summary>{extra("htmlTitle")}</summary>
                                 <p>{extra("htmlHint")}</p>
@@ -752,8 +783,10 @@ export default function Builder() {
                                 <OptionsEditor
                                   key={`${q.id}-${q.question_type}`}
                                   value={q.options || []}
-                                  save={(options) =>
-                                    questionUpdate(q, { options })
+                                  optionIds={q.option_ids || []}
+                                  optionTranslations={q.option_translations || {}}
+                                  save={(options, option_ids, option_translations) =>
+                                    questionUpdate(q, { options, option_ids, option_translations })
                                   }
                                 />
                               )}
@@ -764,7 +797,7 @@ export default function Builder() {
                                   question={q}
                                 />
                               </section>
-                              <details open className={styles.logicEditor}>
+                              <details className={styles.logicEditor}>
                                 <summary>
                                   {q.question_type === "matrix"
                                     ? t("studio.matrixSettings")
@@ -824,16 +857,26 @@ export default function Builder() {
 }
 function OptionsEditor({
   value,
+  optionIds,
+  optionTranslations,
   save,
 }: {
   value: string[];
-  save: (options: string[]) => Promise<void>;
+  optionIds: string[];
+  optionTranslations: Record<string, Partial<Record<"fa" | "en" | "fr", string>>>;
+  save: (options: string[], optionIds: string[], translations: Record<string, Partial<Record<"fa" | "en" | "fr", string>>>) => Promise<void>;
 }) {
   const { t } = useTranslation("survey");
   const [draft, setDraft] = useState(value);
+  const [draftIds, setDraftIds] = useState(() =>
+    value.map((_, index) => optionIds[index] || crypto.randomUUID()),
+  );
+  const [draftTranslations, setDraftTranslations] = useState(optionTranslations);
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
   const draftRef = useRef(value);
+  const draftIdsRef = useRef(draftIds);
+  const translationsRef = useRef(optionTranslations);
   const dirty = useRef(false);
   const revision = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -847,11 +890,13 @@ function OptionsEditor({
       .then(async () => {
         if (!dirty.current) return;
         const snapshot = [...draftRef.current];
+        const idsSnapshot = [...draftIdsRef.current];
+        const translationsSnapshot = { ...translationsRef.current };
         const savingRevision = revision.current;
         setStatus("saving");
         setFailed(false);
         try {
-          await saver.current(snapshot);
+          await saver.current(snapshot, idsSnapshot, translationsSnapshot);
           if (savingRevision === revision.current) dirty.current = false;
           setStatus(dirty.current ? "unsaved" : "saved");
         } catch (error) {
@@ -867,9 +912,13 @@ function OptionsEditor({
   useEffect(() => {
     if (!dirty.current) {
       draftRef.current = value;
+      draftIdsRef.current = value.map((_, index) => optionIds[index] || crypto.randomUUID());
       setDraft(value);
+      setDraftIds(draftIdsRef.current);
+      translationsRef.current = optionTranslations;
+      setDraftTranslations(optionTranslations);
     }
-  }, [value]);
+  }, [value, optionIds, optionTranslations]);
   useEffect(() => {
     const unregister = registerSave(flush);
     const warn = (event: BeforeUnloadEvent) => {
@@ -885,9 +934,18 @@ function OptionsEditor({
       flush().catch(() => {});
     };
   }, []);
-  const change = (next: string[], immediately = false) => {
+  const change = (
+    next: string[],
+    nextIds: string[],
+    nextTranslations = translationsRef.current,
+    immediately = false,
+  ) => {
     draftRef.current = next;
+    draftIdsRef.current = nextIds;
+    translationsRef.current = nextTranslations;
     setDraft(next);
+    setDraftIds(nextIds);
+    setDraftTranslations(nextTranslations);
     revision.current++;
     dirty.current = true;
     setFailed(false);
@@ -903,7 +961,7 @@ function OptionsEditor({
     <div className={styles.options}>
       <h3>{t("options")}</h3>
       {draft.map((option, index) => (
-        <div className={styles.optionRow} key={index}>
+        <div className={styles.optionRow} key={draftIds[index]}>
           <label>
             {t("studio.optionNumber", { number: index + 1 })}
             <input
@@ -911,7 +969,7 @@ function OptionsEditor({
               onChange={(event) => {
                 const next = [...draftRef.current];
                 next[index] = event.target.value;
-                change(next);
+                change(next, draftIdsRef.current);
               }}
               onBlur={() => {
                 flush().catch(() => {});
@@ -924,6 +982,8 @@ function OptionsEditor({
             onClick={() =>
               change(
                 draftRef.current.filter((_, i) => i !== index),
+                draftIdsRef.current.filter((_, i) => i !== index),
+                Object.fromEntries(Object.entries(translationsRef.current).filter(([id]) => id !== draftIdsRef.current[index])),
                 true,
               )
             }
@@ -940,6 +1000,30 @@ function OptionsEditor({
               <path d="M6 6l12 12M6 18L18 6" />
             </svg>
           </button>
+          <details className="basis-full">
+            <summary>{t("studio.optionTranslations")}</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              {(["fa", "en", "fr"] as const).map((locale) => (
+                <label key={locale} className="block">
+                  {locale === "fa" ? "فارسی" : locale === "en" ? "English" : "Français"}
+                  <input
+                    dir="auto"
+                    className="mt-1 block w-full rounded-lg border p-2"
+                    value={draftTranslations[draftIds[index]]?.[locale] || ""}
+                    onChange={(event) => {
+                      const next = { ...translationsRef.current };
+                      const current = { ...(next[draftIds[index]] || {}) };
+                      if (event.target.value) current[locale] = event.target.value;
+                      else delete current[locale];
+                      if (Object.keys(current).length) next[draftIds[index]] = current;
+                      else delete next[draftIds[index]];
+                      change(draftRef.current, draftIdsRef.current, next);
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
         </div>
       ))}
       <button
@@ -949,6 +1033,8 @@ function OptionsEditor({
               ...draftRef.current,
               t("studio.optionNumber", { number: draftRef.current.length + 1 }),
             ],
+            [...draftIdsRef.current, crypto.randomUUID()],
+            translationsRef.current,
             true,
           )
         }
@@ -1124,6 +1210,32 @@ function RuleEditor({
             }}
           />
           {extra("dropdownMode")}
+        </label>
+      )}
+      {["single_choice", "multiple_choice"].includes(question.question_type) && (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={!!rules.allow_other}
+            onChange={(event) => {
+              update("allow_other", event.target.checked);
+              flush().catch((error) => setStatus(String(error)));
+            }}
+          />
+          {extra("allowOther")}
+        </label>
+      )}
+      {question.question_type === "multiple_choice" && (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={!!rules.allow_none}
+            onChange={(event) => {
+              update("allow_none", event.target.checked);
+              flush().catch((error) => setStatus(String(error)));
+            }}
+          />
+          {extra("allowNone")}
         </label>
       )}
       {bounds.map(([key, label]) => (

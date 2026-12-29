@@ -1,11 +1,15 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Survey, Question, QUESTION_CAPABILITIES } from "../types/survey";
 import { apiClient, SURVEY_API } from "../services/api";
 import QuestionContent from "./QuestionContent";
 import { activeQuestions, present } from "../lib/logic";
+import { useLocale } from "../i18n/LocaleProvider";
+import { optionLabelForLocale } from "../lib/surveyLocalization";
 export { activeQuestions, isVisible } from "../lib/logic";
 type Answers = Record<string, any>;
+const OTHER_PREFIX = "__porsnama_other__:";
+const NONE_VALUE = "__porsnama_none__";
 function validate(
   q: Question,
   value: any,
@@ -34,10 +38,18 @@ function validate(
       return t("validEmail");
   }
   if (q.question_type === "multiple_choice") {
+    if (value.includes(NONE_VALUE))
+      return r.allow_none && value.length === 1 ? "" : t("exclusiveNone");
+    if (value.some((item: string) => item.startsWith(OTHER_PREFIX) && (!item.slice(OTHER_PREFIX.length).trim() || item.slice(OTHER_PREFIX.length).trim().length > 500)))
+      return t("otherRequired");
     if (r.min_choices && value.length < r.min_choices)
       return t("minimumSelections", { value: r.min_choices });
     if (r.max_choices && value.length > r.max_choices)
       return t("maximumSelections", { value: r.max_choices });
+  }
+  if (["single_choice", "scale"].includes(q.question_type) && typeof value === "string" && value.startsWith(OTHER_PREFIX)) {
+    const text = value.slice(OTHER_PREFIX.length).trim();
+    if (!r.allow_other || !text || text.length > 500) return t("otherRequired");
   }
   if (
     q.question_type === "ranking" &&
@@ -124,6 +136,20 @@ export function SurveyRunner({
     .filter((s) => s.questions.length);
   const currentPage = Math.min(page, Math.max(0, sections.length - 1));
   const current = sections[currentPage];
+  const heading = useRef<HTMLHeadingElement>(null);
+  const firstInvalid = useRef<HTMLDivElement>(null);
+  const invalidId = current?.questions.find((q) => errors[q.id])?.id;
+  const previousPage = useRef(currentPage);
+  useEffect(() => {
+    if (previousPage.current !== currentPage || done) {
+      previousPage.current = currentPage;
+      heading.current?.focus();
+    }
+  }, [currentPage, done]);
+  const [validationAttempt, setValidationAttempt] = useState(0);
+  useEffect(() => {
+    firstInvalid.current?.focus();
+  }, [validationAttempt]);
   const contentLanguage = survey.settings?.language || "fa";
   const rtl = contentLanguage === "fa";
   const check = (questions: Question[]) => {
@@ -133,11 +159,11 @@ export function SurveyRunner({
       if (message) found[q.id] = message;
     });
     setErrors(found);
+    if (Object.keys(found).length) setValidationAttempt((attempt) => attempt + 1);
     return !Object.keys(found).length;
   };
   const submit = async () => {
     if (!check(visible)) {
-      setError(t("checkAnswers"));
       const invalid = sections.findIndex((s) =>
         s.questions.some((q) => validate(q, answers[q.id], t)),
       );
@@ -173,7 +199,7 @@ export function SurveyRunner({
         dir={rtl ? "rtl" : "ltr"}
         className="bg-white p-8 rounded shadow text-center space-y-4"
       >
-        <h1 className="text-2xl font-bold">
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">
           {preview ? t("previewDone") : t("submitted")}
         </h1>
         <p>{t("thanks")}</p>
@@ -196,22 +222,23 @@ export function SurveyRunner({
     <section
       dir={rtl ? "rtl" : "ltr"}
       lang={contentLanguage}
-      className="bg-white p-4 md:p-8 rounded shadow space-y-6"
+      className="bg-white p-4 md:p-8 rounded-2xl shadow-sm space-y-6 text-slate-900 break-words"
     >
       <h1 className="text-2xl font-bold">{survey.title}</h1>
-      <p className="whitespace-pre-wrap">{survey.description}</p>
+      {survey.description && <p className="whitespace-pre-wrap leading-7 text-slate-700">{survey.description}</p>}
       {preview ? (
         <p className="bg-yellow-50 p-3">{t("previewNotice")}</p>
       ) : (
         <p className="text-sm text-gray-600">{t("draftNotice")}</p>
       )}
-      <div>
+      <div className="space-y-2 text-sm text-slate-600">
         <progress
-          className="w-full"
+          aria-labelledby="survey-progress"
+          className="block h-2 w-full overflow-hidden rounded-full accent-purple-700"
           max={Math.max(1, sections.length)}
-          value={currentPage + 1}
+          value={current ? currentPage + 1 : 0}
         />
-        <p>
+        <p id="survey-progress">
           {t("progress", {
             current: Math.min(currentPage + 1, sections.length),
             total: sections.length,
@@ -235,16 +262,29 @@ export function SurveyRunner({
           {!current && <p role="status">{t("noVisibleQuestions")}</p>}
           {current && (
             <>
-              <h2 className="text-xl font-bold">{current.title}</h2>
-              <p>{current.description}</p>
+              <h2 ref={heading} tabIndex={-1} className="text-xl font-bold">{current.title}</h2>
+              {current.description && <p className="text-slate-600">{current.description}</p>}
               {current.questions.map((q) => (
-                <div key={q.id} className="space-y-2">
+                <div
+                  key={q.id}
+                  ref={q.id === invalidId ? firstInvalid : undefined}
+                  tabIndex={-1}
+                  role="group"
+                  aria-labelledby={`label-${q.id}`}
+                  aria-describedby={errors[q.id] ? `error-${q.id}` : undefined}
+                  className="space-y-3 border-t border-slate-200 pt-5 scroll-mt-6"
+                >
                   <div className="font-semibold block" id={`label-${q.id}`}>
                     <QuestionContent
                       text={q.question_text}
                       html={q.question_html}
                       answers={visibleAnswers}
                     />
+                    {q.validation_rules?.secondary_text && (
+                      <div dir='auto' className='mt-2 whitespace-pre-wrap break-words font-medium text-[#663877]'>
+                        {q.validation_rules.secondary_text}
+                      </div>
+                    )}
                     {q.is_required && <span className="text-red-700"> *</span>}
                   </div>
                   <QuestionAnswerInput
@@ -257,12 +297,15 @@ export function SurveyRunner({
                         : undefined
                     }
                     value={answers[q.id]}
-                    onChange={(value) =>
-                      setAnswers({ ...answers, [q.id]: value })
-                    }
+                    onChange={(value) => {
+                      setAnswers({ ...answers, [q.id]: value });
+                      if (errors[q.id]) {
+                        setErrors({ ...errors, [q.id]: validate(q, value, t) });
+                      }
+                    }}
                   />
                   {errors[q.id] && (
-                    <p role="alert" className="text-red-700">
+                    <p id={`error-${q.id}`} role="alert" className="text-red-700">
                       {errors[q.id]}
                     </p>
                   )}
@@ -270,11 +313,11 @@ export function SurveyRunner({
               ))}
             </>
           )}
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-3 border-t border-slate-200 pt-5">
             <button
               type="button"
               disabled={currentPage === 0}
-              className="border p-3 rounded"
+              className="border border-slate-300 px-5 py-3 rounded-lg hover:bg-slate-50"
               onClick={() => setPage(Math.max(0, currentPage - 1))}
             >
               {t("previous")}
@@ -282,7 +325,7 @@ export function SurveyRunner({
             <button
               type="submit"
               disabled={!visible.length}
-              className="bg-blue-600 text-white p-3 rounded"
+              className="bg-purple-700 hover:bg-purple-800 text-white px-6 py-3 rounded-lg font-semibold"
             >
               {busy
                 ? t("submitting")
@@ -293,9 +336,11 @@ export function SurveyRunner({
             {!preview && (
               <button
                 type="button"
-                className="border p-3 rounded"
+                className="ms-auto px-3 py-3 text-slate-600 hover:underline"
                 onClick={() => {
                   if (confirm(t("clearConfirm"))) {
+                    setErrors({});
+                    setError("");
                     setAnswers({});
                     setPage(0);
                     setResponseId(crypto.randomUUID());
@@ -326,11 +371,12 @@ export function QuestionAnswerInput({
   onChange: (v: any) => void;
 }) {
   const { t } = useTranslation("survey");
+  const { locale } = useLocale();
   const r = q.validation_rules || {};
   const identity = inputId || String(q.id);
   const common = {
     "aria-labelledby": `label-${identity}`,
-    className: "border p-3 rounded w-full",
+    className: "border border-slate-300 p-3 rounded-lg w-full focus:border-purple-700",
   };
   if (q.question_type === "text")
     return (
@@ -370,7 +416,7 @@ export function QuestionAnswerInput({
           [true, t("yes")],
           [false, t("no")],
         ].map(([v, label]) => (
-          <label key={String(v)}>
+          <label key={String(v)} className="cursor-pointer rounded-lg border p-3 has-[:checked]:border-purple-700 has-[:checked]:bg-purple-50">
             <input
               type="radio"
               name={`q-${identity}`}
@@ -408,7 +454,7 @@ export function QuestionAnswerInput({
         ? shuffleOptions(q.options, `${shuffleSeed}:${q.id}`)
         : q.options;
     if (QUESTION_CAPABILITIES[q.question_type]?.dropdown && r.presentation === "dropdown") {
-      return <FilteredChoice key={identity} options={options} labelId={common["aria-labelledby"]} value={value} onChange={onChange} />;
+      return <FilteredChoice key={identity} options={options} labels={choiceLabels(q, options, locale)} labelId={common["aria-labelledby"]} value={value} onChange={onChange} allowOther={!!r.allow_other} otherOption={t("otherOption")} otherPlaceholder={t("otherOptionPlaceholder")} />;
     }
     return (
       <div
@@ -419,7 +465,7 @@ export function QuestionAnswerInput({
         {options.map((option) => (
           <label
             key={option}
-            className={`border rounded p-3 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-purple-600 ${numeric ? "min-w-11 text-center" : ""} ${value === (numeric ? Number(option) : option) ? "bg-purple-100 border-purple-700" : "bg-white"}`}
+            className={`border border-slate-300 rounded-lg p-3 cursor-pointer transition-colors hover:bg-slate-50 has-[:checked]:bg-purple-50 has-[:checked]:border-purple-700 focus-within:ring-2 focus-within:ring-purple-600 ${numeric ? "min-w-11 text-center" : "max-w-full"}`}
           >
             <input
               type={
@@ -436,7 +482,7 @@ export function QuestionAnswerInput({
                 onChange(
                   q.question_type === "multiple_choice"
                     ? e.target.checked
-                      ? [...(value || []), option]
+                    ? [...(value || []).filter((item: string) => item !== NONE_VALUE), option]
                       : (value || []).filter((x: string) => x !== option)
                     : numeric
                       ? Number(option)
@@ -444,9 +490,63 @@ export function QuestionAnswerInput({
                 )
               }
             />{" "}
-            <span>{option}</span>
+            <span>{choiceLabel(q, option, locale)}</span>
           </label>
         ))}
+        {r.allow_other && ["single_choice", "multiple_choice"].includes(q.question_type) && (
+          <label className="w-full max-w-xl rounded-lg border border-slate-300 p-3 has-[:checked]:border-purple-700 has-[:checked]:bg-purple-50">
+            <span className="flex items-center gap-2">
+              <input
+                type={q.question_type === "multiple_choice" ? "checkbox" : "radio"}
+                name={`q-${identity}`}
+                checked={q.question_type === "multiple_choice"
+                  ? Array.isArray(value) && value.some((item: string) => item.startsWith(OTHER_PREFIX))
+                  : typeof value === "string" && value.startsWith(OTHER_PREFIX)}
+                onChange={(event) => {
+                  if (q.question_type === "multiple_choice") {
+                    const selected: string[] = Array.isArray(value) ? value : [];
+                    const withoutOther = selected.filter((item) => !item.startsWith(OTHER_PREFIX) && item !== NONE_VALUE);
+                    onChange(event.target.checked ? [...withoutOther, OTHER_PREFIX] : withoutOther);
+                  } else {
+                    onChange(OTHER_PREFIX);
+                  }
+                }}
+              />
+              {t("otherOption")}
+            </span>
+            {(q.question_type === "multiple_choice"
+              ? Array.isArray(value) && value.some((item: string) => item.startsWith(OTHER_PREFIX))
+              : typeof value === "string" && value.startsWith(OTHER_PREFIX)) && (
+              <input
+                type="text"
+                dir="auto"
+                maxLength={500}
+                aria-label={t("otherOptionPlaceholder")}
+                placeholder={t("otherOptionPlaceholder")}
+                className="mt-3 w-full rounded-md border border-slate-300 px-3 py-2"
+                value={q.question_type === "multiple_choice"
+                  ? (Array.isArray(value) ? value.find((item: string) => item.startsWith(OTHER_PREFIX))?.slice(OTHER_PREFIX.length) : "") || ""
+                  : typeof value === "string" ? value.slice(OTHER_PREFIX.length) : ""}
+                onChange={(event) => {
+                  const nextOther = `${OTHER_PREFIX}${event.target.value}`;
+                  if (q.question_type === "multiple_choice") {
+                    const selected: string[] = Array.isArray(value) ? value : [];
+                    onChange(selected.map((item) => item.startsWith(OTHER_PREFIX) ? nextOther : item));
+                  } else onChange(nextOther);
+                }}
+              />
+            )}
+          </label>
+        )}
+        {r.allow_none && q.question_type === "multiple_choice" && (
+          <label className="w-full rounded-lg border border-slate-300 p-3 has-[:checked]:border-purple-700 has-[:checked]:bg-purple-50">
+            <input
+              type="checkbox"
+              checked={Array.isArray(value) && value.includes(NONE_VALUE)}
+              onChange={(event) => onChange(event.target.checked ? [NONE_VALUE] : [])}
+            />{" "}{t("noneOfTheAbove")}
+          </label>
+        )}
         {q.question_type === "nps" && (
           <div className="basis-full flex justify-between text-sm text-gray-600">
             <span>{t("npsLow")}</span>
@@ -499,7 +599,7 @@ export function QuestionAnswerInput({
                     !selected.includes(option) || selected[i] === option,
                 )
                 .map((option) => (
-                  <option key={option}>{option}</option>
+                  <option key={option} value={option}>{choiceLabel(q, option, locale)}</option>
                 ))}
             </select>
           </label>
@@ -526,26 +626,45 @@ function shuffleOptions(options: string[], seed: string) {
   return shuffled;
 }
 
-function FilteredChoice({ options, labelId, value, onChange }: {
+function choiceLabel(q: Question, option: string, locale: "fa" | "en" | "fr") {
+  const index = q.options.indexOf(option);
+  return index < 0 ? option : optionLabelForLocale(q, index, locale);
+}
+
+function choiceLabels(q: Question, options: string[], locale: "fa" | "en" | "fr") {
+  return Object.fromEntries(options.map((option) => [option, choiceLabel(q, option, locale)]));
+}
+
+function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowOther, otherOption, otherPlaceholder }: {
   options: string[];
+  labels?: Record<string, string>;
   labelId: string;
   value?: string;
   onChange: (value: string) => void;
+  allowOther?: boolean;
+  otherOption?: string;
+  otherPlaceholder?: string;
 }) {
   const { t } = useTranslation("builderExtras");
   const [query, setQuery] = useState("");
   const term = query.trim().toLocaleLowerCase();
-  const matches = options.filter(option => option.toLocaleLowerCase().includes(term));
+  const matches = options.filter(option => (labels[option] || option).toLocaleLowerCase().includes(term));
+  const otherSelected = !!value?.startsWith(OTHER_PREFIX);
   return (
     <div className="space-y-2" role="group" aria-labelledby={labelId}>
       <input type="search" className="border p-3 rounded w-full" aria-label={t("filterChoices")}
         placeholder={t("filterChoices")} value={query} onChange={event => setQuery(event.target.value)} />
-      <select className="border p-3 rounded w-full" aria-labelledby={labelId} value={value ?? ""}
-        onChange={event => { onChange(event.target.value); setQuery(""); }}>
+      <select className="border p-3 rounded w-full" aria-labelledby={labelId} value={otherSelected ? OTHER_PREFIX : value ?? ""}
+        onChange={event => { onChange(event.target.value === OTHER_PREFIX ? OTHER_PREFIX : event.target.value); setQuery(""); }}>
         <option value="">{t("chooseAnswer")}</option>
-        {value && !matches.includes(value) && options.includes(value) && <option value={value}>{value}</option>}
-        {matches.map(option => <option key={option} value={option}>{option}</option>)}
+        {value && !otherSelected && !matches.includes(value) && options.includes(value) && <option value={value}>{labels[value] || value}</option>}
+        {matches.map(option => <option key={option} value={option}>{labels[option] || option}</option>)}
+        {allowOther && <option value={OTHER_PREFIX}>{otherOption}</option>}
       </select>
+      {allowOther && otherSelected && <input type="text" dir="auto" maxLength={500}
+        aria-label={otherPlaceholder} placeholder={otherPlaceholder}
+        className="border p-3 rounded w-full" value={value?.slice(OTHER_PREFIX.length) || ""}
+        onChange={event => onChange(`${OTHER_PREFIX}${event.target.value}`)} />}
       <p role="status">{term && t("matchingOptions", { count: matches.length })}</p>
     </div>
   );

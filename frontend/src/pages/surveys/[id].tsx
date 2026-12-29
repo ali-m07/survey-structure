@@ -63,6 +63,7 @@ export default function ManageSurvey() {
       </main>
     );
   const base = `${SURVEY_API}/surveys/${id}`;
+  const invalidRange = Boolean(start && end && start > end);
   const filters = new URLSearchParams({
     ...(start ? { start } : {}),
     ...(end ? { end } : {}),
@@ -71,7 +72,7 @@ export default function ManageSurvey() {
     <main
       dir={direction}
       lang={locale}
-      className="min-h-screen bg-blue-50 p-4 md:p-8"
+      className="min-h-screen bg-[#faf7f2] text-[#322138] break-words [&_a]:text-[#663877] [&_a]:underline [&_button]:disabled:opacity-50 p-4 md:p-8"
     >
       <Head>
         <title>
@@ -79,7 +80,7 @@ export default function ManageSurvey() {
         </title>
       </Head>
       <div className="max-w-5xl mx-auto space-y-6">
-        <nav className="flex gap-4">
+        <nav className="flex flex-wrap gap-4 items-center">
           <Link href="/surveys">{t("nav.surveys")}</Link>
           {auth.canEdit && (
             <Link href={`/surveys/${id}/edit`}>{t("manage.builder")}</Link>
@@ -100,15 +101,17 @@ export default function ManageSurvey() {
             {t("common.error")}
           </p>
         )}
-        {notice && <p role="status">{notice}</p>}
-        <fieldset disabled={busy} className="space-y-6">
+        <p role="status" className="text-[#663877]">
+          {busy ? t("common.loading") : notice}
+        </p>
+        <fieldset disabled={busy} className="space-y-6 min-w-0" aria-busy={busy}>
           {auth.canEdit && (
-            <section className="bg-white rounded shadow p-6 space-y-4">
+            <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
               <h2 className="text-xl font-bold">{t("manage.publish")}</h2>
               <div className="flex flex-wrap gap-4">
                 {survey.status === "draft" && (
                   <button
-                    className="bg-blue-600 text-white p-3 rounded"
+                    className="bg-[#43264f] hover:bg-[#684079] text-white p-3 rounded-lg"
                     onClick={() =>
                       action(() => apiClient.post(`${base}/publish/`, {}))
                     }
@@ -148,7 +151,7 @@ export default function ManageSurvey() {
                     <label className="block">
                       {t("manage.responseLink")}
                       <input
-                        readOnly
+                        readOnly dir="ltr" onFocus={(event) => event.currentTarget.select()}
                         className="border p-3 rounded w-full"
                         value={
                           typeof window === "undefined"
@@ -157,7 +160,7 @@ export default function ManageSurvey() {
                         }
                       />
                     </label>
-                    <div className="flex gap-4">
+                    <div className="flex flex-wrap gap-4 items-center">
                       <Link href={`/survey/${id}`} target="_blank">
                         {t("manage.openPublic")}
                       </Link>
@@ -182,10 +185,10 @@ export default function ManageSurvey() {
             </section>
           )}
           {auth.canEdit && (
-            <section className="bg-white rounded shadow p-6 space-y-4">
+            <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
               <h2 className="text-xl font-bold">{t("manage.invite")}</h2>
               <form
-                className="flex flex-wrap gap-3"
+                className="flex flex-wrap gap-3 items-end"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const form = new FormData(e.currentTarget);
@@ -204,7 +207,7 @@ export default function ManageSurvey() {
                     name="email"
                     type="email"
                     required
-                    className="border p-2 block"
+                    className="border p-2 block rounded-lg max-w-full"
                   />
                 </label>
                 <label>
@@ -253,7 +256,7 @@ export default function ManageSurvey() {
                         {t("manage.personalLink")}
                         <input
                           className="border p-2 w-full"
-                          readOnly
+                          readOnly dir="ltr" onFocus={(event) => event.currentTarget.select()}
                           value={
                             typeof window === "undefined"
                               ? ""
@@ -267,16 +270,20 @@ export default function ManageSurvey() {
               </div>
             </section>
           )}
-          <section className="bg-white rounded shadow p-6 space-y-4">
+          <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
             <h2 className="text-xl font-bold">{t("manage.analytics")}</h2>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3 items-end">
               <label>
                 {t("manage.startDate")}
                 <input
                   type="date"
                   value={start}
-                  onChange={(e) => setStart(e.target.value)}
-                  className="border p-2 block"
+                  max={end || undefined}
+                  onChange={(e) => {
+                    setStart(e.target.value);
+                    setAnalytics(undefined);
+                  }}
+                  className="border p-2 block rounded-lg max-w-full"
                 />
               </label>
               <label>
@@ -284,13 +291,24 @@ export default function ManageSurvey() {
                 <input
                   type="date"
                   value={end}
-                  onChange={(e) => setEnd(e.target.value)}
-                  className="border p-2 block"
+                  min={start || undefined}
+                  aria-invalid={invalidRange}
+                  onChange={(e) => {
+                    setEnd(e.target.value);
+                    setAnalytics(undefined);
+                  }}
+                  className="border p-2 block rounded-lg max-w-full"
                 />
               </label>
             </div>
+            {invalidRange && (
+              <p role="alert" className="text-red-700">
+                {t("manage.startDate")} &le; {t("manage.endDate")}
+              </p>
+            )}
             <button
-              className="border p-3 rounded"
+              disabled={invalidRange}
+              className="bg-[#43264f] text-white p-3 rounded-lg"
               onClick={() =>
                 action(async () =>
                   setAnalytics(
@@ -305,6 +323,8 @@ export default function ManageSurvey() {
               {["csv", "xlsx", "pdf"].map((format) => (
                 <button
                   key={format}
+                  disabled={invalidRange}
+                  className="border rounded-lg px-4 py-3 hover:bg-[#faf7f2]"
                   onClick={() =>
                     action(() =>
                       apiClient.download(
@@ -347,12 +367,13 @@ export default function ManageSurvey() {
                       {Object.entries(q.distribution || {}).map(
                         ([label, count]) => (
                           <div key={label}>
-                            <div className="flex justify-between">
+                            <div className="flex justify-between gap-3">
                               <span className="break-all">{label}</span>
                               <span>{String(count)}</span>
                             </div>
                             <progress
-                              className="w-full"
+                              className="w-full accent-[#663877]"
+                              aria-label={label}
                               value={Number(count)}
                               max={Math.max(1, q.count)}
                             />
@@ -365,7 +386,7 @@ export default function ManageSurvey() {
               </>
             )}
           </section>
-          <section className="bg-white p-6 rounded shadow space-y-3">
+          <section className="bg-white p-4 sm:p-6 rounded-2xl border border-[#ded3df] space-y-3">
             <h2 className="text-xl font-bold">{t("manage.history")}</h2>
             <button
               onClick={() =>

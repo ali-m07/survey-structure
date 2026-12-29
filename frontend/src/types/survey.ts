@@ -1,6 +1,17 @@
 export type Predicate = { question: number; operator: string; value?: unknown };
 export type Condition = Predicate | { all: Condition[] } | { any: Condition[] };
+export type SurveyLocale = "fa" | "en" | "fr";
+export type ContentTranslation = Partial<{
+  title: string;
+  description: string;
+  question_text: string;
+  question_html: string;
+}>;
+export type SurveyTranslations = Partial<Record<SurveyLocale, ContentTranslation>>;
 export interface Rules {
+  secondary_text?: string;
+  allow_other?: boolean;
+  allow_none?: boolean;
   presentation?: "dropdown";
   min?: number;
   max?: number;
@@ -25,6 +36,9 @@ export interface Question {
   order: number;
   options: string[];
   validation_rules: Rules;
+  translations?: SurveyTranslations;
+  option_ids?: string[];
+  option_translations?: Record<string, Partial<Record<SurveyLocale, string>>>;
 }
 export interface Section {
   id: number;
@@ -33,6 +47,7 @@ export interface Section {
   description: string;
   order: number;
   questions: Question[];
+  translations?: SurveyTranslations;
 }
 export interface Survey {
   id: number;
@@ -41,6 +56,7 @@ export interface Survey {
   status: string;
   sections: Section[];
   settings: Record<string, any>;
+  translations?: SurveyTranslations;
   participant_count?: number;
   submission_count?: number;
   published_version?: number;
@@ -68,6 +84,7 @@ export const QUESTION_CAPABILITIES: Readonly<Record<string, Capability>> = {
   date: { group: "structured" },
 };
 export const QUESTION_TYPES = Object.keys(QUESTION_CAPABILITIES);
+export const COMMON_QUESTION_TYPES = ["text", "single_choice", "scale", "rating"];
 export const QUESTION_GROUPS = Array.from(
   new Set(QUESTION_TYPES.map(type => QUESTION_CAPABILITIES[type].group)),
 ).map(group => ({

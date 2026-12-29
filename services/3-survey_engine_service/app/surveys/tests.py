@@ -65,6 +65,49 @@ class SurveySecurityTests(TestCase):
         self.assertEqual(self.submit([{'question':self.q.id,'value':['B','A']}]).status_code,201)
         self.q.question_type='matrix';self.q.validation_rules={'rows':['R'],'columns':['C']};self.q.save()
         self.assertEqual(self.submit([{'question':self.q.id,'value':{'R':'wrong'}}]).status_code,400)
+
+    def test_choice_other_and_exclusive_none(self):
+        from app.surveys.services.choices import NONE_VALUE, OTHER_PREFIX
+        self.q.question_type='multiple_choice'
+        self.q.options=['A','B']
+        self.q.validation_rules={'allow_other':True,'allow_none':True,'min_choices':1}
+        self.q.save()
+        self.publish()
+        self.assertEqual(self.submit([{'question':self.q.id,'value':[OTHER_PREFIX]}]).status_code,400)
+        self.assertEqual(self.submit([{'question':self.q.id,'value':['A',OTHER_PREFIX+'Something else']}]).status_code,201)
+        self.assertEqual(self.submit([{'question':self.q.id,'value':[NONE_VALUE,'A']}]).status_code,400)
+        none=self.submit([{'question':self.q.id,'value':[NONE_VALUE]}])
+        self.assertEqual(none.status_code,201)
+        self.auth()
+        report=self.client.get(self.base+f'surveys/{self.survey.id}/export/',{'format':'csv'})
+        self.assertIn(b'Other: Something else',report.content)
+        self.assertIn(b'None of the above',report.content)
+
+    def test_single_choice_other_and_option_ids(self):
+        from app.surveys.services.choices import OTHER_PREFIX
+        self.q.question_type='single_choice'
+        self.q.options=['A','B']
+        self.q.validation_rules={'allow_other':True}
+        self.q.save()
+        self.auth()
+        url=self.base+f'questions/{self.q.id}/'
+        current=self.client.patch(url,{'options':['A','B']},format='json')
+        self.assertEqual(current.status_code,200)
+        ids_by_option=dict(zip(current.data['options'],current.data['option_ids']))
+        translated=self.client.patch(url,{'option_translations':{ids_by_option['A']:{'fa':'گزینه الف'}}},format='json')
+        self.assertEqual(translated.status_code,200)
+        reordered=self.client.patch(url,{'options':['B','A']},format='json')
+        self.assertEqual(reordered.status_code,200)
+        self.assertEqual(dict(zip(reordered.data['options'],reordered.data['option_ids'])),ids_by_option)
+        self.assertEqual(reordered.data['option_translations'][ids_by_option['A']]['fa'],'گزینه الف')
+        analysis=self.client.get(self.base+f'surveys/{self.survey.id}/analytics/')
+        self.assertEqual(analysis.data['questions'][0]['options'],[
+            {'id':ids_by_option['B'],'label':'B'},
+            {'id':ids_by_option['A'],'label':'A'},
+        ])
+        self.q.refresh_from_db()
+        self.publish()
+        self.assertEqual(self.submit([{'question':self.q.id,'value':OTHER_PREFIX+'Custom'}]).status_code,201)
     def test_malformed_settings(self):
         self.auth()
         self.assertEqual(self.client.patch(self.base+f'surveys/{self.survey.id}/',{'settings':[]},format='json').status_code,400)

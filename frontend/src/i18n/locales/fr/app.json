@@ -1,4 +1,9 @@
 {
+  "surveys.editDetails": "Modifier le titre et la description",
+  "surveys.save": "Enregistrer",
+  "surveys.cancel": "Annuler",
+  "surveys.statusFilter": "Filtrer par statut",
+  "surveys.allStatuses": "Tous les statuts",
   "nav.workspace": "Espace de travail",
   "nav.surveys": "Questionnaires",
   "nav.analytics": "Analyses",

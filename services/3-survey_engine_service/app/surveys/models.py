@@ -71,6 +71,8 @@ class Question(models.Model):
     is_required = models.BooleanField(default=False)
     order = models.IntegerField(default=0)
     options = models.JSONField(default=list, blank=True)  # For multiple choice, etc.
+    option_ids = models.JSONField(default=list, blank=True)
+    option_translations = models.JSONField(default=dict, blank=True)
     validation_rules = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -31,7 +31,23 @@ class QuestionSerializer(serializers.ModelSerializer):
         if not isinstance(rules,dict) or not isinstance(options,list) or any(not isinstance(v,str) for v in options): raise serializers.ValidationError('Settings must be an object and options an array of text.')
         kind = attrs.get('question_type', getattr(self.instance, 'question_type', None))
         from app.surveys.services.validation import validate_presentation
+        from app.surveys.services.choices import option_ids, validate_ids, validate_options
         validate_presentation(kind, rules)
+        validate_options(kind, rules, options)
+        if "option_ids" in attrs:
+            validate_ids(attrs["option_ids"], options)
+        elif "options" in attrs:
+            attrs["option_ids"] = option_ids(options, self.instance)
+        translations = attrs.get("option_translations", getattr(self.instance, "option_translations", {}))
+        ids = attrs.get("option_ids", getattr(self.instance, "option_ids", []))
+        if not isinstance(translations, dict) or any(
+            key not in ids or not isinstance(locales, dict) or any(
+                locale not in {"fa", "en", "fr"} or not isinstance(label, str) or len(label) > 500
+                for locale, label in locales.items()
+            )
+            for key, locales in translations.items()
+        ):
+            raise serializers.ValidationError({"option_translations": "Translations must map option IDs to fa, en or fr text."})
         if kind in ('voice', 'file_upload'):
             raise serializers.ValidationError('File and voice uploads are not supported.')
         return attrs
@@ -39,7 +55,7 @@ class QuestionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Question
         fields = ['id', 'section', 'question_text', 'question_html', 'question_type', 'is_required',
-                 'order', 'options', 'validation_rules', 'created_at']
+                 'order', 'options', 'option_ids', 'option_translations', 'validation_rules', 'created_at']
         read_only_fields = ['id', 'created_at']
 
 

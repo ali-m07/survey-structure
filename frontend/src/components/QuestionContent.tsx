@@ -20,6 +20,34 @@ export default function QuestionContent({
       setSafe(null);
       return;
     }
+    setSafe({ source: html, html: sanitizeQuestionHtml(html) });
+  }, [html]);
+  const pipe = (source: string) =>
+    source.replace(/\{\{(\d+)\}\}/g, (_, id) => {
+      const value = answers[id];
+      return Array.isArray(value)
+        ? value.join(", ")
+        : typeof value === "object"
+          ? ""
+          : String(value ?? "");
+    });
+  let rendered = safe && safe.source === html ? safe.html : null;
+  if (rendered !== null && typeof document !== "undefined") {
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = rendered;
+    const walker = document.createTreeWalker(wrapper, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode())
+      walker.currentNode.textContent = pipe(walker.currentNode.textContent || "");
+    rendered = wrapper.innerHTML;
+  }
+  return rendered !== null ? (
+    <div className={styles.content} dangerouslySetInnerHTML={{ __html: rendered }} />
+  ) : (
+    <div className={styles.content}>{pipe(text)}</div>
+  );
+}
+
+export function sanitizeQuestionHtml(html: string): string {
     const cleaned = DOMPurify.sanitize(html, {
       ALLOWED_TAGS: [
         "p",
@@ -140,35 +168,5 @@ export default function QuestionContent({
         link.removeAttribute("href");
       link.setAttribute("rel", "noopener noreferrer");
     });
-    setSafe({ source: html, html: wrapper.innerHTML });
-  }, [html]);
-  const pipe = (source: string) =>
-    source.replace(/\{\{(\d+)\}\}/g, (_, id) => {
-      const value = answers[id];
-      return Array.isArray(value)
-        ? value.join(", ")
-        : typeof value === "object"
-          ? ""
-          : String(value ?? "");
-    });
-  // Pipe into DOM text nodes, never interpolate answers as HTML.
-  let rendered = safe && safe.source === html ? safe.html : null;
-  if (rendered !== null && typeof document !== "undefined") {
-    const wrapper = document.createElement("div");
-    wrapper.innerHTML = rendered;
-    const walker = document.createTreeWalker(wrapper, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode())
-      walker.currentNode.textContent = pipe(
-        walker.currentNode.textContent || "",
-      );
-    rendered = wrapper.innerHTML;
-  }
-  return rendered !== null ? (
-    <div
-      className={styles.content}
-      dangerouslySetInnerHTML={{ __html: rendered }}
-    />
-  ) : (
-    <div className={styles.content}>{pipe(text)}</div>
-  );
+    return wrapper.innerHTML;
 }

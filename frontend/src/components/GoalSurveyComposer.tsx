@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../i18n/LocaleProvider";
 import { API_BASE_URL, SURVEY_API } from "../services/api";
@@ -33,6 +33,7 @@ export default function GoalSurveyComposer({
   onApplied,
 }: Props) {
   const { t } = useTranslation("generator");
+  const composerId = useId();
   const { direction } = useLocale();
   const [goal, setGoal] = useState("");
   const [audience, setAudience] = useState("");
@@ -42,6 +43,9 @@ export default function GoalSurveyComposer({
   const [busy, setBusy] = useState<"generate" | "apply" | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const generateButton = useRef<HTMLButtonElement>(null);
   const active = useRef<AbortController | null>(null);
   const requestId = useRef(0);
   useEffect(() => {
@@ -57,6 +61,13 @@ export default function GoalSurveyComposer({
       active.current?.abort();
     };
   }, [surveyId, language]);
+  useEffect(() => {
+    if (success && !busy) generateButton.current?.focus();
+  }, [success, busy]);
+  useEffect(() => {
+    if (generation) reviewHeading.current?.focus();
+  }, [generation]);
+
   async function post<T>(
     action: string,
     body: unknown,
@@ -94,7 +105,6 @@ export default function GoalSurveyComposer({
     setBusy("generate");
     setError("");
     setSuccess(false);
-    setProposal(null);
     try {
       const result = await post<Proposal | { proposal: Proposal }>(
         "generate",
@@ -109,6 +119,7 @@ export default function GoalSurveyComposer({
       )
         throw new Error(t("failed"));
       setProposal(next);
+      setGeneration((value) => value + 1);
       setExcluded(new Set());
     } catch (reason) {
       if (!controller.signal.aborted && id === requestId.current)
@@ -125,8 +136,14 @@ export default function GoalSurveyComposer({
           .length,
       0,
     ) ?? 0;
+  const hasEmptyQuestion = proposal?.sections.some((section, si) =>
+    section.questions.some(
+      (question, qi) =>
+        !excluded.has(`${si}:${qi}`) && !question.question_text.trim(),
+    ),
+  );
   async function apply() {
-    if (!proposal || !included || disabled || busy) return;
+    if (!proposal || !included || disabled || busy || hasEmptyQuestion) return;
     const controller = new AbortController();
     active.current = controller;
     const id = ++requestId.current;
@@ -174,6 +191,7 @@ export default function GoalSurveyComposer({
         <label className={styles.field}>
           {t("goal")}
           <textarea
+            dir="auto"
             value={goal}
             onChange={(event) => setGoal(event.target.value)}
             placeholder={t("placeholder")}
@@ -186,6 +204,7 @@ export default function GoalSurveyComposer({
           <label className={styles.field}>
             {t("audience")}
             <input
+              dir="auto"
               value={audience}
               onChange={(event) => setAudience(event.target.value)}
               placeholder={t("audiencePlaceholder")}
@@ -213,6 +232,7 @@ export default function GoalSurveyComposer({
             type="button"
             className={styles.primary}
             disabled={disabled || !!busy || !goal.trim()}
+            ref={generateButton}
             onClick={generate}
           >
             {busy === "generate" ? t("generating") : t("generate")}
@@ -235,10 +255,12 @@ export default function GoalSurveyComposer({
           </p>
         )}
         {proposal && (
-          <div className={styles.review}>
+          <div className={styles.review} key={generation}>
             <div className={styles.reviewHeading}>
-              <h3>{t("review")}</h3>
-              <span>{t("selected", { count: included })}</span>
+              <h3 ref={reviewHeading} tabIndex={-1}>
+                {t("review")}
+              </h3>
+              <span role="status">{t("selected", { count: included })}</span>
             </div>
             <p className={styles.notice}>{t("unsaved")}</p>
             <h4>{proposal.title}</h4>
@@ -248,84 +270,109 @@ export default function GoalSurveyComposer({
                 <h4>{section.title}</h4>
                 {section.questions.map((question, qi) => {
                   const key = `${si}:${qi}`;
+                  const questionId = `${composerId}-${si}-${qi}`;
                   return (
-                    <details
+                    <div
                       key={key}
                       className={styles.question}
-                      open={undefined}
+                      style={{ display: "flex", alignItems: "flex-start" }}
                     >
-                      <summary>
-                        <span>{question.question_text}</span>
-                        <small>
-                          {t(`types.${question.question_type}`, {
-                            defaultValue: question.question_type,
-                          })}
-                        </small>
-                      </summary>
-                      <div className={styles.questionBody}>
-                        <label className={styles.include}>
-                          <input
-                            type="checkbox"
-                            checked={!excluded.has(key)}
-                            disabled={!!busy || disabled}
-                            onChange={(event) =>
-                              setExcluded((previous) => {
-                                const next = new Set(previous);
-                                if (event.target.checked) next.delete(key);
-                                else next.add(key);
-                                return next;
-                              })
-                            }
-                          />
-                          {t("include")}
-                        </label>
-                        <label className={styles.field}>
-                          {t("questionText")}
-                          <textarea
-                            value={question.question_text}
-                            disabled={!!busy || disabled}
-                            maxLength={2000}
-                            rows={2}
-                            onChange={(event) =>
-                              setProposal(
-                                (previous) =>
-                                  previous && {
-                                    ...previous,
-                                    sections: previous.sections.map(
-                                      (item, index) =>
-                                        index === si
-                                          ? {
-                                              ...item,
-                                              questions: item.questions.map(
-                                                (entry, index) =>
-                                                  index === qi
-                                                    ? {
-                                                        ...entry,
-                                                        question_text:
-                                                          event.target.value,
-                                                      }
-                                                    : entry,
-                                              ),
-                                            }
-                                          : item,
-                                    ),
-                                  },
-                              )
-                            }
-                          />
-                        </label>
-                        {question.options?.length > 0 && (
-                          <ul className={styles.options}>
-                            {question.options.map((option, index) => (
-                              <li key={index}>{option}</li>
-                            ))}
-                          </ul>
-                        )}
-                        <small>
-                          {question.is_required ? t("required") : t("optional")}
-                        </small>
-                      </div>
-                    </details>
+                      <label
+                        style={{ padding: 14, cursor: "pointer", display: "flex" }}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={t("include")}
+                          aria-describedby={questionId}
+                          style={{
+                            width: 20,
+                            height: 20,
+                            margin: 0,
+                            accentColor: "#633e65",
+                          }}
+                          checked={!excluded.has(key)}
+                          disabled={!!busy || disabled}
+                          onChange={(event) =>
+                            setExcluded((previous) => {
+                              const next = new Set(previous);
+                              if (event.target.checked) next.delete(key);
+                              else next.add(key);
+                              return next;
+                            })
+                          }
+                        />
+                      </label>
+                      <details style={{ flex: 1, minWidth: 0 }}>
+                        <summary
+                          style={{ overflowWrap: "anywhere", paddingInlineStart: 0 }}
+                        >
+                          <span
+                            id={questionId}
+                            dir="auto"
+                            style={{
+                              textDecoration: excluded.has(key) ? "line-through" : undefined,
+                              color: !excluded.has(key) && !question.question_text.trim()
+                                ? "#9b3e36"
+                                : undefined,
+                            }}
+                          >
+                            {question.question_text || t("questionText")}
+                          </span>
+                          <small>
+                            {t(`types.${question.question_type}`, {
+                              defaultValue: question.question_type,
+                            })} · {question.is_required ? t("required") : t("optional")}
+                          </small>
+                        </summary>
+                        <div className={styles.questionBody}>
+                          <label className={styles.field}>
+                            {t("questionText")}
+                            <textarea
+                              dir="auto"
+                              required={!excluded.has(key)}
+                              aria-invalid={!excluded.has(key) && !question.question_text.trim()}
+                              value={question.question_text}
+                              disabled={!!busy || disabled}
+                              maxLength={2000}
+                              rows={2}
+                              onChange={(event) =>
+                                setProposal(
+                                  (previous) =>
+                                    previous && {
+                                      ...previous,
+                                      sections: previous.sections.map(
+                                        (item, index) =>
+                                          index === si
+                                            ? {
+                                                ...item,
+                                                questions: item.questions.map(
+                                                  (entry, index) =>
+                                                    index === qi
+                                                      ? {
+                                                          ...entry,
+                                                          question_text:
+                                                            event.target.value,
+                                                        }
+                                                      : entry,
+                                                ),
+                                              }
+                                            : item,
+                                      ),
+                                    },
+                                )
+                              }
+                            />
+                          </label>
+                          {question.options?.length > 0 && (
+                            <ul className={styles.options}>
+                              {question.options.map((option, index) => (
+                                <li key={index}>{option}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </details>
+                    </div>
                   );
                 })}
               </div>
@@ -334,18 +381,7 @@ export default function GoalSurveyComposer({
               <button
                 type="button"
                 className={styles.primary}
-                disabled={
-                  disabled ||
-                  !!busy ||
-                  !included ||
-                  proposal.sections.some((section, si) =>
-                    section.questions.some(
-                      (question, qi) =>
-                        !excluded.has(`${si}:${qi}`) &&
-                        !question.question_text.trim(),
-                    ),
-                  )
-                }
+                disabled={disabled || !!busy || !included || hasEmptyQuestion}
                 onClick={apply}
               >
                 {busy === "apply"
@@ -356,7 +392,11 @@ export default function GoalSurveyComposer({
                 type="button"
                 className={styles.secondary}
                 disabled={!!busy}
-                onClick={() => setProposal(null)}
+                onClick={() => {
+                  setProposal(null);
+                  setError("");
+                  generateButton.current?.focus();
+                }}
               >
                 {t("discard")}
               </button>

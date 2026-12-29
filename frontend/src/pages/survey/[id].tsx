@@ -1,19 +1,24 @@
 import { useLocale } from "../../i18n/LocaleProvider";
 import LanguageSwitcher from "../../components/LanguageSwitcher";
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import { apiClient, SURVEY_API } from "../../services/api";
 import { Survey } from "../../types/survey";
 import { SurveyRunner } from "../../components/SurveyRunner";
+import { surveyForLocale } from "../../lib/surveyLocalization";
 export default function PublicSurvey() {
   const { t } = useTranslation("survey");
-  const { direction } = useLocale();
+  const { direction, locale } = useLocale();
   const router = useRouter();
   const [survey, setSurvey] = useState<Survey>();
   const [error, setError] = useState("");
   const token =
     typeof router.query.token === "string" ? router.query.token : undefined;
+  const localizedSurvey = useMemo(
+    () => survey && surveyForLocale(survey, locale),
+    [survey, locale],
+  );
   useEffect(() => {
     if (!router.isReady) return;
     let live = true;
@@ -40,10 +45,10 @@ export default function PublicSurvey() {
         <div className="flex justify-end mb-4">
           <LanguageSwitcher />
         </div>
-        {survey ? (
+        {localizedSurvey ? (
           <SurveyRunner
-            key={`${survey.id}:${token || ""}`}
-            survey={survey}
+            key={`${localizedSurvey.id}:${token || ""}`}
+            survey={localizedSurvey}
             token={token}
           />
         ) : (

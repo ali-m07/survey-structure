@@ -1,13 +1,18 @@
 import { useTranslation } from "react-i18next";
-import { CSSProperties, useEffect, useState } from "react";
+import { CSSProperties, useEffect, useId, useState } from "react";
 export default function SurveyScene({
   compact = false,
 }: {
   compact?: boolean;
 }) {
-  const { t } = useTranslation("scene");
+  const { t, i18n } = useTranslation("scene");
+  const secondLanguage = i18n.language.startsWith("en") ? "fa" : "en";
   const choices = t("scene.choices", { returnObjects: true }) as string[];
-  const [paused, setPaused] = useState(false);
+  const questionId = useId();
+  const [paused, setPaused] = useState(() =>
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setPaused(media.matches);
@@ -21,7 +26,7 @@ export default function SurveyScene({
     <div
       className={`pn-scene ${compact ? "pn-scene-compact" : ""} ${paused ? "is-paused" : "is-playing"}`}
       onPointerMove={(e) => {
-        if (e.pointerType !== "mouse") return;
+        if (paused || e.pointerType !== "mouse") return;
         const rect = e.currentTarget.getBoundingClientRect();
         setTilt({
           x: (e.clientX - rect.left) / rect.width - 0.5,
@@ -34,8 +39,8 @@ export default function SurveyScene({
         className="pn-scene-stage"
         style={
           {
-            "--tilt-x": `${tilt.x * 9}deg`,
-            "--tilt-y": `${-tilt.y * 7}deg`,
+            "--tilt-x": `${paused ? 0 : tilt.x * 9}deg`,
+            "--tilt-y": `${paused ? 0 : -tilt.y * 7}deg`,
           } as CSSProperties
         }
       >
@@ -71,13 +76,43 @@ export default function SurveyScene({
             <br />
             {t("scene.titleAccent")}
           </h3>
-          <p>{t("scene.question")}</p>
-          <div className="pn-demo-choices">
+          <p id={questionId}>
+            {t("scene.question")}
+            <span className="block text-sm font-medium mt-1" dir="auto"
+              lang={secondLanguage}>
+              {t('scene.question', { lng: secondLanguage })}
+            </span>
+          </p>
+          <div
+            className="pn-demo-choices"
+            role="radiogroup"
+            aria-labelledby={questionId}
+            style={{ flexWrap: "wrap" }}
+          >
             {choices.map((label, i) => (
               <button
                 key={label}
+                type="button"
+                role="radio"
+                aria-checked={answer === i}
+                tabIndex={(answer ?? 0) === i ? 0 : -1}
+                style={{ minWidth: "max-content", paddingInline: 6 }}
                 onClick={() => setAnswer(i)}
-                aria-pressed={answer === i}
+                onKeyDown={(event) => {
+                  const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+                  const steps: Record<string, number> = {
+                    ArrowDown: 1,
+                    ArrowUp: -1,
+                    ArrowRight: rtl ? -1 : 1,
+                    ArrowLeft: rtl ? 1 : -1,
+                  };
+                  const step = steps[event.key];
+                  if (!step) return;
+                  event.preventDefault();
+                  const next = (i + step + choices.length) % choices.length;
+                  setAnswer(next);
+                  event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+                }}
                 className={answer === i ? "is-selected" : ""}
               >
                 <span className="pn-choice-circle" />
@@ -86,7 +121,7 @@ export default function SurveyScene({
             ))}
           </div>
           <div className="pn-demo-bottom">
-            <span aria-live="polite">
+            <span aria-live="polite" style={{ overflowWrap: "anywhere" }}>
               {answer === null
                 ? t("scene.try")
                 : t("scene.selected", { answer: choices[answer] })}
@@ -118,7 +153,7 @@ export default function SurveyScene({
           type="button"
           className="pn-motion-toggle"
           onClick={() => setPaused(!paused)}
-          aria-pressed={paused}
+          style={{ minHeight: 44 }}
         >
           {paused ? t("scene.play") : t("scene.pause")}
         </button>

@@ -17,6 +17,11 @@ export default function QuestionAnswerPreview({
           text={question.question_text}
           html={question.question_html}
         />
+        {question.validation_rules?.secondary_text && (
+          <div dir='auto' className='mt-2 whitespace-pre-wrap break-words font-medium text-[#663877]'>
+            {question.validation_rules.secondary_text}
+          </div>
+        )}
         {question.is_required && <span className="text-red-700"> *</span>}
       </div>
       <QuestionAnswerInput

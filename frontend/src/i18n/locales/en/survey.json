@@ -1,4 +1,11 @@
 {
+  "secondaryLanguage": "Second language",
+  "secondaryQuestion": "Question in the second language (optional)",
+  "otherOption": "Other",
+  "otherOptionPlaceholder": "Enter your answer",
+  "noneOfTheAbove": "None of the above",
+  "otherRequired": "Enter your answer for Other.",
+  "exclusiveNone": "None of the above must be selected by itself.",
   "flow": {
     "title": "Test survey paths",
     "help": "Save your rules first. Try sample answers here without recording a response. Select a question to edit it.",
@@ -154,6 +161,7 @@
     "startHint": "Start with any question type from the toolbox. Your first page is created automatically.",
     "startChoice": "Add a multiple-choice question",
     "optionNumber": "Option {{number}}",
+    "optionTranslations": "Option translations",
     "disagree": "Disagree",
     "neutral": "Neutral",
     "agree": "Agree",

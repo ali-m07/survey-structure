@@ -4,6 +4,7 @@ import math
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
+from .choices import valid_choice, NONE_VALUE, validate_options
 
 SUPPORTED = {'text','single_choice','multiple_choice','rating','scale','matrix','ranking','date','number','email','boolean','nps'}
 OPERATORS = {'equals','not_equals','contains','greater_than','less_than','answered'}
@@ -33,6 +34,7 @@ def validate_structure(survey):
         if not isinstance(rules, dict) or not isinstance(q.options, list):
             raise ValidationError('Question settings must be an object and options an array.')
         validate_presentation(q.question_type, rules)
+        validate_options(q.question_type, rules, q.options)
         if any(not isinstance(v,str) for v in q.options):
             raise ValidationError('Options must be strings.')
         for key in ('min','max','min_length','max_length','min_choices','max_choices'):
@@ -45,6 +47,8 @@ def validate_structure(survey):
                 raise ValidationError('Matrix rows and columns must be arrays of text.')
         if q.question_type in ('single_choice','multiple_choice','ranking','scale') and (not q.options or any(not v.strip() for v in q.options) or len(q.options) != len(set(q.options))):
             raise ValidationError('Choice options must be nonempty and unique.')
+        if q.question_type == 'multiple_choice' and rules.get('max_choices', len(q.options) + int(bool(rules.get('allow_other')))) > len(q.options) + int(bool(rules.get('allow_other'))):
+            raise ValidationError('Maximum choices exceed the available options.')
         if q.question_type == 'matrix' and (not rules.get('rows') or not (rules.get('columns') or q.options)):
             raise ValidationError('Matrix requires rows and columns.')
         for low, high in [('min','max'),('min_length','max_length'),('min_choices','max_choices')]:
@@ -89,11 +93,12 @@ def validate_value(q, value):
     elif kind == 'boolean':
         if not isinstance(value,bool): raise ValidationError('Expected true or false.')
     elif kind in ('single_choice','scale'):
-        if value not in q.options: raise ValidationError('Unknown option.')
+        if not valid_choice(value, q.options, rules): raise ValidationError('Unknown option.')
     elif kind in ('multiple_choice','ranking'):
-        if not isinstance(value,list) or any(not isinstance(v,str) for v in value) or len(value)!=len(set(value)) or any(v not in q.options for v in value): raise ValidationError('Invalid selected options.')
+        if not isinstance(value,list) or any(not isinstance(v,str) for v in value) or len(value)!=len(set(value)) or any(not valid_choice(v, q.options, rules) for v in value): raise ValidationError('Invalid selected options.')
+        if NONE_VALUE in value and value != [NONE_VALUE]: raise ValidationError('None of the above must be selected by itself.')
         if kind == 'ranking' and set(value)!=set(q.options): raise ValidationError('Rank all options exactly once.')
-        if kind == 'multiple_choice' and not rules.get('min_choices',0) <= len(value) <= rules.get('max_choices',len(q.options)): raise ValidationError('Invalid number of selections.')
+        if kind == 'multiple_choice' and NONE_VALUE not in value and not rules.get('min_choices',0) <= len(value) <= rules.get('max_choices',len(q.options) + int(bool(rules.get('allow_other')))): raise ValidationError('Invalid number of selections.')
     elif kind == 'matrix':
         rows, columns = rules.get('rows',[]),rules.get('columns') or q.options
         if not isinstance(value,dict) or any(k not in rows or v not in columns for k,v in value.items()) or q.is_required and set(value)!=set(rows): raise ValidationError('Invalid matrix answers.')

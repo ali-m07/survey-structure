@@ -1,4 +1,11 @@
 {
+  "secondaryLanguage": "Deuxième langue",
+  "secondaryQuestion": "Question dans la deuxième langue (facultatif)",
+  "otherOption": "Autre",
+  "otherOptionPlaceholder": "Saisissez votre réponse",
+  "noneOfTheAbove": "Aucune de ces réponses",
+  "otherRequired": "Saisissez votre réponse pour Autre.",
+  "exclusiveNone": "Aucune de ces réponses doit être sélectionnée seule.",
   "flow": {
     "title": "Simuler le parcours",
     "help": "Enregistrez les règles puis simulez des réponses sans les enregistrer. Sélectionnez une question pour la modifier.",
@@ -154,6 +161,7 @@
     "startHint": "Choisissez un type de question. La première page est créée automatiquement.",
     "startChoice": "Ajouter une question à choix unique",
     "optionNumber": "Option {{number}}",
+    "optionTranslations": "Traductions des options",
     "disagree": "Pas d’accord",
     "neutral": "Neutre",
     "agree": "D’accord",
