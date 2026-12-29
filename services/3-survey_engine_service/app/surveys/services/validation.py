@@ -14,6 +14,16 @@ def ordered_questions(survey):
 def questions(survey):
     return [q for section in ordered_questions(survey) for q in section.questions.order_by('order','id')]
 
+def validate_presentation(kind, rules):
+    if "presentation" in rules and (kind != "single_choice" or rules["presentation"] != "dropdown"):
+        raise ValidationError({"presentation": "Dropdown presentation requires a single-choice question."})
+
+
+def validate_presentation(kind, rules):
+    if "presentation" in rules and (kind != "single_choice" or rules["presentation"] != "dropdown"):
+        raise ValidationError({"presentation": "Dropdown presentation requires a single-choice question."})
+
+
 def validate_structure(survey):
     qs = questions(survey)
     if not qs:
@@ -25,6 +35,8 @@ def validate_structure(survey):
         rules = q.validation_rules
         if not isinstance(rules, dict) or not isinstance(q.options, list):
             raise ValidationError('Question settings must be an object and options an array.')
+        validate_presentation(q.question_type, rules)
+        validate_presentation(q.question_type, rules)
         if any(not isinstance(v,str) for v in q.options):
             raise ValidationError('Options must be strings.')
         for key in ('min','max','min_length','max_length','min_choices','max_choices'):

@@ -1,4 +1,5 @@
 export interface Rules {
+  presentation?: "dropdown";
   min?: number;
   max?: number;
   min_length?: number;
@@ -42,17 +43,30 @@ export interface Survey {
   starts_at?: string | null;
   ends_at?: string | null;
 }
-export const QUESTION_TYPES = [
-  ["text", "متن"],
-  ["email", "ایمیل"],
-  ["number", "عدد"],
-  ["single_choice", "تک انتخابی"],
-  ["multiple_choice", "چند انتخابی"],
-  ["boolean", "بله / خیر"],
-  ["rating", "امتیاز"],
-  ["scale", "لیکرت"],
-  ["nps", "NPS"],
-  ["matrix", "ماتریس"],
-  ["ranking", "رتبه بندی"],
-  ["date", "تاریخ"],
-];
+interface Capability {
+  group: "input" | "choice" | "scale" | "structured";
+  options?: boolean;
+  dropdown?: boolean;
+  jump?: boolean;
+}
+export const QUESTION_CAPABILITIES: Readonly<Record<string, Capability>> = {
+  text: { group: "input" },
+  email: { group: "input" },
+  number: { group: "input" },
+  single_choice: { group: "choice", options: true, dropdown: true, jump: true },
+  multiple_choice: { group: "choice", options: true },
+  boolean: { group: "choice", jump: true },
+  rating: { group: "scale", jump: true },
+  scale: { group: "scale", options: true, jump: true },
+  nps: { group: "scale", jump: true },
+  matrix: { group: "structured" },
+  ranking: { group: "structured", options: true },
+  date: { group: "structured" },
+};
+export const QUESTION_TYPES = Object.keys(QUESTION_CAPABILITIES);
+export const QUESTION_GROUPS = Array.from(
+  new Set(QUESTION_TYPES.map(type => QUESTION_CAPABILITIES[type].group)),
+).map(group => ({
+  group,
+  types: QUESTION_TYPES.filter(type => QUESTION_CAPABILITIES[type].group === group),
+}));

@@ -67,18 +67,32 @@
   color: #766477;
   margin-bottom: 16px;
 }
+.typeGroup h3 {
+  color: #705379;
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (min-width: 651px) {
+  .toolbox {
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+  }
+}
 .types {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 28px;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 5px;
+  margin-bottom: 14px;
 }
 .types button {
   display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   padding: 10px 8px;
-  text-align: start;
+  text-align: center;
   border: 1px solid #e7dfe7;
   border-radius: 8px;
   font-size: 12px;
@@ -249,9 +263,7 @@
   .toolbox {
     padding: 14px;
   }
-  .types {
-    grid-template-columns: 1fr;
-  }
+  .types button { padding-inline: 3px; }
 }
 @media (max-width: 650px) {
   .builder {

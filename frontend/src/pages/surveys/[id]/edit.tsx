@@ -10,7 +10,7 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import Link from "next/link";
 import { apiClient, SURVEY_API } from "../../../services/api";
-import { Survey, Question, QUESTION_TYPES } from "../../../types/survey";
+import { Survey, Question, QUESTION_TYPES, QUESTION_GROUPS, QUESTION_CAPABILITIES } from "../../../types/survey";
 import { AutoField } from "../../../components/AutoField";
 import { SurveyRunner } from "../../../components/SurveyRunner";
 import { registerSave, savePendingFields } from "../../../services/autosave";
@@ -272,14 +272,19 @@ export default function Builder() {
             <aside className={styles.toolbox}>
               <h2>{t("studio.addType")}</h2>
               <p>{t("studio.typeHint")}</p>
-              <div className={styles.types}>
-                {QUESTION_TYPES.map(([type]) => (
+              {QUESTION_GROUPS.map(({group, types}) => (
+                <section key={group} className={styles.typeGroup}>
+                  <h3>{extra("group_" + group)}</h3>
+                  <div className={styles.types}>
+                {types.map((type) => (
                   <button key={type} onClick={() => createQuestion(type)}>
                     <TypeIcon type={type} />
                     <span>{t(`type_${type}`)}</span>
                   </button>
                 ))}
               </div>
+                </section>
+              ))}
               <OutlineDisclosure
                 activeId={activeQuestion?.id}
                 label={activeQuestion?.question_text || t("studio.outline")}
@@ -715,7 +720,7 @@ export default function Builder() {
                                     );
                                   }}
                                 >
-                                  {QUESTION_TYPES.map(([value]) => (
+                                  {QUESTION_TYPES.map((value) => (
                                     <option key={value} value={value}>
                                       {t(`type_${value}`)}
                                     </option>
@@ -737,12 +742,7 @@ export default function Builder() {
                                 />{" "}
                                 {t("required")}
                               </label>
-                              {[
-                                "single_choice",
-                                "multiple_choice",
-                                "ranking",
-                                "scale",
-                              ].includes(q.question_type) && (
+                              {QUESTION_CAPABILITIES[q.question_type]?.options && (
                                 <OptionsEditor
                                   key={`${q.id}-${q.question_type}`}
                                   value={q.options || []}
@@ -1124,6 +1124,17 @@ function RuleEditor({
   return (
     <div className="space-y-4 pt-3">
       {question.question_type === "nps" && <p>{extra("npsFixed")}</p>}
+      {QUESTION_CAPABILITIES[question.question_type]?.dropdown && (
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={rules.presentation === "dropdown"}
+            onChange={(event) => {
+              update("presentation", event.target.checked ? "dropdown" : undefined);
+              flush().catch((error) => setStatus(String(error)));
+            }}
+          />
+          {extra("dropdownMode")}
+        </label>
+      )}
       {bounds.map(([key, label]) => (
         <label key={key} className="block">
           {label}
@@ -1322,9 +1333,7 @@ function RuleEditor({
           </>
         )}
       </div>
-      {["single_choice", "scale", "rating", "nps", "boolean"].includes(
-        question.question_type,
-      ) &&
+      {QUESTION_CAPABILITIES[question.question_type]?.jump &&
         (later.length ? (
           <details className="border p-3 rounded space-y-2">
             <summary className="font-semibold">{t("branch")}</summary>

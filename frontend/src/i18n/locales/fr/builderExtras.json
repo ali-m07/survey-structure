@@ -28,5 +28,13 @@
   "invalidQuestion": "La question {{number}} nécessite un texte.",
   "invalidType": "Le type de la question {{number}} est inconnu.",
   "laterQuestionNeeded": "Ajoutez une question suivante pour créer un saut selon la réponse.",
-  "outlineCount": "{{count}} questions · Ouvrir la liste"
+  "outlineCount": "{{count}} questions · Ouvrir la liste",
+  "group_input": "Texte et nombres",
+  "group_choice": "Choix",
+  "group_scale": "Échelles",
+  "group_structured": "Données structurées",
+  "dropdownMode": "Utiliser une liste déroulante avec recherche",
+  "filterChoices": "Filtrer les options",
+  "chooseAnswer": "Sélectionner une option",
+  "matchingOptions": "Options trouvées · {{count}}"
 }

@@ -28,5 +28,13 @@
   "invalidQuestion": "Question {{number}} needs wording.",
   "invalidType": "Question {{number}} has an unknown type.",
   "laterQuestionNeeded": "Add a later question to create an answer-based jump.",
-  "outlineCount": "{{count}} questions · Open question list"
+  "outlineCount": "{{count}} questions · Open question list",
+  "group_input": "Text and numbers",
+  "group_choice": "Choices",
+  "group_scale": "Scales",
+  "group_structured": "Structured data",
+  "dropdownMode": "Use a searchable dropdown",
+  "filterChoices": "Filter options",
+  "chooseAnswer": "Choose an option",
+  "matchingOptions": "Matching options · {{count}}"
 }

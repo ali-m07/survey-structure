@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
-import { Survey, Question } from "../types/survey";
+import { Survey, Question, QUESTION_CAPABILITIES } from "../types/survey";
 import { apiClient, SURVEY_API } from "../services/api";
 import QuestionContent from "./QuestionContent";
 type Answers = Record<string, any>;
@@ -466,6 +466,9 @@ export function QuestionAnswerInput({
           ["single_choice", "multiple_choice"].includes(q.question_type)
         ? shuffleOptions(q.options, `${shuffleSeed}:${q.id}`)
         : q.options;
+    if (QUESTION_CAPABILITIES[q.question_type]?.dropdown && r.presentation === "dropdown") {
+      return <FilteredChoice key={identity} options={options} labelId={common["aria-labelledby"]} value={value} onChange={onChange} />;
+    }
     return (
       <div
         role="group"
@@ -580,4 +583,29 @@ function shuffleOptions(options: string[], seed: string) {
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
   return shuffled;
+}
+
+function FilteredChoice({ options, labelId, value, onChange }: {
+  options: string[];
+  labelId: string;
+  value?: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation("builderExtras");
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLocaleLowerCase();
+  const matches = options.filter(option => option.toLocaleLowerCase().includes(term));
+  return (
+    <div className="space-y-2" role="group" aria-labelledby={labelId}>
+      <input type="search" className="border p-3 rounded w-full" aria-label={t("filterChoices")}
+        placeholder={t("filterChoices")} value={query} onChange={event => setQuery(event.target.value)} />
+      <select className="border p-3 rounded w-full" aria-labelledby={labelId} value={value ?? ""}
+        onChange={event => { onChange(event.target.value); setQuery(""); }}>
+        <option value="">{t("chooseAnswer")}</option>
+        {value && !matches.includes(value) && options.includes(value) && <option value={value}>{value}</option>}
+        {matches.map(option => <option key={option} value={option}>{option}</option>)}
+      </select>
+      <p role="status">{term && t("matchingOptions", { count: matches.length })}</p>
+    </div>
+  );
 }

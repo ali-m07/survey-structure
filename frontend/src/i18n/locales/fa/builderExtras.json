@@ -28,5 +28,13 @@
   "invalidQuestion": "سؤال {{number}} به متن نیاز دارد.",
   "invalidType": "نوع سؤال {{number}} ناشناخته است.",
   "laterQuestionNeeded": "برای پرش بر اساس پاسخ، ابتدا یک سؤال بعد از این سؤال اضافه کنید.",
-  "outlineCount": "{{count}} سؤال · باز کردن فهرست سؤال‌ها"
+  "outlineCount": "{{count}} سؤال · باز کردن فهرست سؤال‌ها",
+  "group_input": "متن و عدد",
+  "group_choice": "انتخابی",
+  "group_scale": "مقیاس‌ها",
+  "group_structured": "داده‌های ساختاریافته",
+  "dropdownMode": "نمایش فهرست کشویی با جست‌وجو",
+  "filterChoices": "جست‌وجوی گزینه‌ها",
+  "chooseAnswer": "یک گزینه انتخاب کنید",
+  "matchingOptions": "تعداد گزینه‌های یافت‌شده · {{count}}"
 }

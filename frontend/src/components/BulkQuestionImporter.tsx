@@ -44,7 +44,7 @@ export default function BulkQuestionImporter({
           }));
       if (questions.length < 1 || questions.length > 100)
         throw Error(t("limit"));
-      const types = new Set(QUESTION_TYPES.map(([type]) => type));
+      const types = new Set(QUESTION_TYPES);
       questions = questions.map((q, index) => {
         if (
           !q ||
