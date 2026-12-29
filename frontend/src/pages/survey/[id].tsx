@@ -22,6 +22,14 @@ export default function PublicSurvey() {
   useEffect(() => {
     if (!router.isReady) return;
     let live = true;
+    setError("");
+    setSurvey(undefined);
+    const record = () => {
+      if (!live || !token || document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", record);
+      void apiClient.request(`${SURVEY_API}/public/surveys/${router.query.id}/open/`, "POST", { token }, true)
+        .catch(() => { /* Completion also records a missing first visit. */ });
+    };
     apiClient
       .request<Survey>(
         `${SURVEY_API}/public/surveys/${router.query.id}/${token ? `?token=${encodeURIComponent(token)}` : ""}`,
@@ -30,13 +38,19 @@ export default function PublicSurvey() {
         true,
       )
       .then((data) => {
-        if (live) setSurvey(data);
+        if (!live) return;
+        setSurvey(data);
+        if (token) {
+          document.addEventListener("visibilitychange", record);
+          record();
+        }
       })
       .catch((e) => {
         if (live) setError(String(e));
       });
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", record);
     };
   }, [router.isReady, router.query.id, token]);
   return (

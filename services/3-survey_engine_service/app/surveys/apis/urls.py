@@ -19,11 +19,14 @@ router.register(r'dei-question-sets', DEIQuestionSetViewSet)
 
 from .views import login, me, logout
 from .extras import templates, use_template, members, member_detail, webhooks, webhook_detail
-from .public import public_survey, submit
+from .public import public_survey, submit, record_open
 
+from .bulk import import_participants, export_participants
 from .space_members import space_members, remove_space_member
 
 urlpatterns = [
+    path('surveys/<int:pk>/participants/import/', import_participants),
+    path('surveys/<int:pk>/participants/export/', export_participants),
     path('spaces/<int:pk>/members/', space_members),
     path('spaces/<int:pk>/members/remove/', remove_space_member),
     path('templates/', templates),
@@ -33,6 +36,7 @@ urlpatterns = [
     path('surveys/<int:pk>/webhooks/', webhooks),
     path('webhooks/<int:pk>/', webhook_detail),
     path('public/surveys/<int:pk>/', public_survey),
+    path('public/surveys/<int:pk>/open/', record_open),
     path('public/surveys/<int:pk>/submit/', submit),
     path('auth/login/', login),
     path('auth/me/', me),

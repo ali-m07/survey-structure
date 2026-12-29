@@ -1,0 +1,37 @@
+.panel {display:grid;grid-template-columns:minmax(0,1fr);gap:18px;border:1px solid #e4dbe3;border-radius:20px;padding:clamp(14px,3vw,28px);background:white;container-type:inline-size}
+.panel h2 {font-size:1.26rem;font-weight:700}
+.row,.controls {display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.row input {flex:1 1 200px;width:100%;min-width:0}
+.panel input[type=search],.people input {border:1px solid #cabbd0;border-radius:11px;background:white;padding:10px 12px;min-height:44px;width:100%}
+.drop {display:grid;gap:14px;padding:18px;border-radius:14px;border:1px dashed #b5a0be;background:#faf7fc}
+.drop label {font-weight:600;line-height:1.9}
+.drop p,.times {font-size:.86rem;color:#61516b;line-height:1.8}
+.drop input::file-selector-button {border:0;border-radius:10px;padding:10px 16px;color:#482853;background:#eae0ef;margin-inline-end:12px;cursor:pointer}
+.panel button.action {background:#582f69;color:white}
+.panel button:disabled {opacity:.55;cursor:not-allowed}
+.panel [role=alert] {color:#963741}
+.summary {padding:12px 16px;background:#eff8f5;color:#165e4c;border-radius:12px;line-height:1.9}
+.stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.stats button {display:flex;align-items:flex-start;justify-content:space-between;flex-direction:column;gap:5px;border:1px solid #dfd6e2;padding:12px 16px;text-align:start}
+.stats strong {font-size:1.35rem}
+.stats button[aria-pressed=true] {border-color:#653b71;box-shadow:inset 0 0 0 1px #653b71;color:#4f235e;background:#f6eff8}
+.people {list-style:none;padding:0;max-height:34rem;overflow:auto;overscroll-behavior:contain}
+.people li {padding:12px 4px;border-block-start:1px solid #ebe4eb}
+.person {display:grid;grid-template-columns:minmax(0,1fr) max-content minmax(0,1fr) auto;gap:12px;align-items:center;font-size:.92rem}
+.person bdi {overflow-wrap:anywhere;justify-self:start;max-width:100%}
+.person span {padding:4px 10px;border-radius:30px;font-size:.83rem;font-weight:600;justify-self:start}
+.times {display:grid;gap:3px}
+.pending {color:#5d5061;background:#f0edf0}
+.started {color:#89520d;background:#fff3dd}
+.completed {color:#0a654e;background:#def6eb}
+@container(max-width:850px) {
+  .person {grid-template-columns:minmax(0,1fr) auto}
+  .controls {justify-content:flex-end}
+}
+@container(max-width:550px) {
+  .stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .times,.controls {grid-column:1/-1}
+  .times:empty {display:none}
+  .controls {justify-content:start}
+  .row button,.controls button {flex:1 1 auto}
+}

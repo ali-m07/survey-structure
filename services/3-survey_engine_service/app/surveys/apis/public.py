@@ -33,8 +33,31 @@ def public_survey(request, pk):
     data['settings'] = {k:v for k,v in survey.settings.items() if k in ('language','welcome','allow_multiple','invitation_only','randomize_questions','randomize_options')}
     return Response(data)
 
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def record_open(request, pk):
+    token = request.data.get('token') if isinstance(request.data, dict) else None
+    if not isinstance(token, str) or not token or len(token) > 255:
+        raise ValidationError('Invalid invitation token.')
+    participant = available(get_object_or_404(Survey, pk=pk), token)
+    Participant.objects.filter(pk=participant.pk, started_at__isnull=True).update(started_at=timezone.now())
+    return Response(status=204)
+
+
 class SubmissionThrottle(AnonRateThrottle):
-    scope='submission'
+    scope = 'submission'
+
+    def get_cache_key(self, request, view):
+        # A shared office network can have thousands of distinct invitees.
+        token = request.data.get('token') if isinstance(request.data, dict) else None
+        token = token or request.query_params.get('token')
+        if isinstance(token, str) and 0 < len(token) <= 255:
+            person = Participant.objects.filter(
+                survey_id=view.kwargs['pk'], token=token
+            ).values_list('pk', flat=True).first()
+            if person:
+                return self.cache_format % {'scope': self.scope, 'ident': f'invite-{person}'}
+        return super().get_cache_key(request, view)
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -68,8 +91,12 @@ def submit(request, pk):
     submission = Submission.objects.create(survey=survey, participant=participant, response_id=response_id, metadata={'response_id':response_id}, ip_address=request.META.get('REMOTE_ADDR'))
     Answer.objects.bulk_create([Answer(submission=submission,question=allowed[key],answer_value=value,answer_text=value if isinstance(value,str) else '') for key,value in values.items()])
     if participant:
-        participant.completed_at = timezone.now()
-        participant.save(update_fields=['completed_at'])
+        from django.db.models.functions import Coalesce
+        from django.db.models import Value
+        now = timezone.now()
+        Participant.objects.filter(pk=participant.pk).update(
+            started_at=Coalesce('started_at', Value(now)), completed_at=now,
+        )
     from app.surveys.services.webhooks import enqueue
     enqueue(submission)
     return Response({'id':submission.id,'status':'completed'},status=201)

@@ -1,3 +1,4 @@
+import InvitationPanel from "../../components/InvitationPanel";
 import Head from "next/head";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../../i18n/LocaleProvider";
@@ -37,7 +38,7 @@ export default function ManageSurvey() {
   const [refresh, setRefresh] = useState(0);
   const [reportError, setReportError] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
-  const [participants, setParticipants] = useState<any[]>([]);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,10 +50,6 @@ export default function ManageSurvey() {
     try {
       const current = await apiClient.get<Survey>(`${SURVEY_API}/surveys/${id}/`);
       setSurvey(current);
-      const list = auth.canEdit && current.can_edit
-        ? await apiClient.get<any>(`${SURVEY_API}/participants/?survey=${id}`)
-        : [];
-      setParticipants(Array.isArray(list) ? list : list.results || []);
     } catch (e) {
       setError(t("common.error"));
     }
@@ -258,7 +255,7 @@ export default function ManageSurvey() {
                       survey: survey.id,
                       email: form.get("email"),
                       is_anonymous: form.get("anonymous") === "on",
-                    }),
+                    }).then(() => setRevision(value => value + 1)),
                   );
                 }}
               >
@@ -279,56 +276,8 @@ export default function ManageSurvey() {
                   {t("manage.addParticipant")}
                 </button>
               </form>
-              <div className="space-y-3">
-                {participants.map((p) => (
-                  <div key={p.id} className="border p-3 rounded space-y-2">
-                    <p>
-                      {p.email} ·{" "}
-                      {p.completed_at
-                        ? t("manage.completed")
-                        : p.delivery_status
-                          ? t(`status.${p.delivery_status}`, {
-                              defaultValue: p.delivery_status,
-                            })
-                          : t("manage.registered")}
-                    </p>
-                    <button
-                      className="border p-2 rounded"
-                      onClick={() =>
-                        action(async () => {
-                          const result = await apiClient.post<any>(
-                            `${SURVEY_API}/participants/${p.id}/send_invitation/`,
-                            {},
-                          );
-                          setNotice(
-                            t("manage.delivery", {
-                              status: t(`status.${result.status}`, {
-                                defaultValue: result.status,
-                              }),
-                            }),
-                          );
-                        })
-                      }
-                    >
-                      {t("manage.send")}
-                    </button>
-                    {p.token && (
-                      <label className="block text-sm">
-                        {t("manage.personalLink")}
-                        <input
-                          className="border p-2 w-full"
-                          readOnly dir="ltr" onFocus={(event) => event.currentTarget.select()}
-                          value={
-                            typeof window === "undefined"
-                              ? ""
-                              : `${window.location.origin}/survey/${id}?token=${encodeURIComponent(p.token)}`
-                          }
-                        />
-                      </label>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <InvitationPanel key={survey.id} surveyId={survey.id} active={survey.status === "active"}
+                revision={revision} onRefresh={load} />
             </section>
           )}
           {section === "report" && <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">

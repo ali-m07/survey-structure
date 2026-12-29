@@ -1,0 +1,192 @@
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useLocale } from "../i18n/LocaleProvider";
+import { apiClient, SURVEY_API } from "../services/api";
+import css from "./InvitationPanel.module.css";
+
+type Status = "pending" | "started" | "completed";
+type Person = {
+  id: number;
+  email: string;
+  token: string;
+  started_at: string | null;
+  completed_at: string | null;
+};
+type Tracking = Record<Status, number> & { total: number; count: number; results: Person[] };
+type Summary = { created: number; existing: number; duplicates: number; invalid: number; invalid_rows: number[] };
+const filters = ["all", "pending", "started", "completed"] as const;
+
+export default function InvitationPanel({ surveyId, onRefresh, active, revision: sourceRevision }: { surveyId: number; active: boolean; revision: number; onRefresh: () => void }) {
+  const { t } = useTranslation("survey");
+  const { locale } = useLocale();
+  const endpoint = SURVEY_API + "/surveys/" + surveyId + "/participants/";
+  const [tracking, setTracking] = useState<Tracking>();
+  const [status, setStatus] = useState<typeof filters[number]>("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState<"upload" | "export" | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState("");
+  const [summary, setSummary] = useState<Summary>();
+  const [selected, setSelected] = useState<File>();
+  const [sending, setSending] = useState<number>();
+  const [delivery, setDelivery] = useState<{id:number; message:string}>();
+  const [copied, setCopied] = useState<number>();
+  const [manual, setManual] = useState<number>();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const pages = Math.ceil((tracking?.count || 0) / 50);
+  const format = new Intl.NumberFormat(locale).format;
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
+
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setFailed(false);
+    setCopied(undefined);
+    setManual(undefined);
+    const timer = window.setTimeout(async () => {
+      const query = new URLSearchParams({ page: String(page), status, search: search.trim() });
+      try {
+        const data = await apiClient.get<Tracking>(endpoint + "tracking/?" + query);
+        if (current) setTracking(data);
+      } catch {
+        if (current) {
+          setFailed(true);
+          setTracking(undefined);
+        }
+      } finally {
+        if (current) setLoading(false);
+      }
+    }, search ? 300 : 0);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [endpoint, status, search, page, revision, sourceRevision]);
+
+  async function upload() {
+    if (!selected || busy) return;
+    setBusy("upload");
+    setError("");
+    setSummary(undefined);
+    const form = new FormData();
+    form.set("file", selected);
+    try {
+      const result = await apiClient.request<Summary>(endpoint + "import/", "POST", form);
+      setSummary(result);
+      if (fileInput.current) fileInput.current.value = "";
+      setSelected(undefined);
+      setPage(1);
+      setSearch("");
+      setStatus("all");
+      setRevision(value => value + 1);
+      onRefresh();
+    } catch { setError("inviteUploadFailed"); }
+    finally { setBusy(null); }
+  }
+
+  async function download() {
+    if (busy) return;
+    setBusy("export");
+    setError("");
+    try {
+      const csv = await apiClient.get<Blob>(endpoint + "export/");
+      const url = URL.createObjectURL(csv);
+      const element = document.createElement("a");
+      element.href = url;
+      element.download = "invitations-" + surveyId + ".csv";
+      element.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch { setError("inviteExportFailed"); }
+    finally { setBusy(null); }
+  }
+
+  async function send(person: Person) {
+    if (!active || sending || !window.confirm(t("inviteConfirm", { email: person.email }))) return;
+    setSending(person.id);
+    setDelivery(undefined);
+    try {
+      const result = await apiClient.post<{ delivery_status: string }>(SURVEY_API + "/participants/" + person.id + "/send_invitation/", {});
+      setDelivery({id: person.id, message: result.delivery_status === "sent" ? "inviteSent" : "inviteTest"});
+    } catch { setDelivery({id: person.id, message: "inviteSendFailed"}); }
+    finally { setSending(undefined); }
+  }
+
+  async function copy(id: number, url: string) {
+    setManual(undefined);
+    setCopied(undefined);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(id);
+    } catch { setManual(id); }
+  }
+
+  return <section className={css.panel}>
+    <header className={css.row}>
+      <h2>{t("inviteTitle")}</h2>
+      <a download="emails.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFemail%0D%0A">{t("inviteTemplate")}</a>
+    </header>
+    <div className={css.drop}>
+      <label htmlFor="invitation-file">{t("inviteGuide")}</label>
+      <div className={css.row}>
+        <input ref={fileInput} id="invitation-file" type="file" accept=".csv,text/csv" disabled={!!busy}
+          onChange={event => { setSelected(event.target.files?.[0]); setError(""); setSummary(undefined); }} />
+        <button type="button" className={css.action} disabled={!selected || !!busy} onClick={upload}>
+          {t(busy === "upload" ? "inviteUploading" : "inviteUpload")}
+        </button>
+      </div>
+      <p>{t("invitePrivacy")}</p>
+    </div>
+    {error && <p role="alert">{t(error)}</p>}
+    {summary && <div role="status" className={css.summary}>
+      {t("inviteSummary", { created: format(summary.created), existing: format(summary.existing),
+        duplicates: format(summary.duplicates), invalid: format(summary.invalid) })}
+      {summary.invalid_rows.length > 0 && <p>{t("inviteInvalidRows")} <bdi>{summary.invalid_rows.slice(0, 20).map(value => format(value)).join(", ")}{summary.invalid > 20 && " …"}</bdi></p>}
+    </div>}
+    <div className={css.stats} role="group" aria-label={t("inviteFilter")}>
+      {filters.map(key => <button key={key} type="button" aria-pressed={status === key}
+        onClick={() => { setStatus(key); setPage(1); }}>
+        {t("invite_" + key)}
+        <strong>{tracking ? format(tracking[key === "all" ? "total" : key]) : "—"}</strong>
+      </button>)}
+    </div>
+    <div className={css.row}>
+      <input type="search" dir="auto" aria-label={t("inviteSearch")} placeholder={t("inviteSearch")} value={search}
+        onChange={event => { setSearch(event.target.value); setPage(1); }} />
+      <button type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>{t("inviteRefresh")}</button>
+      <button type="button" disabled={!tracking?.total || !!busy} onClick={download}>{t(busy === "export" ? "inviteDownloading" : "inviteDownload")}</button>
+    </div>
+    {failed ? <p role="alert">{t("inviteLoadFailed")}</p> : loading ? <p role="status">{t("loading")}</p> :
+      !tracking?.results.length ? <p role="status">{t(tracking?.total ? "inviteNoResults" : "inviteEmpty")}</p> :
+      <ul className={css.people}>
+        {tracking.results.map(person => {
+          const key = person.completed_at ? "completed" : person.started_at ? "started" : "pending";
+          const link = window.location.origin + "/survey/" + surveyId + "?token=" + encodeURIComponent(person.token);
+          return <li key={person.id}>
+            <div className={css.person}>
+              <bdi dir="ltr">{person.email}</bdi>
+              <span className={css[key]}>{t("invite_" + key)}</span>
+              <div className={css.times}>
+                {person.started_at && <time dateTime={person.started_at}>{t("inviteOpenedAt")} {date.format(new Date(person.started_at))}</time>}
+                {person.completed_at && <time dateTime={person.completed_at}>{t("inviteCompletedAt")} {date.format(new Date(person.completed_at))}</time>}
+              </div>
+              <div className={css.controls}>
+              {active && !person.completed_at && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
+                {t(sending === person.id ? "loading" : "inviteSend")}
+              </button>}
+              {person.token && <button type="button" onClick={() => void copy(person.id, link)}>
+                {t(copied === person.id ? "urlCopied" : "inviteCopy")}
+              </button>}
+              </div>
+            </div>
+            {delivery?.id === person.id && <p role="status">{t(delivery.message)}</p>}
+            {manual === person.id && <label>{t("copyManually")}<input autoFocus readOnly dir="ltr" value={link} onFocus={event => event.target.select()} /></label>}
+          </li>;
+        })}
+      </ul>}
+    {!loading && pages > 1 && <footer className={css.row}>
+      <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>{t("invitePrevious")}</button>
+      <span>{t("invitePage", { page: format(page), pages: format(pages) })}</span>
+      <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>{t("inviteNext")}</button>
+    </footer>}
+  </section>;
+}

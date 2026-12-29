@@ -13,14 +13,15 @@ class APIClient {
       typeof window !== "undefined" ? localStorage.getItem("token") : null;
     const tenant =
       typeof window !== "undefined" ? localStorage.getItem("tenant") : null;
+    const multipart = data instanceof FormData;
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method,
       headers: {
-        "Content-Type": "application/json",
+        ...(!multipart && { "Content-Type": "application/json" }),
         ...(!publicRequest && token ? { Authorization: `Token ${token}` } : {}),
         ...(!publicRequest && tenant ? { "X-Tenant-ID": tenant } : {}),
       },
-      ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
+      ...(data !== undefined ? { body: multipart ? data : JSON.stringify(data) } : {}),
     });
     if (!response.ok) {
       let details: unknown;
@@ -34,6 +35,7 @@ class APIClient {
       );
     }
     if (response.status === 204) return undefined as T;
+    if (response.headers.get("content-type")?.includes("text/csv")) return await response.blob() as T;
     return response.json();
   }
   get<T>(url: string) {

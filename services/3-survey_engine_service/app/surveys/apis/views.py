@@ -131,6 +131,39 @@ class SurveyViewSet(ScopedViewSet):
     queryset = Survey.objects.all().prefetch_related('sections__questions')
     serializer_class = SurveySerializer
     tenant_path = 'tenant_id'
+    @action(detail=True, methods=['get'], url_path='participants/tracking')
+    def tracking(self, request, pk=None):
+        from django.db.models import Count, Q
+        from django.shortcuts import get_object_or_404
+        survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+        participants = survey.participants.all()
+        conditions = {
+            'pending': Q(started_at__isnull=True, completed_at__isnull=True),
+            'started': Q(started_at__isnull=False, completed_at__isnull=True),
+            'completed': Q(completed_at__isnull=False),
+        }
+        state = request.query_params.get('status', 'all')
+        search = request.query_params.get('search', '').strip()
+        try:
+            page = int(request.query_params.get('page', 1))
+        except ValueError:
+            page = 0
+        if not 1 <= page <= 1000000 or len(search) > 320 or state not in ('all', *conditions):
+            raise ValidationError('Invalid tracking filters.')
+        totals = participants.aggregate(total=Count('pk'), **{
+            key: Count('pk', filter=predicate) for key, predicate in conditions.items()
+        })
+        if state != 'all':
+            participants = participants.filter(conditions[state])
+        if search:
+            participants = participants.filter(email__icontains=search)
+        start = (page - 1) * 50
+        rows = participants.order_by('-pk').values(
+            'id', 'email', 'token', 'started_at', 'completed_at', 'delivery_status', 'sent_at'
+        )[start:start + 50]
+        return Response({**totals, 'count': participants.count(), 'results': list(rows)},
+                        headers={'Cache-Control': 'private, no-store'})
+
     @action(detail=True, methods=['post'], throttle_classes=[GenerationThrottle])
     def generate(self, request, pk=None):
         survey = self.get_object()
