@@ -92,6 +92,61 @@ async function exercise(page, id, readSurvey) {
   const saved = (await readSurvey()).sections[0].questions;
   assert.equal(saved[0].id, first.id);
   assert.deepEqual(saved.slice(types.length).map(q => q.question_text), lines);
+  step = "JSON question and choice import";
+  const json = page.getByLabel("Question list", {exact:true});
+  await page.waitForFunction(field => field.value === "", await json.elementHandle());
+  await json.fill('{"questions":[{"question":"Choose","type":"radio","options":["A","B"]}]}');
+  const [imported] = await Promise.all([
+    page.waitForResponse(r => r.url().includes("/bulk-questions/") && r.request().method() === "POST"),
+    button("Add 1 questions").click(),
+  ]);
+  assert.equal(imported.status(), 201);
+  const choice = (await readSurvey()).sections[0].questions.at(-1);
+  assert.equal(choice.question_type, "single_choice");
+  assert.deepEqual(choice.options, ["A","B"]);
+  await summary("Paste options").click();
+  await page.getByLabel("One option per line or a JSON array").fill('["C","D"]');
+  const [changed] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/questions/"+choice.id+"/") && r.request().method() === "PATCH"),
+    button("Append options").click(),
+  ]);
+  assert.equal(changed.status(), 200);
+  const updated = (await readSurvey()).sections[0].questions.at(-1);
+  assert.deepEqual(updated.options, ["A","B","C","D"]);
+  assert.deepEqual(updated.option_ids.slice(0,2), choice.option_ids);
+  step = "move into a new section";
+  const [moved] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/move-section/")),
+    select(/^Move to/).selectOption("new"),
+  ]);
+  assert.equal(moved.status(), 200);
+  const destination = (await readSurvey()).sections.at(-1);
+  assert.equal(destination.questions[0].id, choice.id);
+  step = "translate question and option";
+  await page.getByRole("link", {name:"Translations", exact:true}).click();
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/translations/fr/")),
+    page.getByLabel("Translate into").selectOption("fr"),
+  ]);
+  const translation = original => page.locator("label").filter({
+    has:page.locator("bdi").filter({hasText:original}),
+  }).locator("textarea");
+  await translation(/^Choose$/).fill("Choisissez");
+  await translation(/^C$/).last().fill("Troisième");
+  await button("Save translations").click();
+  await page.getByText("Saved", {exact:true}).waitFor();
+  const [download] = await Promise.all([page.waitForEvent("download"), button("Download Excel").click()]);
+  assert.match(download.suggestedFilename(), /fr.xlsx$/);
+  await page.locator('input[type=file]').setInputFiles(await download.path());
+  await page.waitForFunction(() => !document.querySelector("fieldset[disabled]"));
+  assert.equal(await translation(/^Choose$/).inputValue(), "Choisissez");
+  step = "preview organization invitations";
+  await page.goto("/en/surveys/"+id+"?view=publish");
+  await summary("Directory and HTML invitations").click();
+  await page.locator("select:has(option[value=entra])").selectOption("entra");
+  await page.getByLabel(/HTML message/).fill("<strong>Invitation</strong>");
+  await button("Preview message").click();
+  await page.frameLocator("iframe[title='Preview message']").locator("strong").waitFor();
   for (const lang of ["fa","en","fr"]) {
     for (const width of [390,1440]) {
       step = lang + "-" + width;
