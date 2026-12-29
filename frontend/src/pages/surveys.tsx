@@ -1,12 +1,22 @@
 import Head from "next/head";
-import { useTranslation } from "react-i18next";
-import { useLocale } from "../i18n/LocaleProvider";
-import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
+import React, { FormEvent, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useAuth } from "../hooks/useAuth";
+import { useLocale } from "../i18n/LocaleProvider";
 import { apiClient, SURVEY_API } from "../services/api";
 import { Survey } from "../types/survey";
-import { useAuth } from "../hooks/useAuth";
+import styles from "./Surveys.module.css";
+
+const PAGE_SIZE = 8;
+const COVER_VARIANTS = [
+  "",
+  "coverOne",
+  "coverTwo",
+  "coverThree",
+] as const;
+
 export default function Surveys() {
   const { t } = useTranslation("app");
   const { locale, direction } = useLocale();
@@ -16,71 +26,156 @@ export default function Surveys() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<number>();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createWithAI, setCreateWithAI] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
-  const statuses = Array.from(new Set(surveys.map((survey) => survey.status)));
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const filtered = surveys.filter((survey) =>
-    (!status || survey.status === status) &&
-    `${survey.title} ${survey.description || ""}`
-      .toLocaleLowerCase(locale)
-      .includes(search.trim().toLocaleLowerCase(locale)),
-  );
-  const totalPages = Math.max(1, Math.ceil(filtered.length / 8));
+
+  const statuses = Array.from(new Set(surveys.map((survey) => survey.status)));
+  const filtered = surveys.filter((survey) => {
+    const matchesStatus = !status || survey.status === status;
+    const text = `${survey.title} ${survey.description || ""}`.toLocaleLowerCase(locale);
+    return matchesStatus && text.includes(search.trim().toLocaleLowerCase(locale));
+  });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
+  const pageItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
   const load = async () => {
-    setEditing(undefined);
     setLoading(true);
     try {
       const data = await apiClient.get<Survey[] | { results: Survey[] }>(
         `${SURVEY_API}/surveys/`,
       );
       setSurveys(Array.isArray(data) ? data : data.results);
-      setStatus("");
-      setPage(1);
       setError("");
-    } catch (e) {
+    } catch {
       setError(t("common.error"));
     } finally {
       setLoading(false);
     }
   };
+
+  const createSurvey = async (title: string, description: string, ai: boolean) => {
+    const created = await apiClient.post<Survey>(`${SURVEY_API}/surveys/`, {
+      title: title.trim(),
+      description,
+      settings: { language: locale },
+    });
+    const destination = `/surveys/${created.id}/edit${ai ? "?ai=1" : ""}`;
+    await router.push(destination);
+  };
+
   useEffect(() => {
-    if (!auth.loading) {
-      if (!auth.authenticated) router.replace("/login");
-      else {
-        load();
-      }
+    if (auth.loading) return;
+    if (!auth.authenticated) {
+      void router.replace("/login");
+      return;
     }
+    void load();
   }, [auth.loading, auth.authenticated, auth.tenant]);
+
+  useEffect(() => {
+    if (!router.isReady) return;
+    const intent = typeof router.query.new === "string" ? router.query.new : "";
+    if (intent === "1" || intent === "ai") {
+      setCreateOpen(true);
+      setCreateWithAI(intent === "ai");
+    }
+  }, [router.isReady, router.query.new]);
+
+  const submitCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await createSurvey(
+        String(form.get("title") || "").trim(),
+        String(form.get("description") || ""),
+        createWithAI,
+      );
+    } catch {
+      setError(t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const duplicate = async (survey: Survey) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const copy = await apiClient.post<Survey>(
+        `${SURVEY_API}/surveys/${survey.id}/duplicate/`,
+        {},
+      );
+      await router.push(`/surveys/${copy.id}/edit`);
+    } catch {
+      setError(t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <main
-      dir={direction}
-      lang={locale}
-      className="min-h-screen bg-[#faf7f2] text-[#322138] [&_a]:focus-visible:outline [&_button]:focus-visible:outline [&_button]:disabled:opacity-50 p-4 md:p-8"
-    >
+    <main dir={direction} lang={locale} className={styles.page}>
       <Head>
-        <title>
-          {t("nav.surveys")} | {t("brand")}
-        </title>
+        <title>{`${t("nav.surveys")} | ${t("brand")}`}</title>
       </Head>
-      <div className="max-w-5xl mx-auto space-y-6">
-        <nav className="flex flex-wrap gap-4 items-center border-b border-[#ded3df] pb-4 text-sm font-medium [&_a]:hover:underline">
-          <strong className="me-auto text-xl text-[#663877]">{t("brand")}</strong>
+      <div className={styles.shell}>
+        <nav className={styles.nav} aria-label={t("nav.workspace")}>
+          <strong className={styles.brand}>{t("brand")}</strong>
           <Link href="/workspace">{t("nav.workspace")}</Link>
           <Link href="/analytics">{t("nav.analytics")}</Link>
           <Link href="/templates">{t("nav.templates")}</Link>
-          <button onClick={() => auth.logout()}>{t("nav.logout")}</button>
+          {auth.isAdmin && <Link href="/team">{t("surveys.members")}</Link>}
+          <button type="button" className={styles.quietButton} onClick={() => auth.logout()}>
+            {t("nav.logout")}
+          </button>
         </nav>
-        <h1 className="text-3xl font-bold">{t("nav.surveys")}</h1>
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="flex flex-wrap items-center gap-2 min-w-0">
+
+        <header className={styles.hero}>
+          <div className={styles.heroCopy}>
+            <p className={styles.eyebrow}>{t("brand")}</p>
+            <h1>{t("surveys.galleryTitle")}</h1>
+            <p>{t("surveys.galleryDescription")}</p>
+          </div>
+          {auth.canEdit && (
+            <div className={styles.heroActions}>
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={() => {
+                  setCreateOpen(true);
+                  void router.replace("/surveys?new=1", undefined, { shallow: true });
+                }}
+              >
+                {t("surveys.startBlank")}
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={busy}
+                onClick={() => void router.push("/surveys?new=ai")}
+              >
+                {t("surveys.startAI")}
+              </button>
+            </div>
+          )}
+        </header>
+
+        <div className={styles.filterRow}>
+          <label className={styles.fieldLabel}>
             {t("surveys.organization")}
             <select
               value={auth.tenant || ""}
-              onChange={(e) => auth.switchTenant(e.target.value)}
-              className="border p-2 rounded-lg bg-white max-w-full"
+              onChange={(event) => auth.switchTenant(event.target.value)}
+              className={styles.control}
               disabled={auth.loading || !auth.memberships.length}
             >
               {auth.memberships.map((membership) => (
@@ -90,224 +185,249 @@ export default function Surveys() {
               ))}
             </select>
           </label>
-          <span className="text-sm text-slate-600">
+          <span className={styles.summary}>
             {auth.isAdmin
               ? t("roles.admin")
               : auth.canEdit
                 ? t("roles.editor")
                 : t("roles.viewer")}
           </span>
-          {auth.isAdmin && <Link href="/team">{t("surveys.members")}</Link>}
         </div>
-        {error && (
-          <p role="alert" className="text-red-700 bg-white p-4">
-            {t("common.error")}
-          </p>
-        )}
-        {auth.canEdit && (
-          <form
-            className="bg-white p-5 rounded-2xl border border-[#ded3df] space-y-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              const form = new FormData(e.currentTarget);
-              try {
-                const s = await apiClient.post<Survey>(
-                  `${SURVEY_API}/surveys/`,
-                  {
-                    title: String(form.get("title")).trim(),
-                    description: form.get("description"),
-                    settings: { language: locale },
-                  },
-                );
-                router.push(`/surveys/${s.id}/edit`);
-              } catch (e) {
-                setError(t("common.error"));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <h2 className="text-xl font-semibold">{t("surveys.new")}</h2>
-            <label className="block">
-              {t("surveys.title")}
-              <input
-                name="title"
-                pattern={String.raw`.*\S.*`}
-                required
-                className="block border border-[#cbbacf] p-3 rounded-lg w-full mt-1 focus:ring-2 focus:ring-[#9159aa]"
-              />
-            </label>
-            <label className="block">
-              {t("surveys.description")}
-              <textarea
-                name="description"
-                className="block border border-[#cbbacf] p-3 rounded-lg w-full mt-1 focus:ring-2 focus:ring-[#9159aa]"
-              />
-            </label>
-            <button
-              disabled={busy}
-              className="bg-[#43264f] hover:bg-[#684079] text-white px-5 py-3 rounded-lg"
-            >
-              {t("surveys.create")}
-            </button>
-          </form>
-        )}
-        <div className="grid gap-4 sm:grid-cols-[1fr_auto] items-end">
-          <label className="block space-y-2">
-            {t("surveys.search")}
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-              className="block border border-[#cbbacf] p-3 rounded-lg w-full bg-white focus:ring-2 focus:ring-[#9159aa]"
-            />
-          </label>
-          {statuses.length > 1 && (
-            <select
-              aria-label={t("surveys.statusFilter")}
-              className="border border-[#cbbacf] rounded-lg bg-white p-3 focus:ring-2 focus:ring-[#9159aa]"
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t("surveys.allStatuses")}</option>
-              {statuses.map((value) => (
-                <option key={value} value={value}>
-                  {t(`status.${value}`, { defaultValue: value })}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-        <div className="grid md:grid-cols-2 gap-4">
-          {filtered.slice((currentPage - 1) * 8, currentPage * 8).map((s) => (
-            <article
-              key={s.id}
-              className="bg-white p-5 rounded-2xl border border-[#ded3df] flex flex-col gap-3 min-w-0"
-            >
-              {editing === s.id && auth.canEdit && s.status === "draft" ? (
-                <form
-                  className="space-y-3"
-                  onSubmit={async (event) => {
-                    event.preventDefault();
-                    if (busy) return;
-                    const fields = new FormData(event.currentTarget);
-                    setBusy(true);
-                    setError("");
-                    try {
-                      const updated = await apiClient.patch<Survey>(
-                        `${SURVEY_API}/surveys/${s.id}/`,
-                        {
-                          title: String(fields.get("title")).trim(),
-                          description: fields.get("description"),
-                        },
-                      );
-                      setSurveys((items) => items.map((item) => item.id === s.id ? updated : item));
-                      setEditing(undefined);
-                    } catch {
-                      setError(t("common.error"));
-                    } finally {
-                      setBusy(false);
-                    }
+
+        {error && <p role="alert" className={styles.alert}>{error}</p>}
+
+        {auth.canEdit && createOpen && (
+          <section className={styles.createPanel} aria-labelledby="create-survey-heading">
+            <h2 id="create-survey-heading">
+              {createWithAI ? t("surveys.startAI") : t("surveys.new")}
+            </h2>
+            <form className={styles.createForm} onSubmit={submitCreate}>
+              <label className={styles.fieldLabel}>
+                {t("surveys.title")}
+                <input
+                  name="title"
+                  autoFocus
+                  required
+                  pattern={String.raw`.*\S.*`}
+                  disabled={busy}
+                  className={styles.control}
+                />
+              </label>
+              <label className={styles.fieldLabel}>
+                {t("surveys.description")}
+                <textarea name="description" disabled={busy} className={styles.control} />
+              </label>
+              <div className={styles.formActions}>
+                <button type="submit" disabled={busy} className={styles.primaryButton}>
+                  {t("surveys.create")}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={styles.quietButton}
+                  onClick={() => {
+                    setCreateOpen(false);
+                    setCreateWithAI(false);
+                    void router.replace("/surveys", undefined, { shallow: true });
                   }}
                 >
-                  <label className="block">
-                    {t("surveys.title")}
-                    <input name="title" autoFocus required pattern={String.raw`.*\S.*`}
-                      defaultValue={s.title} disabled={busy} className="block w-full rounded-lg border p-3" />
-                  </label>
-                  <label className="block">
-                    {t("surveys.description")}
-                    <textarea name="description" defaultValue={s.description} disabled={busy}
-                      className="block w-full rounded-lg border p-3" />
-                  </label>
-                  <div className="flex gap-3">
-                    <button disabled={busy} className="rounded-lg bg-[#43264f] px-4 py-3 text-white">
-                      {t("surveys.save")}
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => setEditing(undefined)}>
-                      {t("surveys.cancel")}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <>
-                  <h2 className="text-xl font-semibold break-words">{s.title}</h2>
-                  <p className="break-words text-[#6e5a70]">{s.description}</p>
-                  <p className="text-sm text-[#6e5a70]">
-                    {t("surveys.summary", {
-                      status: t(`status.${s.status}`, { defaultValue: s.status }),
-                      count: s.submission_count || 0,
-                    })}
-                  </p>
-                  <div className="mt-auto flex flex-wrap gap-3 [&_a]:rounded-lg [&_a]:bg-[#f3ebf6] [&_a]:px-4 [&_a]:py-3 [&_a]:font-medium [&_a]:text-[#663877] [&_a]:hover:bg-[#e9deef]">
-                    {auth.canEdit && s.status === "draft" && (
-                      <button disabled={busy} className="rounded-lg border px-4 py-3"
-                        onClick={() => setEditing(s.id)}>
-                        {t("surveys.editDetails")}
-                      </button>
-                    )}
-                    {auth.canEdit && s.status !== "draft" && (
-                      <button disabled={busy} className="rounded-lg bg-[#43264f] px-4 py-3 text-white"
-                        onClick={async () => {
-                          if (busy) return;
-                          setBusy(true);
-                          setError("");
-                          try {
-                            const copy = await apiClient.post<Survey>(`${SURVEY_API}/surveys/${s.id}/duplicate/`, {});
-                            await router.push(`/surveys/${copy.id}/edit`);
-                          } catch {
-                            setError(t("common.error"));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}>
-                        {t("manage.duplicate")}
-                      </button>
-                    )}
-                    {auth.canEdit && s.status === "draft" && (
-                      <Link href={`/surveys/${s.id}/edit`}>
-                        {t("manage.builder")}
-                      </Link>
-                    )}
-                    <Link href={`/surveys/${s.id}`}>
-                      {auth.canEdit
-                        ? t("surveys.publishReport")
-                        : t("surveys.report")}
-                    </Link>
-                  </div>
-                </>
-              )}
-            </article>
-          ))}
-        </div>
-        {!loading && !!surveys.length && !filtered.length && (
-          <p role="status">{t("surveys.noMatches")}</p>
+                  {t("surveys.cancel")}
+                </button>
+              </div>
+            </form>
+          </section>
         )}
+
+        <div className={styles.toolbar}>
+          <label className={styles.fieldLabel}>
+            {t("surveys.search")}
+            <span className={styles.searchWrap}>
+              <svg className={styles.searchIcon} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" strokeWidth="1.7" />
+                <path d="m16 16 4.4 4.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                className={`${styles.control} ${styles.controlSearch}`}
+              />
+            </span>
+          </label>
+          {statuses.length > 1 && (
+            <label className={styles.fieldLabel}>
+              {t("surveys.statusFilter")}
+              <select
+                className={styles.control}
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">{t("surveys.allStatuses")}</option>
+                {statuses.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`status.${value}`, { defaultValue: value })}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <div className={styles.metaRow}>
+          <span>{t("surveys.galleryCount", { count: filtered.length })}</span>
+          <span>{t("surveys.organization")}: {auth.tenant}</span>
+        </div>
+
+        <section className={styles.gallery} aria-label={t("nav.surveys")}>
+          {pageItems.map((survey, index) => {
+            const coverClass = [styles.cover, styles[COVER_VARIANTS[index % COVER_VARIANTS.length]]]
+              .filter(Boolean)
+              .join(" ");
+            const statusClass = survey.status === "active" ? styles.statusActive : styles.statusDraft;
+            return (
+              <article key={survey.id} className={styles.card}>
+                <div className={coverClass} aria-hidden="true">
+                  <span className={`${styles.status} ${statusClass}`}>
+                    {t(`status.${survey.status}`, { defaultValue: survey.status })}
+                  </span>
+                </div>
+                {editing === survey.id && auth.canEdit && survey.status === "draft" ? (
+                  <form
+                    className={`${styles.cardBody} ${styles.createForm}`}
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      if (busy) return;
+                      const fields = new FormData(event.currentTarget);
+                      setBusy(true);
+                      setError("");
+                      try {
+                        const updated = await apiClient.patch<Survey>(
+                          `${SURVEY_API}/surveys/${survey.id}/`,
+                          {
+                            title: String(fields.get("title") || "").trim(),
+                            description: String(fields.get("description") || ""),
+                          },
+                        );
+                        setSurveys((items) => items.map((item) => item.id === survey.id ? updated : item));
+                        setEditing(undefined);
+                      } catch {
+                        setError(t("common.error"));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <label className={styles.fieldLabel}>
+                      {t("surveys.title")}
+                      <input
+                        name="title"
+                        autoFocus
+                        required
+                        pattern={String.raw`.*\S.*`}
+                        defaultValue={survey.title}
+                        disabled={busy}
+                        className={styles.control}
+                      />
+                    </label>
+                    <label className={styles.fieldLabel}>
+                      {t("surveys.description")}
+                      <textarea
+                        name="description"
+                        defaultValue={survey.description}
+                        disabled={busy}
+                        className={styles.control}
+                      />
+                    </label>
+                    <div className={styles.formActions}>
+                      <button type="submit" disabled={busy} className={styles.primaryButton}>
+                        {t("surveys.save")}
+                      </button>
+                      <button type="button" disabled={busy} className={styles.quietButton} onClick={() => setEditing(undefined)}>
+                        {t("surveys.cancel")}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className={styles.cardBody}>
+                    <h2>{survey.title}</h2>
+                    {survey.description && <p className={styles.description}>{survey.description}</p>}
+                    <p className={styles.summary}>
+                      {t("surveys.summary", {
+                        status: t(`status.${survey.status}`, { defaultValue: survey.status }),
+                        count: survey.submission_count || 0,
+                      })}
+                    </p>
+                    <div className={styles.cardActions}>
+                      {auth.canEdit && survey.status === "draft" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className={styles.secondaryButton}
+                          onClick={() => setEditing(survey.id)}
+                        >
+                          {t("surveys.editDetails")}
+                        </button>
+                      )}
+                      {auth.canEdit && survey.status !== "draft" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className={styles.primaryButton}
+                          onClick={() => void duplicate(survey)}
+                        >
+                          {t("manage.duplicate")}
+                        </button>
+                      )}
+                      {auth.canEdit && survey.status === "draft" && (
+                        <Link className={styles.actionLink} href={`/surveys/${survey.id}/edit`}>
+                          {t("manage.builder")}
+                        </Link>
+                      )}
+                      <Link className={styles.actionLink} href={`/surveys/${survey.id}`}>
+                        {auth.canEdit ? t("surveys.publishReport") : t("surveys.report")}
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+          {!loading && !pageItems.length && (
+            <div className={styles.emptyState} role="status">
+              <strong>{surveys.length ? t("surveys.noMatches") : t("surveys.empty")}</strong>
+              {auth.canEdit && !surveys.length && (
+                <button
+                  type="button"
+                  className={styles.primaryButton}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  {t("surveys.startBlank")}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
         {totalPages > 1 && (
-          <nav
-            aria-label={t("pagination.label")}
-            className="flex flex-wrap gap-4 items-center"
-          >
+          <nav className={styles.pagination} aria-label={t("pagination.label")}>
             <button
+              type="button"
+              className={styles.secondaryButton}
               disabled={currentPage <= 1}
               onClick={() => setPage(currentPage - 1)}
             >
               {t("pagination.previous")}
             </button>
-            <span aria-live="polite">
-              {t("pagination.page", {
-                current: currentPage,
-                total: totalPages,
-              })}
-            </span>
+            <span aria-live="polite">{t("pagination.page", { current: currentPage, total: totalPages })}</span>
             <button
+              type="button"
+              className={styles.secondaryButton}
               disabled={currentPage >= totalPages}
               onClick={() => setPage(currentPage + 1)}
             >
@@ -315,10 +435,8 @@ export default function Surveys() {
             </button>
           </nav>
         )}
-        {loading && <p role="status">{t("common.loading")}</p>}
-        {!auth.loading && !loading && !surveys.length && !error && (
-          <p>{t("surveys.empty")}</p>
-        )}
+
+        {loading && <p role="status" className={styles.summary}>{t("common.loading")}</p>}
       </div>
     </main>
   );

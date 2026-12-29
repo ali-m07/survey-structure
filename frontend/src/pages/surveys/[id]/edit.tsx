@@ -27,6 +27,7 @@ export default function Builder() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [search, setSearch] = useState("");
   const [preview, setPreview] = useState(false);
   const [selectedSection, setSelectedSection] = useState<number>();
   const [selectedQuestion, setSelectedQuestion] = useState<number>();
@@ -93,6 +94,8 @@ export default function Builder() {
         {error || t("loading")} <Link href="/surveys">{t("back")}</Link>
       </main>
     );
+  const matches = (question: Question) =>
+    question.question_text.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale));
   const locked = survey.status !== "draft";
   const questionUpdate = async (q: Question, data: Partial<Question>) => {
     await patch("questions", q.id, data);
@@ -172,7 +175,10 @@ export default function Builder() {
       </Head>
       <div className={styles.container}>
         <nav className="flex flex-wrap items-center gap-4">
-          <LanguageSwitcher />
+          <Link className={styles.brand} href="/workspace" onClick={(event) => {
+            event.preventDefault();
+            action(() => router.push("/workspace"));
+          }}>{t("workspaceHome")}</Link>
           <Link
             href="/surveys"
             onClick={(e) => {
@@ -204,12 +210,13 @@ export default function Builder() {
           <button disabled={busy} onClick={() => action(async () => {}, true)}>
             {t("saveAll")}
           </button>
+          <LanguageSwitcher />
           <span role="status">{busy ? t("loading") : saved ? t("saved") : ""}</span>
         </nav>
         <header className={styles.heading}>
           <div>
             <h1>{survey.title || t("builder")}</h1>
-            <p>{t("studio.intro")}</p>
+
           </div>
           <span>
             {t("studio.questionCount", {
@@ -242,10 +249,11 @@ export default function Builder() {
           </div>
         )}
         {preview ? (
-          <SurveyRunner survey={survey} preview />
+          <div className={styles.previewStage}><SurveyRunner survey={survey} preview /></div>
         ) : (
           <fieldset disabled={busy || locked} className={styles.layout}>
-            <div className={styles.composer}>
+            <details className={styles.composer} open={query.ai === "1"}>
+              <summary>{t("creationTools")}</summary>
               <GoalSurveyComposer
                 surveyId={survey.id}
                 language={survey.settings?.language || locale}
@@ -281,10 +289,10 @@ export default function Builder() {
                 setSelectedSection(q.section);
                 setSelectedQuestion(q.id);
               })} />
-            </div>
+            </details>
             <aside className={styles.toolbox}>
               <h2>{t("studio.addType")}</h2>
-              <p>{t("studio.typeHint")}</p>
+
               <div className={styles.types}>
                 {COMMON_QUESTION_TYPES.map((type) => (
                   <button key={type} onClick={() => createQuestion(type)}>
@@ -315,8 +323,12 @@ export default function Builder() {
                 count={survey.sections.flatMap((s) => s.questions).length}
               >
                 <h2>{t("studio.outline")}</h2>
+                <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+                  aria-label={t("questionSearch")} placeholder={t("questionSearch")} />
+                {search && !survey.sections.some(section => section.questions.some(matches)) &&
+                  <p role="status">{t("noResults")}</p>}
                 {!survey.sections.length && <p>{t("studio.outlineEmpty")}</p>}
-                {survey.sections.map((section, index) => (
+                {survey.sections.map((section, index) => (!search || section.questions.some(matches)) && (
                   <div key={section.id} className={styles.outline}>
                     <button
                       className={
@@ -331,9 +343,10 @@ export default function Builder() {
                     >
                       {index + 1}. {section.title || t("newSection")}
                     </button>
-                    {section.questions.map((q, index) => (
+                    {section.questions.map((q, index) => matches(q) && (
                       <button
                         key={q.id}
+                        aria-current={activeQuestion?.id === q.id ? "step" : undefined}
                         className={
                           activeQuestion?.id === q.id ? styles.active : ""
                         }
@@ -378,6 +391,14 @@ export default function Builder() {
                       );
                     }}
                   />
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={survey.settings?.welcome === true}
+                      onChange={(event) => {
+                        const welcome = event.target.checked;
+                        action(() => patch("surveys", survey.id, { settings: { ...survey.settings, welcome } }));
+                      }} />
+                    {t("showWelcome")}
+                  </label>
                   <label>
                     {t("language")}{" "}
                     <select
@@ -482,6 +503,7 @@ export default function Builder() {
                   <button onClick={() => createQuestion("single_choice")}>
                     {t("studio.startChoice")}
                   </button>
+                  <button onClick={() => createQuestion("scale")}>{t("addScale")}</button>
                 </div>
               )}
               {survey.sections.map(
@@ -491,10 +513,10 @@ export default function Builder() {
                       key={section.id}
                       className="bg-white p-5 rounded shadow space-y-4"
                     >
+                      <details className={styles.sectionSettings}>
+                        <summary>{t("sectionNumber", { number: si + 1 })} · {section.title}</summary>
                       <div className="flex flex-wrap gap-3">
-                        <h2 className="font-bold">
-                          {t("sectionNumber", { number: si + 1 })}
-                        </h2>
+
                         <button
                           aria-label={t("moveUp")}
                           disabled={si === 0}
@@ -589,6 +611,7 @@ export default function Builder() {
                           patch("sections", section.id, { description })
                         }
                       />
+                      </details>
                       {!section.questions.length && (
                         <p className="text-gray-600">{t("noQuestions")}</p>
                       )}
@@ -785,6 +808,7 @@ export default function Builder() {
                                   value={q.options || []}
                                   optionIds={q.option_ids || []}
                                   optionTranslations={q.option_translations || {}}
+                                  isScale={q.question_type === "scale"}
                                   save={(options, option_ids, option_translations) =>
                                     questionUpdate(q, { options, option_ids, option_translations })
                                   }
@@ -820,7 +844,7 @@ export default function Builder() {
                           ),
                       )}
                       <button
-                        className="border border-dashed p-3 w-full"
+                        className="border border-dashed p-3 rounded-xl w-full"
                         onClick={() => createQuestion("text")}
                       >
                         {t("addQuestion")}
@@ -859,14 +883,25 @@ function OptionsEditor({
   value,
   optionIds,
   optionTranslations,
+  isScale = false,
   save,
 }: {
   value: string[];
   optionIds: string[];
   optionTranslations: Record<string, Partial<Record<"fa" | "en" | "fr", string>>>;
+  isScale?: boolean;
   save: (options: string[], optionIds: string[], translations: Record<string, Partial<Record<"fa" | "en" | "fr", string>>>) => Promise<void>;
 }) {
   const { t } = useTranslation("survey");
+  const { locale } = useLocale();
+  const scalePresets = [
+    { id: "agreement3", label: t("studio.presetAgreement3"), keys: ["disagree", "neutral", "agree"] },
+    { id: "agreement5", label: t("studio.presetAgreement5"), keys: ["stronglyDisagree", "disagree", "neitherAgreeNorDisagree", "agree", "stronglyAgree"] },
+    { id: "agreement7", label: t("studio.presetAgreement7"), keys: ["stronglyDisagree", "disagree", "somewhatDisagree", "neitherAgreeNorDisagree", "somewhatAgree", "agree", "stronglyAgree"] },
+    { id: "satisfaction5", label: t("studio.presetSatisfaction5"), keys: ["satisfactionVeryDissatisfied", "satisfactionDissatisfied", "satisfactionNeutral", "satisfactionSatisfied", "satisfactionVerySatisfied"] },
+  ] as const;
+  const presetOptions = (preset: (typeof scalePresets)[number], language: "fa" | "en" | "fr") =>
+    preset.keys.map((key) => t(`studio.${key}`, { lng: language }));
   const [draft, setDraft] = useState(value);
   const [draftIds, setDraftIds] = useState(() =>
     value.map((_, index) => optionIds[index] || crypto.randomUUID()),
@@ -874,6 +909,14 @@ function OptionsEditor({
   const [draftTranslations, setDraftTranslations] = useState(optionTranslations);
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
+  const currentPreset = isScale
+    ? scalePresets.find((preset) =>
+        (["fa", "en", "fr"] as const).some((language) =>
+          presetOptions(preset, language).length === draft.length &&
+          presetOptions(preset, language).every((option, index) => option === draft[index]),
+        ),
+      )
+    : undefined;
   const draftRef = useRef(value);
   const draftIdsRef = useRef(draftIds);
   const translationsRef = useRef(optionTranslations);
@@ -960,6 +1003,54 @@ function OptionsEditor({
   return (
     <div className={styles.options}>
       <h3>{t("options")}</h3>
+      {isScale && (
+        <div className="mb-4">
+          <p className="mb-2 text-sm font-medium">{t("studio.likertPresets")}</p>
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("studio.likertPresets")}>
+            {scalePresets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={currentPreset?.id === preset.id}
+                className="min-h-10 rounded-lg border border-[#cdbccf] bg-white px-3 py-2 hover:bg-[#f3ebf6] aria-pressed:border-[#663877] aria-pressed:bg-[#f3ebf6]"
+                onClick={() => {
+                  const samePreset = !!currentPreset;
+                  if (!samePreset && !window.confirm(t("studio.replaceCustomOptions"))) return;
+
+                  const nextOptions = presetOptions(preset, locale);
+                  const previousKeys = currentPreset?.keys;
+                  const idsByKey = new Map<string, string>();
+                  previousKeys?.forEach((key, index) => {
+                    if (draftIdsRef.current[index]) idsByKey.set(key, draftIdsRef.current[index]);
+                  });
+                  const nextIds = preset.keys.map((key, index) => {
+                    const semanticId = idsByKey.get(key);
+                    if (semanticId) return semanticId;
+                    const exactIndex = draftRef.current.indexOf(nextOptions[index]);
+                    return exactIndex >= 0 ? draftIdsRef.current[exactIndex] : crypto.randomUUID();
+                  });
+                  const nextTranslations = Object.fromEntries(
+                    preset.keys.map((key, index) => {
+                      const id = nextIds[index];
+                      const existing = translationsRef.current[id];
+                      const translations = existing && Object.keys(existing).length
+                        ? existing
+                        : Object.fromEntries((['fa', 'en', 'fr'] as const).map((language) => [
+                            language,
+                            t(`studio.${key}`, { lng: language }),
+                          ]));
+                      return [id, translations];
+                    }),
+                  );
+                  change(nextOptions, nextIds, nextTranslations, true);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {draft.map((option, index) => (
         <div className={styles.optionRow} key={draftIds[index]}>
           <label>
@@ -1092,10 +1183,25 @@ function questionDefaults(
   const options = ["single_choice", "multiple_choice", "ranking"].includes(type)
     ? [1, 2, 3].map((number) => t("studio.optionNumber", { number }))
     : type === "scale"
-      ? ["studio.disagree", "studio.neutral", "studio.agree"].map((key) =>
-          t(key),
-        )
+      ? ["studio.stronglyDisagree", "studio.disagree", "studio.neitherAgreeNorDisagree", "studio.agree", "studio.stronglyAgree"].map((key) => t(key))
       : [];
+  const scaleKeys = [
+    "studio.stronglyDisagree",
+    "studio.disagree",
+    "studio.neitherAgreeNorDisagree",
+    "studio.agree",
+    "studio.stronglyAgree",
+  ];
+  const option_ids = type === "scale" ? scaleKeys.map(() => crypto.randomUUID()) : undefined;
+  const option_translations = option_ids
+    ? Object.fromEntries(option_ids.map((id, index) => [
+        id,
+        Object.fromEntries((['fa', 'en', 'fr'] as const).map((locale) => [
+          locale,
+          t(scaleKeys[index], { lng: locale }),
+        ])),
+      ]))
+    : undefined;
   const validation_rules =
     type === "rating"
       ? { min: 1, max: 5 }
@@ -1110,7 +1216,7 @@ function questionDefaults(
               columns: [t("studio.disagree"), t("studio.agree")],
             }
           : {};
-  return { options, validation_rules };
+  return { options, option_ids, option_translations: option_translations || {}, validation_rules };
 }
 function localDateTime(value: string) {
   const date = new Date(value);

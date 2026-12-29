@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useRouter } from "next/router";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../i18n/LocaleProvider";
 import { API_BASE_URL, SURVEY_API } from "../services/api";
@@ -33,6 +34,7 @@ export default function GoalSurveyComposer({
   onApplied,
 }: Props) {
   const { t } = useTranslation("generator");
+  const router = useRouter();
   const composerId = useId();
   const { direction } = useLocale();
   const [goal, setGoal] = useState("");
@@ -180,7 +182,7 @@ export default function GoalSurveyComposer({
     }
   }
   return (
-    <details className={styles.composer} dir={direction}>
+    <details className={styles.composer} dir={direction} open={router.query.ai === "1"}>
       <summary className={styles.heading}>
         <span>
           <strong>{t("title")}</strong>

@@ -1,26 +1,51 @@
 .builder {
   min-height: 100vh;
-  background: #f5f1eb;
-  padding: 24px;
+  background: radial-gradient(ellipse at 70% 0%, #e6e1f4, transparent 70%), #f6f5f8;
+  padding: 0 clamp(12px, 3vw, 48px) 48px;
   color: #322039;
 }
 .container {
   max-width: 1440px;
   margin: auto;
   display: grid;
-  gap: 24px;
+  gap: 16px;
 }
 .container > nav {
+  background: #30243f;
+  color: white;
+  padding: 14px 20px;
+  border-radius: 0 0 20px 20px;
+  font-size: 14px;
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
 }
 .container > nav button,
 .container > nav a {
-  padding: 10px 16px;
-  border: 1px solid #d9cbdc;
+  padding: 10px 14px;
   border-radius: 10px;
-  background: #fff;
+}
+.container > nav a.brand {
+  margin-inline-end: auto;
+  font-size: 21px;
+  font-weight: 800;
+}
+.container > nav a:hover, .container > nav button {
+  background: #49365e;
+}
+.container > nav button:last-of-type {
+  background: #bdeee2;
+  color: #242338;
+  font-weight: 700;
+}
+.container > nav label {
+  background: white;
+  color: #372244;
+  border-radius: 9px;
+  padding: 5px 10px;
+}
+.container > nav [role=status]:empty {
+  display: none;
 }
 .heading {
   display: flex;
@@ -81,7 +106,7 @@
 }
 .types {
   display: grid;
-  grid-template-columns: repeat(3,minmax(0,1fr));
+  grid-template-columns: repeat(2,minmax(0,1fr));
   gap: 5px;
   margin-bottom: 14px;
 }
@@ -182,7 +207,7 @@
 .question > div:first-child > button {
   display: inline-grid;
   place-items: center;
-  inline-size: 40px;
+  min-inline-size: 40px;
   block-size: 40px;
   padding: 8px;
   border: 1px solid #ded2de;
@@ -201,7 +226,7 @@
 .canvas > section > div:first-child > button[aria-label] {
   display: inline-grid;
   place-items: center;
-  inline-size: 40px;
+  min-inline-size: 40px;
   block-size: 40px;
   padding: 8px;
   border: 1px solid #ded2de;
@@ -230,7 +255,7 @@
   background: #f5f0f6;
 }
 .question textarea,
-.question input:not([type="checkbox"]),
+.question input:not([type="checkbox"]):not([type="radio"]),
 .question select {
   border: 1px solid #d9cbdc;
   border-radius: 8px;
@@ -238,7 +263,7 @@
   max-width: 100%;
 }
 .question details {
-  padding: 14px;
+  padding: 9px 14px;
   background: #faf7fb;
   border-radius: 8px;
 }
@@ -389,7 +414,7 @@
 }
 
 .answerPreview {
-  background: #faf5ec;
+  background: #f4f8fc;
   border: 1px solid #e5d6df;
   border-radius: 12px;
   padding: 20px;
@@ -433,7 +458,7 @@
 }
 .branchHint {
   padding: 12px;
-  background: #faf5ec;
+  background: #f4f8fc;
   border-radius: 8px;
   color: #726175;
   line-height: 1.7;
@@ -463,4 +488,127 @@
   .outlineDisclosure h2 {
     margin-top: 16px;
   }
+}
+
+.heading h1, .sectionSettings summary {
+  overflow-wrap: anywhere;
+}
+.heading > div, .question, .question > *, .optionRow, .layout > * {
+  min-width: 0;
+}
+.composer > summary, .sectionSettings > summary, .toolbox > details > summary {
+  color: #563267;
+  padding-block: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.composer > summary {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 12px;
+  padding-inline: 16px;
+  background: #ffffffc9;
+}
+.composer[open] > summary {
+  margin-block-end: 12px;
+}
+.toolbox > .types {
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  margin-block: 12px 0;
+}
+.toolbox > .types button {
+  background: #faf7fd;
+  font-weight: 600;
+  font-size: 14px;
+}
+.toolbox > .types button:hover {
+  background: #efe7f8;
+}
+.outlineDisclosure {
+  border-block-start: 1px solid #ebe4ee;
+  padding-block-start: 14px;
+}
+.outlineDisclosure input {
+  width: 100%;
+  border-radius: 10px;
+  background: #f6f4f8;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.outline button {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.outline button:hover {
+  background: #f4eff7;
+}
+.outline button[aria-current] {
+  border-inline-start: 3px solid #804899;
+}
+.canvas > section {
+  border-radius: 20px;
+  box-shadow: 0 8px 26px #4129570a;
+  border: 1px solid #e4dfea;
+}
+.sectionSettings[open] > * {
+  margin-block-end: 12px;
+}
+.sectionSettings button {
+  padding: 8px;
+  border-radius: 8px;
+  background: #f7f4fa;
+}
+.question.selected {
+  background: white;
+  border-color: #e3dbea;
+  border-block-start: 4px solid #825299;
+}
+.question > label:first-of-type textarea {
+  margin-block-start: 8px;
+  font-size: 19px;
+  line-height: 1.65;
+  font-weight: 600;
+  padding: 14px;
+  resize: vertical;
+}
+.question > div:first-child {
+  position: static;
+  font-size: 14px;
+}
+.question > div:first-child > span {
+  color: #633270;
+  font-weight: 700;
+}
+.optionRow {
+  flex-wrap: wrap;
+}
+.optionRow > details {
+  flex-basis: 100%;
+}
+.empty button {
+  margin: 6px;
+}
+.empty button + button {
+  background: #efe7f8;
+  color: #4e275c;
+}
+.previewStage {
+  padding: clamp(12px, 5vw, 80px);
+  border-radius: 24px;
+  background: linear-gradient(125deg,#dcecf4,#e7def4 75%);
+  min-height: 65vh;
+}
+.previewStage > section {
+  margin-inline: auto;
+  max-width: 840px;
+}
+@media (max-width: 650px) {
+  .builder { padding: 0 10px 32px; }
+  .container > nav { gap: 4px; padding: 10px; font-size: 12px; }
+  .container > nav button, .container > nav a { padding-inline: 8px; }
+  .toolbox > .types { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .toolbox > .types button { font-size: 12px; }
+  .canvas > section, .question, .answerPreview { padding: 12px; }
+  .question > div:first-child select { max-width: 100%; }
+  .layout, .canvas, .question, .options { grid-template-columns: minmax(0,1fr); }
 }

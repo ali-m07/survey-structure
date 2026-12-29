@@ -61,8 +61,9 @@ export function AccessGate({ children }: { children: ReactNode }) {
         message={t("access.viewerDetail")}
       />
     );
+  const studio = ["/workspace", "/surveys", "/surveys/[id]/edit"].includes(router.pathname);
   return (
-    <div className="pn-app" key={auth.tenant}>
+    <div className={studio ? "pn-studio" : "pn-app"} key={auth.tenant}>
       {children}
     </div>
   );

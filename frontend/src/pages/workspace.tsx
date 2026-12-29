@@ -1,131 +1,148 @@
-import LanguageSwitcher from "../components/LanguageSwitcher";
-import { useTranslation } from "react-i18next";
-import { useLocale } from "../i18n/LocaleProvider";
 import Head from "next/head";
 import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useRouter } from "next/router";
+import LanguageSwitcher from "../components/LanguageSwitcher";
+import { useLocale } from "../i18n/LocaleProvider";
 import { useAuth } from "../hooks/useAuth";
-import { Arrow } from "../components/PublicSite";
+import { apiClient, SURVEY_API } from "../services/api";
+import type { Survey } from "../types/survey";
+import styles from "../styles/Workspace.module.css";
+
+function Icon({ name }: { name: "home" | "surveys" | "insights" | "templates" | "team" | "plus" | "spark" | "arrow" }) {
+  const paths: Record<typeof name, string> = {
+    home: "M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6",
+    surveys: "M7 3h10v18H7zM10 7h4M10 11h4M10 15h4",
+    insights: "M4 19V5m0 14h17M8 16v-4m5 4V8m5 8v-7",
+    templates: "M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z",
+    team: "M16 20v-1.5a4.5 4.5 0 0 0-4.5-4.5h-3A4.5 4.5 0 0 0 4 18.5V20m6-10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm5-6.5a3.5 3.5 0 0 1 0 6.8m2 3.2a4.5 4.5 0 0 1 3 4.3V20",
+    plus: "M12 5v14M5 12h14",
+    spark: "m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Zm7 12 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z",
+    arrow: "M5 12h14m-6-6 6 6-6 6",
+  };
+  return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+}
+
 export default function Workspace() {
   const { t } = useTranslation("app");
   const { locale, direction } = useLocale();
   const auth = useAuth();
+  const router = useRouter();
+  const [surveys, setSurveys] = useState<Survey[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (auth.loading) return;
+    if (!auth.authenticated) {
+      void router.replace("/login");
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    apiClient.get<Survey[] | { results: Survey[] }>(`${SURVEY_API}/surveys/`)
+      .then((data) => {
+        if (active) setSurveys(Array.isArray(data) ? data : data.results);
+      })
+      .catch(() => {
+        if (active) setError(t("common.error"));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [auth.loading, auth.authenticated, auth.tenant, router, t]);
+
+  const stats = useMemo(() => ({
+    total: surveys.length,
+    active: surveys.filter((survey) => survey.status === "active").length,
+    responses: surveys.reduce((sum, survey) => sum + (survey.submission_count || 0), 0),
+  }), [surveys]);
+
   const destinations = [
-    {
-      href: "/surveys",
-      title: t("nav.surveys"),
-      detail: auth.canEdit
-        ? t("workspace.surveysEditor")
-        : t("workspace.surveysViewer"),
-    },
-    {
-      href: "/analytics",
-      title: t("workspace.insights"),
-      detail: t("workspace.insightsDetail"),
-    },
-    {
-      href: "/templates",
-      title: t("workspace.library"),
-      detail: auth.canEdit
-        ? t("workspace.templatesEditor")
-        : t("workspace.templatesViewer"),
-    },
-    ...(auth.isAdmin
-      ? [
-          {
-            href: "/team",
-            title: t("workspace.members"),
-            detail: t("workspace.membersDetail"),
-          },
-        ]
-      : []),
+    { href: "/workspace", label: t("workspace.dashboard"), icon: "home" as const, active: true },
+    { href: "/surveys", label: t("nav.surveys"), icon: "surveys" as const },
+    { href: "/analytics", label: t("workspace.insights"), icon: "insights" as const },
+    { href: "/templates", label: t("workspace.library"), icon: "templates" as const },
+    ...(auth.isAdmin ? [{ href: "/team", label: t("workspace.members"), icon: "team" as const }] : []),
   ];
+
   return (
     <>
-      <Head>
-        <title>{t("workspace.title")}</title>
-      </Head>
-      <main
-        dir={direction}
-        lang={locale}
-        className="min-h-screen bg-[#faf7f1] text-[#432839] px-5 py-7 md:px-12 md:py-10"
-      >
-        <div className="max-w-6xl mx-auto">
-          <header className="flex flex-wrap items-center justify-between gap-5 border-b border-[#ded3d7] pb-7">
-            <Link href="/" className="text-2xl font-bold">
-              {t("brand")}{" "}
-              <span className="text-xs font-normal tracking-widest ms-2">
-                PORSNAMA
-              </span>
-            </Link>
-            <div className="flex items-center gap-5">
-              <LanguageSwitcher />
-              <span className="text-sm">{auth.user?.username}</span>
-              <button
-                onClick={() => void auth.logout()}
-                className="rounded-full border border-[#bfaeb6] px-5 py-2 text-sm"
-              >
-                {t("nav.logout")}
-              </button>
-            </div>
-          </header>
-          <section className="py-12 md:py-16 grid md:grid-cols-[1fr_auto] gap-8 items-end">
-            <div>
-              <h1 className="text-4xl md:text-5xl font-bold leading-tight">
-                {t("workspace.hero")}
-              </h1>
-              <p className="mt-6 max-w-xl text-[#756570] leading-8">
-                {t("workspace.description")}
-              </p>
-            </div>
-            <div className="rounded-2xl bg-white border border-[#e2d8db] p-5 min-w-60">
-              <label htmlFor="workspace-tenant" className="block text-sm mb-3">
-                {t("workspace.active")}
-              </label>
-              <select
-                id="workspace-tenant"
-                value={auth.tenant || ""}
-                onChange={(event) => auth.switchTenant(event.target.value)}
-                className="w-full bg-[#faf7f1] border border-[#ded3d7] rounded-lg px-3 py-2"
-              >
-                {auth.memberships.map((membership) => (
-                  <option
-                    key={membership.tenant_id}
-                    value={membership.tenant_id}
-                  >
-                    {membership.tenant_id}
-                  </option>
-                ))}
-              </select>
-              <p className="text-xs mt-4 text-[#8b5672]">
-                {t("workspace.yourRole", {
-                  role: t(auth.role ? `roles.${auth.role}` : "roles.none"),
-                })}
-              </p>
-            </div>
-          </section>
-          <section
-            aria-label={t("workspace.tools")}
-            className="grid md:grid-cols-2 gap-5"
-          >
+      <Head><title>{t("workspace.title")}</title></Head>
+      <main className={styles.shell} dir={direction} lang={locale}>
+        <aside className={styles.sidebar}>
+          <Link href="/workspace" className={styles.brand} aria-label={t("brand")}>
+            <span className={styles.brandMark}>P</span>
+            <span>{t("brand")}<small>PORSNAMA</small></span>
+          </Link>
+          <div className={styles.workspacePicker}>
+            <label htmlFor="workspace-tenant">{t("workspace.active")}</label>
+            <select id="workspace-tenant" value={auth.tenant || ""} onChange={(event) => auth.switchTenant(event.target.value)} disabled={auth.loading || !auth.memberships.length}>
+              {auth.memberships.map((membership) => <option key={membership.tenant_id} value={membership.tenant_id}>{membership.tenant_id}</option>)}
+            </select>
+          </div>
+          <nav className={styles.nav} aria-label={t("workspace.tools")}>
             {destinations.map((item) => (
-              <Link
-                href={item.href}
-                key={item.href}
-                className="group rounded-3xl bg-white border border-[#e2d8db] p-7 md:p-9 transition-colors hover:bg-[#f3e8ee] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8b5672]"
-              >
-                <div className="flex justify-end text-[#795384] mb-6">
-                  <Arrow />
-                </div>
-                <h2 className="text-2xl font-bold mb-3">{item.title}</h2>
-                <p className="text-[#756570] leading-7">{item.detail}</p>
+              <Link key={item.href} href={item.href} className={item.active ? styles.navActive : undefined} aria-current={item.active ? "page" : undefined}>
+                <Icon name={item.icon} /><span>{item.label}</span>
               </Link>
             ))}
+          </nav>
+          <div className={styles.sidebarBottom}>
+            <div className={styles.userCard}>
+              <span className={styles.avatar}>{(auth.user?.username || "?").slice(0, 1).toLocaleUpperCase(locale)}</span>
+              <span className={styles.userInfo}><strong>{auth.user?.username || t("workspace.account")}</strong><small>{t(auth.role ? `roles.${auth.role}` : "roles.none")}</small></span>
+            </div>
+            <button type="button" className={styles.logout} onClick={() => void auth.logout()}>{t("nav.logout")}</button>
+          </div>
+        </aside>
+
+        <div className={styles.main}>
+          <header className={styles.topbar}>
+            <span className={styles.breadcrumb}>{t("workspace.dashboard")}</span>
+            <LanguageSwitcher />
+          </header>
+          <section className={styles.welcome}>
+            <div>
+              <p className={styles.eyebrow}>{t("workspace.welcomeEyebrow")}</p>
+              <h1>{t("workspace.greeting", { name: auth.user?.username || "" })}</h1>
+              <p>{t("workspace.description")}</p>
+            </div>
+            {auth.canEdit && <div className={styles.actions}>
+              <Link className={styles.aiButton} href="/surveys?new=ai"><Icon name="spark" />{t("workspace.createWithAi")}</Link>
+              <Link className={styles.createButton} href="/surveys?new=1"><Icon name="plus" />{t("workspace.createSurvey")}</Link>
+            </div>}
           </section>
-          <footer className="mt-12 pt-6 border-t border-[#ded3d7] flex flex-wrap gap-6 text-sm text-[#756570]">
-            <Link href="/product">{t("nav.product")}</Link>
-            <Link href="/about">{t("nav.about")}</Link>
-            <span className="md:ms-auto">{t("workspace.tagline")}</span>
-          </footer>
+
+          <section className={styles.stats} aria-label={t("workspace.stats")} aria-busy={loading}>
+            <article><span>{t("workspace.totalSurveys")}</span><strong>{loading ? "—" : stats.total}</strong><small>{t("workspace.totalSurveysHint")}</small></article>
+            <article><span>{t("workspace.activeSurveys")}</span><strong>{loading ? "—" : stats.active}</strong><small>{t("workspace.activeSurveysHint")}</small></article>
+            <article><span>{t("workspace.responses")}</span><strong>{loading ? "—" : stats.responses.toLocaleString(locale)}</strong><small>{t("workspace.responsesHint")}</small></article>
+          </section>
+
+          <section className={styles.recent}>
+            <div className={styles.sectionHeading}>
+              <div><p className={styles.eyebrow}>{t("workspace.overview")}</p><h2>{t("workspace.recentSurveys")}</h2></div>
+              <Link href="/surveys">{t("workspace.viewAll")}<Icon name="arrow" /></Link>
+            </div>
+            {error && <p className={styles.error} role="alert">{error}</p>}
+            {loading ? <div className={styles.loading} role="status">{t("common.loading")}</div> : surveys.length ? (
+              <div className={styles.surveyList}>
+                {[...surveys].sort((a, b) => b.id - a.id).slice(0, 5).map((survey) => (
+                  <Link href={`/surveys/${survey.id}`} className={styles.surveyRow} key={survey.id}>
+                    <span className={styles.surveyIcon}><Icon name="surveys" /></span>
+                    <span className={styles.surveyInfo}><strong>{survey.title}</strong><small>{survey.description || t("workspace.noDescription")}</small></span>
+                    <span className={`${styles.status} ${survey.status === "active" ? styles.statusActive : ""}`}>{t(`status.${survey.status}`, { defaultValue: survey.status })}</span>
+                    <span className={styles.responseCount}>{t("workspace.responseCount", { count: survey.submission_count || 0 })}</span>
+                    <Icon name="arrow" />
+                  </Link>
+                ))}
+              </div>
+            ) : <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="surveys" /></span><h3>{t("workspace.emptyTitle")}</h3><p>{t("workspace.emptyDescription")}</p>{auth.canEdit && <Link href="/surveys?new=1" className={styles.createButton}><Icon name="plus" />{t("workspace.createSurvey")}</Link>}</div>}
+          </section>
+          <footer className={styles.footer}><span>{t("workspace.tagline")}</span><div><Link href="/product">{t("nav.product")}</Link><Link href="/about">{t("nav.about")}</Link></div></footer>
         </div>
       </main>
     </>

@@ -21,6 +21,8 @@ async function exercise(page, id, readSurvey) {
   const select = name => page.locator("article label").filter({ hasText: name }).locator("select");
   const add = async type => {
     step = "create " + type;
+    const more = page.locator("aside > details").first();
+    if (!await more.evaluate(node => node.open)) await more.locator("summary").first().click();
     const tool = page.locator("aside").getByRole("button", {
       name: labels["type_" + type], exact: true,
     });
@@ -41,6 +43,7 @@ async function exercise(page, id, readSurvey) {
   const first = (await readSurvey()).sections[0].questions[0];
   await add("text");
   step = "save condition";
+  await summary(labels.logic).click();
   await select(/^Show conditionally based/).selectOption(String(first.id));
   await select(/^Condition/).selectOption("less_than");
   await select(/^Value/).selectOption("7");
@@ -74,6 +77,7 @@ async function exercise(page, id, readSurvey) {
   assert.deepEqual((await readSurvey()).sections[0].questions.map(q => q.question_type), types);
 
   step = "bulk import";
+  await summary(labels.creationTools).click();
   await summary("Import a question list").press("Enter");
   const lines = Array.from({length:30}, (_, i) => "Import " + (i + 1) + "?");
   await page.getByLabel("Question list", {exact:true}).fill(

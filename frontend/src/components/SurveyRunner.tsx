@@ -80,6 +80,7 @@ export function SurveyRunner({
   const [page, setPage] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [started, setStarted] = useState(false);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
@@ -94,6 +95,7 @@ export function SurveyRunner({
       const saved = localStorage.getItem(key);
       if (saved) {
         const draft = JSON.parse(saved);
+        setStarted(Object.keys(draft.answers || {}).length > 0 || draft.page > 0);
         setAnswers(draft.answers || {});
         setPage(draft.page || 0);
         setResponseId(draft.responseId || crypto.randomUUID());
@@ -193,6 +195,21 @@ export function SurveyRunner({
       setBusy(false);
     }
   };
+  if (survey.settings?.welcome === true && !started && !done) {
+    if (!ready) return <p role="status">{t("loading")}</p>;
+    return (
+      <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage}
+        className="mx-auto max-w-3xl rounded-3xl border border-[#ded2de] bg-white px-6 py-20 text-center shadow-sm break-words">
+        <h1 className="text-3xl font-bold text-[#3d2547]" dir="auto">{survey.title}</h1>
+        <p dir="auto" className="mx-auto my-6 max-w-lg whitespace-pre-wrap leading-8 text-[#65586b]">{survey.description}</p>
+        <button className="rounded-full bg-[#623371] px-10 py-3 font-semibold text-white hover:bg-[#452052]"
+          onClick={() => {
+            setStarted(true);
+            requestAnimationFrame(() => heading.current?.focus());
+          }}>{t("startSurvey")}</button>
+      </section>
+    );
+  }
   if (done)
     return (
       <section
