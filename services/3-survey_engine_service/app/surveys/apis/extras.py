@@ -39,18 +39,24 @@ def use_template(request,pk):
         raise PermissionDenied('Template source unavailable.')
     space = source.space_id if source else None
     survey=Survey.objects.create(tenant_id=org,space_id=space,title=request.data.get('title') or template.name,description=data.get('description',''),settings=data.get('settings',{}),created_by_id=str(request.user.id))
+    survey.translations = data.get("translations", {})
+    survey.save(update_fields=["translations"])
     remap={}
     for section in data['sections']:
-        new_section=Section.objects.create(survey=survey,title=section['title'],description=section.get('description',''),order=section['order'])
+        new_section=Section.objects.create(survey=survey,title=section['title'],description=section.get('description',''),order=section['order'], translations=section.get("translations", {}))
         for q in section['questions']:
             new=Question.objects.create(section=new_section,question_html=sanitize_question_html(q.get('question_html', '')),option_ids=create_option_ids(q.get('options', [])),**{k:q[k] for k in ('question_text','question_type','is_required','order','options','validation_rules')},option_translations=q.get('option_translations',{}));remap[q['id']]=new.id
             new.option_translations = remap_option_translations(q.get('option_ids', []), new.option_ids, q.get('option_translations', {}))
-            new.save(update_fields=["option_translations"])
+            new.translations = q.get("translations", {})
+            new.save(update_fields=["option_translations", "translations"])
     for q in Question.objects.filter(section__survey=survey):
         rules=q.validation_rules
         remap_logic(rules, remap)
         q.question_text=remap_question_piping(q.question_text, remap)
         q.question_html=remap_question_piping(q.question_html, remap)
+        for fields in q.translations.values():
+            for key in fields:
+                fields[key] = remap_question_piping(fields[key], remap)
         q.validation_rules=rules;q.save()
     return Response(SurveySerializer(survey,context={'request':request}).data,status=201)
 

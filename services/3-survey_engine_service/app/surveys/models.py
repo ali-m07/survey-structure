@@ -20,6 +20,7 @@ class Space(models.Model):
 
 
 class Survey(models.Model):
+    translations = models.JSONField(default=dict, blank=True)
     space = models.ForeignKey(Space, null=True, blank=True, on_delete=models.PROTECT, related_name='surveys')
     STATUS_CHOICES = [
         ('draft', 'Draft'),
@@ -49,6 +50,7 @@ class Survey(models.Model):
 
 
 class Section(models.Model):
+    translations = models.JSONField(default=dict, blank=True)
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='sections')
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
@@ -64,6 +66,7 @@ class Section(models.Model):
 
 
 class Question(models.Model):
+    translations = models.JSONField(default=dict, blank=True)
     QUESTION_TYPE_CHOICES = [
         ('text', 'Text'),
         ('multiple_choice', 'Multiple Choice'),

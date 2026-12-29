@@ -20,6 +20,7 @@ class ScopedParentSerializer(serializers.ModelSerializer):
 
 
 class QuestionSerializer(ScopedParentSerializer):
+    translations = serializers.JSONField(read_only=True)
     question_html = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False, max_length=50000)
 
     def to_internal_value(self, data):
@@ -68,12 +69,13 @@ class QuestionSerializer(ScopedParentSerializer):
 
     class Meta:
         model = Question
-        fields = ['id', 'section', 'question_text', 'question_html', 'question_type', 'is_required',
+        fields = ['id', 'section', 'question_text', 'question_html', 'translations', 'question_type', 'is_required',
                  'order', 'options', 'option_ids', 'option_translations', 'validation_rules', 'created_at']
         read_only_fields = ['id', 'created_at']
 
 
 class SectionSerializer(ScopedParentSerializer):
+    translations = serializers.JSONField(read_only=True)
     def validate(self, attrs):
         from .access import tenant, editable
         if self.instance:
@@ -89,7 +91,7 @@ class SectionSerializer(ScopedParentSerializer):
 
     class Meta:
         model = Section
-        fields = ['id', 'survey', 'title', 'description', 'order', 'questions', 'created_at']
+        fields = ['id', 'survey', 'title', 'description', 'translations', 'order', 'questions', 'created_at']
         read_only_fields = ['id', 'created_at']
 
 
@@ -100,6 +102,7 @@ class SpaceSerializer(serializers.ModelSerializer):
 
 
 class SurveySerializer(serializers.ModelSerializer):
+    translations = serializers.JSONField(read_only=True)
     can_edit = serializers.SerializerMethodField()
 
     def get_can_edit(self, survey):
@@ -133,7 +136,7 @@ class SurveySerializer(serializers.ModelSerializer):
     class Meta:
         model = Survey
         fields = ['id', 'tenant_id', 'can_edit', 'space', 'title', 'description', 'status', 'created_by_id',
-                 'created_at', 'updated_at', 'starts_at', 'ends_at', 'settings',
+                 'created_at', 'updated_at', 'starts_at', 'ends_at', 'settings', 'translations',
                  'blockchain_hash', 'sections', 'participant_count', 'submission_count']
         read_only_fields = ['id', 'tenant_id', 'can_edit', 'space', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash']
 

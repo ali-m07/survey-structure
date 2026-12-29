@@ -15,7 +15,7 @@ function translatedFields<T extends { translations?: Partial<Record<SurveyLocale
 
   const result = { ...source };
   for (const [field, value] of Object.entries(translation)) {
-    if (typeof value === "string" && value.trim()) {
+    if (["title", "description", "question_text", "question_html"].includes(field) && typeof value === "string" && value.trim()) {
       (result as Record<string, unknown>)[field] = value;
     }
   }
@@ -31,9 +31,13 @@ export function surveyForLocale(survey: Survey, locale: SurveyLocale): Survey {
       const localizedSection = translatedFields(section, locale) as Section;
       return {
         ...localizedSection,
-        questions: section.questions.map((question) =>
-          translatedFields(question, locale) as Question,
-        ),
+        questions: section.questions.map((question) => {
+          const translated = translatedFields(question, locale) as Question;
+          const fields = question.translations?.[locale];
+          if (fields?.question_text && !fields.question_html)
+            return { ...translated, question_html: "" };
+          return translated;
+        }),
       };
     }),
   };

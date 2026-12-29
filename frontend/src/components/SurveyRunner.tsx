@@ -182,6 +182,7 @@ export function SurveyRunner({
           {
             token,
             response_id: responseId,
+            language: contentLanguage,
             answers: visible
               .filter((q) => present(answers[q.id]))
               .map((q) => ({ question: q.id, answer_value: answers[q.id] })),
@@ -389,6 +390,7 @@ export function QuestionAnswerInput({
 }) {
   const { t } = useTranslation("survey");
   const { locale } = useLocale();
+  const matrixLabels = q.translations?.[locale] as Record<string, string> | undefined;
   const r = q.validation_rules || {};
   const identity = inputId || String(q.id);
   const common = {
@@ -578,7 +580,7 @@ export function QuestionAnswerInput({
       <div className="space-y-3">
         {(r.rows || []).map((row) => (
           <label key={row} className="block">
-            {row}
+            {matrixLabels?.["matrix_rows_" + row] || row}
             <select
               {...common}
               value={value?.[row] || ""}
@@ -586,7 +588,7 @@ export function QuestionAnswerInput({
             >
               <option value="">{t("select")}</option>
               {(r.columns || q.options).map((column) => (
-                <option key={column}>{column}</option>
+                <option key={column} value={column}>{matrixLabels?.["matrix_columns_" + column] || choiceLabel(q, column, locale)}</option>
               ))}
             </select>
           </label>

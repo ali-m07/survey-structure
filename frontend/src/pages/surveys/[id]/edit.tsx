@@ -1,6 +1,7 @@
 import LogicConditions from "../../../components/LogicConditions";
 import FlowInspector from "../../../components/FlowInspector";
 import BulkQuestionImporter from "../../../components/BulkQuestionImporter";
+import { parseOptions } from "../../../lib/questionImport";
 import QuestionAnswerPreview from "../../../components/QuestionAnswerPreview";
 import GoalSurveyComposer from "../../../components/GoalSurveyComposer";
 import Head from "next/head";
@@ -18,6 +19,7 @@ import { SurveyRunner } from "../../../components/SurveyRunner";
 import { registerSave, savePendingFields } from "../../../services/autosave";
 export default function Builder() {
   const { t } = useTranslation("survey");
+  const { t: translate } = useTranslation("translations");
   const { t: extra } = useTranslation("builderExtras");
   const { direction, locale } = useLocale();
   const router = useRouter();
@@ -194,6 +196,13 @@ export default function Builder() {
           >
             {t("surveys")}
           </Link>
+          <Link
+            href={`/surveys/${id}/translations`}
+            onClick={event => {
+              event.preventDefault();
+              action(() => router.push(`/surveys/${id}/translations`));
+            }}
+          >{translate("title")}</Link>
           <Link
             href={`/surveys/${id}`}
             onClick={(e) => {
@@ -787,19 +796,6 @@ export default function Builder() {
                                   questionUpdate(q, { question_text })
                                 }
                               />
-                              <details className={styles.richEditor} open={Boolean(q.validation_rules?.secondary_text)}>
-                                <summary>{t('secondaryLanguage')}</summary>
-                                <AutoField
-                                  label={t('secondaryQuestion')}
-                                  value={q.validation_rules?.secondary_text || ''}
-                                  multiline
-                                  onSave={(secondary_text) =>
-                                    questionUpdate(q, {
-                                      validation_rules: { ...q.validation_rules, secondary_text: secondary_text.trim() },
-                                    })
-                                  }
-                                />
-                              </details>
                               <details className={styles.richEditor}>
                                 <summary>{extra("htmlTitle")}</summary>
                                 <p>{extra("htmlHint")}</p>
@@ -930,7 +926,9 @@ function OptionsEditor({
   const [draftIds, setDraftIds] = useState(() =>
     value.map((_, index) => optionIds[index] || crypto.randomUUID()),
   );
-  const [draftTranslations, setDraftTranslations] = useState(optionTranslations);
+  const { t: extra } = useTranslation("builderExtras");
+  const [optionInput, setOptionInput] = useState("");
+  const [optionError, setOptionError] = useState("");
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
   const currentPreset = isScale
@@ -983,7 +981,6 @@ function OptionsEditor({
       setDraft(value);
       setDraftIds(draftIdsRef.current);
       translationsRef.current = optionTranslations;
-      setDraftTranslations(optionTranslations);
     }
   }, [value, optionIds, optionTranslations]);
   useEffect(() => {
@@ -1012,7 +1009,6 @@ function OptionsEditor({
     translationsRef.current = nextTranslations;
     setDraft(next);
     setDraftIds(nextIds);
-    setDraftTranslations(nextTranslations);
     revision.current++;
     dirty.current = true;
     setFailed(false);
@@ -1027,6 +1023,44 @@ function OptionsEditor({
   return (
     <div className={styles.options}>
       <h3>{t("options")}</h3>
+      <details>
+        <summary className="cursor-pointer font-semibold">{extra("pasteOptions")}</summary>
+        <label className="mt-2 block">
+          {extra("optionHint")}
+          <textarea rows={3} dir="auto" className="mt-2 w-full rounded-lg border p-3"
+            placeholder={JSON.stringify([extra("optionOne"),extra("optionTwo")])}
+            value={optionInput} onChange={event => {
+              setOptionInput(event.target.value);
+              setOptionError("");
+            }} />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          {(["appendOptions", "replaceOptions"] as const).map(mode =>
+            <button type="button" className="rounded-lg border px-3 py-2 hover:bg-[#f3ebf6]"
+              disabled={!optionInput.trim()} key={mode} onClick={() => {
+                try {
+                  const parsed = parseOptions(optionInput, extra);
+                  const append = mode === "appendOptions";
+                  const next = append ? [...draft, ...parsed] : parsed;
+                  if (new Set(next).size !== next.length) throw Error(extra("badLabels"));
+                  if (!append && !window.confirm(extra("confirmReplace"))) return;
+                  const previous = new Map(draft.map((text, index) => [text, draftIds[index]]));
+                  const ids = next.map(text => previous.get(text) ?? crypto.randomUUID());
+                  const keep = new Set(ids);
+                  const translations = Object.fromEntries(
+                    Object.entries(translationsRef.current).filter(([id]) => keep.has(id))
+                  );
+                  change(next, ids, translations, true);
+                  setOptionInput("");
+                  setOptionError("");
+                } catch (error) {
+                  setOptionError(error instanceof Error ? error.message : extra("badLabels"));
+                }
+              }}>{extra(mode)}</button>
+          )}
+        </div>
+        {optionError && <p role="alert">{optionError}</p>}
+      </details>
       {isScale && (
         <div className="mb-4">
           <p className="mb-2 text-sm font-medium">{t("studio.likertPresets")}</p>
@@ -1115,30 +1149,6 @@ function OptionsEditor({
               <path d="M6 6l12 12M6 18L18 6" />
             </svg>
           </button>
-          <details className="basis-full">
-            <summary>{t("studio.optionTranslations")}</summary>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              {(["fa", "en", "fr"] as const).map((locale) => (
-                <label key={locale} className="block">
-                  {locale === "fa" ? "فارسی" : locale === "en" ? "English" : "Français"}
-                  <input
-                    dir="auto"
-                    className="mt-1 block w-full rounded-lg border p-2"
-                    value={draftTranslations[draftIds[index]]?.[locale] || ""}
-                    onChange={(event) => {
-                      const next = { ...translationsRef.current };
-                      const current = { ...(next[draftIds[index]] || {}) };
-                      if (event.target.value) current[locale] = event.target.value;
-                      else delete current[locale];
-                      if (Object.keys(current).length) next[draftIds[index]] = current;
-                      else delete next[draftIds[index]];
-                      change(draftRef.current, draftIdsRef.current, next);
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-          </details>
         </div>
       ))}
       <button

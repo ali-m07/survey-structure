@@ -187,7 +187,7 @@ class SurveyViewSet(ScopedViewSet):
         for offset, section in enumerate(proposal['sections']):
             created = Section.objects.create(survey=survey, title=section['title'], order=next_order + offset)
             for order, question in enumerate(section['questions']):
-                Question.objects.create(section=created, order=order, **question)
+                Question.objects.create(section=created, order=order, option_ids=create_option_ids(question.get("options", [])), **question)
         fields = []
         if not survey.title.strip():
             survey.title = proposal['title']; fields.append('title')
@@ -300,13 +300,16 @@ class SurveyViewSet(ScopedViewSet):
     def duplicate(self, request, pk=None):
         source = self.get_object()
         copy = Survey.objects.create(tenant_id=source.tenant_id, space=destination_space(request, source.space_id), created_by_id=str(request.user.id), title=request.data.get('title',source.title+' (copy)'), description=source.description, settings=source.settings)
+        copy.translations = source.translations
+        copy.save(update_fields=["translations"])
         remap = {}
         for section in source.sections.all():
-            new_section = Section.objects.create(survey=copy,title=section.title,description=section.description,order=section.order)
+            new_section = Section.objects.create(survey=copy,title=section.title,description=section.description,order=section.order,translations=section.translations)
             for q in section.questions.all():
                 new = Question.objects.create(section=new_section,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,option_ids=create_option_ids(q.options),option_translations=q.option_translations,validation_rules=q.validation_rules)
                 new.option_translations = remap_option_translations(q.option_ids, new.option_ids, q.option_translations)
-                new.save(update_fields=["option_translations"])
+                new.translations = q.translations
+                new.save(update_fields=["option_translations", "translations"])
                 remap[q.id] = new.id
         for q in Question.objects.filter(section__survey=copy):
             rules = q.validation_rules
@@ -314,6 +317,9 @@ class SurveyViewSet(ScopedViewSet):
             q.validation_rules = rules
             q.question_text = remap_question_piping(q.question_text, remap)
             q.question_html = remap_question_piping(q.question_html, remap)
+            for fields in q.translations.values():
+                for key in fields:
+                    fields[key] = remap_question_piping(fields[key], remap)
             q.save()
         audit(request,'duplicate.survey',copy)
         return Response(self.get_serializer(copy).data,status=201)
@@ -353,18 +359,22 @@ class SectionViewSet(ScopedViewSet):
     def duplicate(self, request, pk=None):
         source = self.get_object()
         editable(source.survey)
-        copied = Section.objects.create(survey=source.survey,title=source.title+' (copy)',description=source.description,order=source.order+1)
+        copied = Section.objects.create(survey=source.survey,title=source.title+' (copy)',description=source.description,order=source.order+1, translations=source.translations)
         remap = {}
         for q in source.questions.all():
             new = Question.objects.create(section=copied,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,option_ids=create_option_ids(q.options),option_translations=q.option_translations,validation_rules=q.validation_rules)
             new.option_translations = remap_option_translations(q.option_ids, new.option_ids, q.option_translations)
-            new.save(update_fields=["option_translations"])
+            new.translations = q.translations
+            new.save(update_fields=["option_translations", "translations"])
             remap[q.id] = new.id
         for q in copied.questions.all():
             rules = q.validation_rules
             remap_logic(rules, remap)
             q.question_text = remap_question_piping(q.question_text, remap)
             q.question_html = remap_question_piping(q.question_html, remap)
+            for fields in q.translations.values():
+                for key in fields:
+                    fields[key] = remap_question_piping(fields[key], remap)
             q.validation_rules=rules;q.save()
         return Response(SectionSerializer(copied).data,status=201)
 

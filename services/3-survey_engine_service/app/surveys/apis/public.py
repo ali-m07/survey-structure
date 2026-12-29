@@ -88,7 +88,10 @@ def submit(request, pk):
         try: validate_value(q,values.get(q.id))
         except ValidationError as exc: errors[str(q.id)] = exc.detail
     if errors: raise ValidationError({'answers':errors})
-    submission = Submission.objects.create(survey=survey, participant=participant, response_id=response_id, metadata={'response_id':response_id}, ip_address=request.META.get('REMOTE_ADDR'))
+    language = request.data.get("language", survey.settings.get("language", "fa"))
+    if language not in ("fa", "en", "fr"):
+        raise ValidationError("Invalid response language.")
+    submission = Submission.objects.create(survey=survey, participant=participant, response_id=response_id, metadata={'response_id':response_id, 'language':language}, ip_address=request.META.get('REMOTE_ADDR'))
     Answer.objects.bulk_create([Answer(submission=submission,question=allowed[key],answer_value=value,answer_text=value if isinstance(value,str) else '') for key,value in values.items()])
     if participant:
         from django.db.models.functions import Coalesce

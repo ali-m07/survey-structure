@@ -20,6 +20,9 @@ import frGenerator from "./locales/fr/generator.json";
 import faExtras from "./locales/fa/builderExtras.json";
 import enExtras from "./locales/en/builderExtras.json";
 import frExtras from "./locales/fr/builderExtras.json";
+import enTranslations from "./locales/en/translations.json";
+import faTranslations from "./locales/fa/translations.json";
+import frTranslations from "./locales/fr/translations.json";
 export type Locale = "fa" | "en" | "fr";
 export const languages: { code: Locale; label: string }[] = [
   { code: "fa", label: "فارسی" },
@@ -53,9 +56,9 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       fallbackLng: "fa",
       initAsync: false,
       resources: {
-        fa: { public: faPublic, app: faApp, survey: faSurvey, scene: faScene, generator: faGenerator, builderExtras: faExtras },
-        en: { public: enPublic, app: enApp, survey: enSurvey, scene: enScene, generator: enGenerator, builderExtras: enExtras },
-        fr: { public: frPublic, app: frApp, survey: frSurvey, scene: frScene, generator: frGenerator, builderExtras: frExtras },
+        fa: { translations: faTranslations, public: faPublic, app: faApp, survey: faSurvey, scene: faScene, generator: faGenerator, builderExtras: faExtras },
+        en: { translations: enTranslations, public: enPublic, app: enApp, survey: enSurvey, scene: enScene, generator: enGenerator, builderExtras: enExtras },
+        fr: { translations: frTranslations, public: frPublic, app: frApp, survey: frSurvey, scene: frScene, generator: frGenerator, builderExtras: frExtras },
       },
       defaultNS: "public",
       interpolation: { escapeValue: false },

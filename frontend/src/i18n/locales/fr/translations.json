@@ -1,0 +1,23 @@
+{
+  "title": "Traductions",
+  "back": "Retour à l’éditeur",
+  "target": "Traduire en",
+  "download": "Télécharger le fichier Excel",
+  "upload": "Importer le fichier Excel",
+  "save": "Enregistrer les traductions",
+  "saved": "Enregistré",
+  "pending": "Modifications en attente",
+  "fallback": "Les traductions manquantes utilisent le texte original.",
+  "guide": "Remplissez la colonne de langue cible, importez le fichier et vérifiez les traductions avant de les enregistrer.",
+  "loadError": "Vérifiez votre accès au brouillon.",
+  "error": "Vérifiez le texte, les références et la version du fichier Excel. Téléchargez un nouveau modèle si le sondage a changé.",
+  "discard": "Abandonner les traductions non enregistrées ?",
+  "titleField": "Titre",
+  "description": "Description",
+  "question_text": "Question",
+  "option": "Choix",
+  "question_html": "HTML de la question",
+  "secondary_text": "Deuxième ligne commune à toutes les langues",
+  "missing": "Afficher les traductions manquantes",
+  "loading": "Chargement…"
+}

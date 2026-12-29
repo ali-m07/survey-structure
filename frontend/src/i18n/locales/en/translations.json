@@ -1,0 +1,23 @@
+{
+  "title": "Translations",
+  "back": "Back to editor",
+  "target": "Translate into",
+  "download": "Download Excel",
+  "upload": "Upload Excel",
+  "save": "Save translations",
+  "saved": "Saved",
+  "pending": "Changes pending",
+  "fallback": "Original text appears wherever a translation is blank.",
+  "guide": "Edit the language column in the downloaded workbook, then upload it for review before saving.",
+  "loadError": "Could not load translations. Check draft access.",
+  "error": "Check the text, answer references and workbook version. Download a fresh template if the survey changed.",
+  "discard": "Discard unsaved translations?",
+  "titleField": "Title",
+  "description": "Description",
+  "question_text": "Question",
+  "option": "Answer option",
+  "question_html": "Question HTML",
+  "secondary_text": "Second line · all languages",
+  "missing": "Show missing only",
+  "loading": "Loading…"
+}
