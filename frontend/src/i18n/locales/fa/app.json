@@ -220,5 +220,18 @@
   "spacePanel.retry": "تلاش دوباره",
   "spacePanel.failed": "نام باید یکتا باشد. نام و اتصال را بررسی کنید.",
   "spacePanel.notEmpty": "فضا حذف نشد. ابتدا پرسشنامه‌های آن را منتقل کنید.",
-  "spacePanel.organization": "سازمان فعال"
+  "spacePanel.organization": "سازمان فعال",
+  "spacePanel.members": "اعضا و دسترسی‌ها",
+  "spacePanel.admin": "مدیر فضا",
+  "spacePanel.myRole": "نقش شما در این فضا",
+  "spacePanel.revokeConfirm": "دسترسی {{username}} به فضای «{{space}}» حذف شود؟",
+  "spacePanel.saved": "دسترسی {{username}} ذخیره شد.",
+  "spacePanel.revoked": "دسترسی {{username}} حذف شد.",
+  "spacePanel.role": "نقش {{username}} در فضا",
+  "spacePanel.close": "بستن",
+  "spacePanel.help": "مشاهده‌گر گزارش‌ها را می‌بیند، ویرایشگر پرسشنامه‌ها را مدیریت می‌کند و مدیر فضا به اعضا هم دسترسی می‌دهد. مدیران سازمان به همهٔ فضاها دسترسی دارند.",
+  "spacePanel.choose": "انتخاب عضو سازمان",
+  "spacePanel.add": "افزودن عضو",
+  "spacePanel.noCandidates": "عضو دیگری برای افزودن در این سازمان وجود ندارد.",
+  "spacePanel.revoke": "حذف دسترسی"
 }

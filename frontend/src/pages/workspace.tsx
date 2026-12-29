@@ -1,4 +1,4 @@
-import SpacePanel, { useSpaces } from "../components/SpacePanel";
+import SpacePanel, { canEditSpace, useSpaces } from "../components/SpacePanel";
 import Head from "next/head";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -117,7 +117,7 @@ export default function Workspace() {
               <h1>{t("workspace.greeting", { name: auth.user?.username || "" })}</h1>
               <p>{t("workspace.description")}</p>
             </div>
-            {auth.canEdit && <div className={styles.actions}>
+            {canEditSpace(auth.canEdit, spaces, selected) && <div className={styles.actions}>
               <Link className={styles.aiButton} href={create + "ai"}><Icon name="spark" />{t("workspace.createWithAi")}</Link>
               <Link className={styles.createButton} href={create + "1"}><Icon name="plus" />{t("workspace.createSurvey")}</Link>
             </div>}
@@ -149,7 +149,7 @@ export default function Workspace() {
                   </Link>
                 ))}
               </div>
-            ) : <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="surveys" /></span><h3>{t("workspace.emptyTitle")}</h3><p>{t("workspace.emptyDescription")}</p>{auth.canEdit && <Link href={create + "1"} className={styles.createButton}><Icon name="plus" />{t("workspace.createSurvey")}</Link>}</div>}
+            ) : <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="surveys" /></span><h3>{t("workspace.emptyTitle")}</h3><p>{t("workspace.emptyDescription")}</p>{canEditSpace(auth.canEdit, spaces, selected) && <Link href={create + "1"} className={styles.createButton}><Icon name="plus" />{t("workspace.createSurvey")}</Link>}</div>}
           </section>
           <footer className={styles.footer}><span>{t("workspace.tagline")}</span><div><Link href="/product">{t("nav.product")}</Link><Link href="/about">{t("nav.about")}</Link></div></footer>
         </div>

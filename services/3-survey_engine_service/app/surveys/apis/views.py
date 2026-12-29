@@ -17,7 +17,8 @@ from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from app.surveys.models import Space, Survey, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership
 from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
-from .access import tenant, editable, audit
+from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member
+from .space_members import ManagedSpaceSerializer
 
 class LoginThrottle(AnonRateThrottle):
     scope='login'
@@ -49,12 +50,14 @@ class ScopedViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     tenant_path = 'survey__tenant_id'
     def get_queryset(self):
-        org = tenant(self.request, self.request.method not in ('GET','HEAD','OPTIONS'))
-        qs = self.queryset.filter(**{self.tenant_path:org})
+        write = self.request.method not in ('GET', 'HEAD', 'OPTIONS')
+        surveys = allowed_surveys(self.request, write)
+        path = self.tenant_path.removesuffix('tenant_id') + 'pk__in'
+        qs = self.queryset.filter(**{path: surveys.values('pk')})
         for name in ('survey','section'):
             if name in self.request.query_params and name in [f.name for f in self.queryset.model._meta.fields]:
                 qs = qs.filter(**{name+'_id':self.request.query_params[name]})
-        return qs
+        return qs if qs.ordered else qs.order_by("pk")
     def perform_create(self, serializer):
         obj=serializer.save()
         audit(self.request,'create.'+obj._meta.model_name,obj)
@@ -67,22 +70,28 @@ class ScopedViewSet(viewsets.ModelViewSet):
         audit(self.request, 'delete.'+instance._meta.model_name, instance)
         instance.delete()
 
+
+
 class SpaceViewSet(ScopedViewSet):
     queryset = Space.objects.all()
-    serializer_class = SpaceSerializer
+    serializer_class = ManagedSpaceSerializer
     tenant_path = 'tenant_id'
     pagination_class = None
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_queryset(self):
-        qs = super().get_queryset()
-        return qs.select_for_update() if self.action in ('partial_update', 'destroy') else qs
+        managing = self.action in ('partial_update', 'destroy')
+        qs = allowed_spaces(self.request, write=managing)
+        return qs.filter(role='admin').select_for_update() if managing else qs
 
     def _save(self, serializer, verb):
-        org = tenant(self.request, True)
+        member = organization_member(self.request, True)
         try:
             with transaction.atomic():
-                obj = serializer.save(tenant_id=org)
+                obj = serializer.save(tenant_id=member.tenant_id)
+                if verb == 'create.space':
+                    obj.grants.create(membership=member, role='admin')
+                    obj.role = 'admin'
         except IntegrityError as exc:
             raise ValidationError({'name': 'Space name already exists.'}) from exc
         audit(self.request, verb, obj)
@@ -108,11 +117,11 @@ class SpaceViewSet(ScopedViewSet):
         return Response(status=204)
 
 
-def destination_space(org, value):
+def destination_space(request, value):
     if value is None:
         return None
     if type(value) is int and 0 < value < 2**63:
-        space = Space.objects.select_for_update().filter(tenant_id=org, pk=value).first()
+        space = allowed_spaces(request, True).select_for_update().filter(pk=value).first()
         if space:
             return space
     raise ValidationError({'space': 'Invalid space.'})
@@ -134,7 +143,7 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def apply_generated(self, request, pk=None):
         tenant(request, True)
-        survey = Survey.objects.select_for_update().get(pk=self.get_object().pk)
+        survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
         editable(survey)
         from app.surveys.services.generation import validate_proposal
         if not isinstance(request.data, dict):
@@ -153,12 +162,12 @@ class SurveyViewSet(ScopedViewSet):
             survey.description = proposal['description']; fields.append('description')
         survey.save(update_fields=fields + ['updated_at'])
         audit(request, 'apply_generated.survey', survey)
-        return Response(SurveySerializer(survey).data, status=201)
+        return Response(self.get_serializer(survey).data, status=201)
     @action(detail=True, methods=['post'], url_path='bulk-questions')
     @transaction.atomic
     def bulk_questions(self, request, pk=None):
         tenant(request, True)
-        survey = Survey.objects.select_for_update().get(pk=self.get_object().pk)
+        survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
         editable(survey)
         if not isinstance(request.data, dict):
             raise ValidationError('Expected an object.')
@@ -199,13 +208,13 @@ class SurveyViewSet(ScopedViewSet):
         validate_structure(survey)
         survey.save(update_fields=['updated_at'])
         audit(request, 'bulk_questions.survey', survey)
-        return Response(SurveySerializer(survey).data, status=201)
+        return Response(self.get_serializer(survey).data, status=201)
 
     @transaction.atomic
     def perform_destroy(self, instance):
         # Serialize deletion with bulk append on the same survey. Refetch after
         # acquiring the lock so the deletion collector sees newly added rows.
-        survey = Survey.objects.select_for_update().get(pk=instance.pk)
+        survey = allowed_surveys(self.request, True).select_for_update().get(pk=instance.pk)
         editable(survey)
         audit(self.request, 'delete.survey', survey)
         survey.delete()
@@ -213,10 +222,12 @@ class SurveyViewSet(ScopedViewSet):
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def move(self, request, pk=None):
-        survey = self.get_object()
+        survey = self.get_queryset().select_for_update().get(pk=self.get_object().pk)
         if not isinstance(request.data, dict) or set(request.data) != {'space'}:
             raise ValidationError({'space': 'Supply a space ID or null.'})
-        survey.space = destination_space(survey.tenant_id, request.data['space'])
+        if request.data['space'] is None and survey.created_by_id != str(request.user.pk) and organization_member(request).role != 'admin':
+            raise ValidationError({'space': 'Only the creator or organization administrator may unassign this survey.'})
+        survey.space = destination_space(request, request.data['space'])
         survey.save(update_fields=['space'])
         audit(request, 'move.survey', survey)
         return Response(self.get_serializer(survey).data)
@@ -224,13 +235,13 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         org = tenant(self.request, True)
-        space = destination_space(org, self.request.data.get('space'))
+        space = destination_space(self.request, self.request.data.get('space'))
         obj = serializer.save(tenant_id=org, space=space, created_by_id=str(self.request.user.id))
         audit(self.request, 'create.survey', obj)
     @transaction.atomic
     def perform_update(self, serializer):
         # A concurrent move must survive a stale editor's full model save.
-        serializer.instance = Survey.objects.select_for_update().get(pk=serializer.instance.pk)
+        serializer.instance = allowed_surveys(self.request, True).select_for_update().get(pk=serializer.instance.pk)
         editable(serializer.instance)
         obj = serializer.save()
         audit(self.request, 'update.survey', obj)
@@ -243,19 +254,19 @@ class SurveyViewSet(ScopedViewSet):
         survey.status = 'active'
         survey.save(update_fields=['status','updated_at'])
         audit(request, 'publish.survey', survey)
-        return Response(SurveySerializer(survey).data)
+        return Response(self.get_serializer(survey).data)
     @action(detail=True, methods=['post'])
     def close(self, request, pk=None):
         survey = self.get_object()
         survey.status = 'closed'
         survey.save(update_fields=['status','updated_at'])
         audit(request, 'close.survey', survey)
-        return Response(SurveySerializer(survey).data)
+        return Response(self.get_serializer(survey).data)
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def duplicate(self, request, pk=None):
         source = self.get_object()
-        copy = Survey.objects.create(tenant_id=source.tenant_id, space=destination_space(source.tenant_id, source.space_id), created_by_id=str(request.user.id), title=request.data.get('title',source.title+' (copy)'), description=source.description, settings=source.settings)
+        copy = Survey.objects.create(tenant_id=source.tenant_id, space=destination_space(request, source.space_id), created_by_id=str(request.user.id), title=request.data.get('title',source.title+' (copy)'), description=source.description, settings=source.settings)
         remap = {}
         for section in source.sections.all():
             new_section = Section.objects.create(survey=copy,title=section.title,description=section.description,order=section.order)
@@ -272,7 +283,7 @@ class SurveyViewSet(ScopedViewSet):
             q.question_html = remap_question_piping(q.question_html, remap)
             q.save()
         audit(request,'duplicate.survey',copy)
-        return Response(SurveySerializer(copy).data,status=201)
+        return Response(self.get_serializer(copy).data,status=201)
     @action(detail=True, methods=['get'])
     def qr(self, request, pk=None):
         import qrcode
@@ -332,6 +343,10 @@ class QuestionViewSet(ScopedViewSet):
 class ParticipantViewSet(ScopedViewSet):
     queryset = Participant.objects.all()
     serializer_class = ParticipantSerializer
+    def get_queryset(self):
+        # Invitation tokens must never be readable by report-only members.
+        return super().get_queryset().filter(survey__in=allowed_surveys(self.request, True))
+
     def perform_create(self, serializer):
         survey = serializer.validated_data['survey']
         if survey.tenant_id != tenant(self.request, True):

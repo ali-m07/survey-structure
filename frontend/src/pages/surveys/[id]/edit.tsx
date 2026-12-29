@@ -35,7 +35,13 @@ export default function Builder() {
   const load = async () => {
     if (!id) return;
     try {
-      setSurvey(await apiClient.get(`${SURVEY_API}/surveys/${id}/`));
+      const current = await apiClient.get<Survey>(`${SURVEY_API}/surveys/${id}/`);
+      if (!current.can_edit) {
+        setSurvey(undefined);
+        await router.replace(`/surveys/${id}?view=report`);
+        return false;
+      }
+      setSurvey(current);
       setError("");
       return true;
     } catch (e) {

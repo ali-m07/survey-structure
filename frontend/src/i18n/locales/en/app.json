@@ -220,5 +220,18 @@
   "spacePanel.retry": "Retry",
   "spacePanel.failed": "Check your connection and choose a unique name.",
   "spacePanel.notEmpty": "Could not delete. Move all surveys out first.",
-  "spacePanel.organization": "Active organization"
+  "spacePanel.organization": "Active organization",
+  "spacePanel.members": "Members and access",
+  "spacePanel.admin": "Workspace admin",
+  "spacePanel.myRole": "Your role here",
+  "spacePanel.revokeConfirm": "Remove {{username}} from “{{space}}”?",
+  "spacePanel.saved": "Access saved for {{username}}.",
+  "spacePanel.revoked": "Access removed for {{username}}.",
+  "spacePanel.role": "Workspace role for {{username}}",
+  "spacePanel.close": "Close",
+  "spacePanel.help": "Viewers see reports. Editors manage surveys. Workspace admins also manage members. Organization admins have access to every workspace.",
+  "spacePanel.choose": "Choose an organization member",
+  "spacePanel.add": "Add member",
+  "spacePanel.noCandidates": "No other organization members are available to add.",
+  "spacePanel.revoke": "Remove access"
 }

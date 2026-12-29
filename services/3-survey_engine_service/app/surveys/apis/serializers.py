@@ -5,7 +5,21 @@ from app.surveys.models import (
 )
 
 
-class QuestionSerializer(serializers.ModelSerializer):
+class ScopedParentSerializer(serializers.ModelSerializer):
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if request and request.method not in ("GET", "HEAD"):
+            from .access import allowed_surveys
+            surveys = allowed_surveys(request, True)
+            if "section" in fields:
+                fields["section"].queryset = Section.objects.filter(survey__in=surveys)
+            else:
+                fields["survey"].queryset = surveys
+        return fields
+
+
+class QuestionSerializer(ScopedParentSerializer):
     question_html = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False, max_length=50000)
 
     def to_internal_value(self, data):
@@ -59,7 +73,7 @@ class QuestionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
 
 
-class SectionSerializer(serializers.ModelSerializer):
+class SectionSerializer(ScopedParentSerializer):
     def validate(self, attrs):
         from .access import tenant, editable
         if self.instance:
@@ -86,6 +100,22 @@ class SpaceSerializer(serializers.ModelSerializer):
 
 
 class SurveySerializer(serializers.ModelSerializer):
+    can_edit = serializers.SerializerMethodField()
+
+    def get_can_edit(self, survey):
+        request = self.context.get("request")
+        if not request:
+            return False
+        from .access import allowed_spaces, tenant
+        from rest_framework.exceptions import PermissionDenied
+        if not hasattr(self, "_editable_spaces"):
+            try:
+                tenant(request, True)
+                self._editable_spaces = {None, *allowed_spaces(request, True).values_list("pk", flat=True)}
+            except PermissionDenied:
+                self._editable_spaces = set()
+        return survey.space_id in self._editable_spaces
+
     def validate(self, attrs):
         settings = attrs.get('settings', getattr(self.instance,'settings',{}))
         if not isinstance(settings,dict): raise serializers.ValidationError('Settings must be an object.')
@@ -102,13 +132,13 @@ class SurveySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Survey
-        fields = ['id', 'tenant_id', 'space', 'title', 'description', 'status', 'created_by_id',
+        fields = ['id', 'tenant_id', 'can_edit', 'space', 'title', 'description', 'status', 'created_by_id',
                  'created_at', 'updated_at', 'starts_at', 'ends_at', 'settings',
                  'blockchain_hash', 'sections', 'participant_count', 'submission_count']
-        read_only_fields = ['id', 'tenant_id', 'space', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash']
+        read_only_fields = ['id', 'tenant_id', 'can_edit', 'space', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash']
 
 
-class ParticipantSerializer(serializers.ModelSerializer):
+class ParticipantSerializer(ScopedParentSerializer):
     class Meta:
         model = Participant
         fields = ['id', 'survey', 'email', 'token', 'invited_at', 'started_at',

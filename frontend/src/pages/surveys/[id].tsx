@@ -32,6 +32,7 @@ export default function ManageSurvey() {
   const auth = useAuth();
   const id = router.query.id;
   const [survey, setSurvey] = useState<Survey>();
+  const canEdit = auth.canEdit && survey?.can_edit === true;
   const [analytics, setAnalytics] = useState<Report>();
   const [refresh, setRefresh] = useState(0);
   const [reportError, setReportError] = useState(false);
@@ -46,8 +47,9 @@ export default function ManageSurvey() {
   const load = async () => {
     if (!id) return;
     try {
-      setSurvey(await apiClient.get(`${SURVEY_API}/surveys/${id}/`));
-      const list = auth.canEdit
+      const current = await apiClient.get<Survey>(`${SURVEY_API}/surveys/${id}/`);
+      setSurvey(current);
+      const list = auth.canEdit && current.can_edit
         ? await apiClient.get<any>(`${SURVEY_API}/participants/?survey=${id}`)
         : [];
       setParticipants(Array.isArray(list) ? list : list.results || []);
@@ -76,7 +78,7 @@ export default function ManageSurvey() {
     }
   };
   const section = router.query.view === "history" ? "history"
-    : router.query.view === "report" || !auth.canEdit ? "report" : "publish";
+    : router.query.view === "report" || !canEdit ? "report" : "publish";
   const base = `${SURVEY_API}/surveys/${id}`;
   const invalidRange = Boolean(start && end && start > end);
   const filters = new URLSearchParams({
@@ -124,9 +126,9 @@ export default function ManageSurvey() {
       <div className={styles.shell}>
         <nav className={styles.nav}>
           <Link href="/surveys">{t("nav.surveys")}</Link>
-          {auth.canEdit && <Link href={`/surveys/${id}/edit`}>{t("manage.builder")}</Link>}
+          {canEdit && <Link href={`/surveys/${id}/edit`}>{t("manage.builder")}</Link>}
           {[
-            ...(auth.canEdit ? [["publish", t("manage.publish")]] : []),
+            ...(canEdit ? [["publish", t("manage.publish")]] : []),
             ["report", t("manage.analytics")],
             ["history", t("manage.history")],
           ].map(([key, title]) => (
@@ -158,7 +160,7 @@ export default function ManageSurvey() {
           {busy ? t("common.loading") : notice}
         </p>
         <fieldset disabled={busy} className="space-y-6 min-w-0" aria-busy={busy}>
-          {section === "publish" && auth.canEdit && (
+          {section === "publish" && canEdit && (
             <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
               <h2 className="text-xl font-bold">{t("manage.publish")}</h2>
               <div className="flex flex-wrap gap-4">
@@ -243,7 +245,7 @@ export default function ManageSurvey() {
               )}
             </section>
           )}
-          {section === "publish" && auth.canEdit && (
+          {section === "publish" && canEdit && (
             <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
               <h2 className="text-xl font-bold">{t("manage.invite")}</h2>
               <form
@@ -468,7 +470,7 @@ export default function ManageSurvey() {
               </p>
             ))}
           </section>}
-          {section === "publish" && auth.canEdit && <Webhooks surveyId={survey.id} />}
+          {section === "publish" && canEdit && <Webhooks surveyId={survey.id} />}
         </fieldset>
       </div>
     </main>

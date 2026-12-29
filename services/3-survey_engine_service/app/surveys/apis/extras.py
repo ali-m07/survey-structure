@@ -9,7 +9,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from app.surveys.models import Survey, Section, Question, SurveyTemplate, Membership, Webhook
-from .access import tenant
+from .access import tenant, allowed_surveys, organization_member, audit
 from .serializers import SurveySerializer
 
 def admin(request):
@@ -20,8 +20,13 @@ def admin(request):
 @api_view(['GET','POST'])
 def templates(request):
     org=tenant(request,request.method=='POST')
-    if request.method=='GET': return Response(list(SurveyTemplate.objects.filter(tenant_id=org).values('id','name','created_at')))
-    survey=get_object_or_404(Survey,pk=request.data.get('survey'),tenant_id=org)
+    if request.method == 'GET':
+        is_admin = organization_member(request).role == 'admin'
+        visible = set(allowed_surveys(request).values_list('pk', flat=True))
+        return Response([{k: row[k] for k in ('id', 'name', 'created_at')}
+                         for row in SurveyTemplate.objects.filter(tenant_id=org).values('id','name','created_at','structure')
+                         if row['structure'].get('id') in visible or is_admin])
+    survey=get_object_or_404(allowed_surveys(request, True), pk=request.data.get('survey'))
     obj=SurveyTemplate.objects.create(tenant_id=org,name=request.data.get('name') or survey.title,structure=SurveySerializer(survey).data)
     return Response({'id':obj.id,'name':obj.name},status=201)
 
@@ -29,7 +34,11 @@ def templates(request):
 @transaction.atomic
 def use_template(request,pk):
     org=tenant(request,True);template=get_object_or_404(SurveyTemplate,pk=pk,tenant_id=org);data=template.structure
-    survey=Survey.objects.create(tenant_id=org,title=request.data.get('title') or template.name,description=data.get('description',''),settings=data.get('settings',{}),created_by_id=str(request.user.id))
+    source = allowed_surveys(request, True).select_for_update().filter(pk=data.get('id')).first()
+    if not source and organization_member(request).role != 'admin':
+        raise PermissionDenied('Template source unavailable.')
+    space = source.space_id if source else None
+    survey=Survey.objects.create(tenant_id=org,space_id=space,title=request.data.get('title') or template.name,description=data.get('description',''),settings=data.get('settings',{}),created_by_id=str(request.user.id))
     remap={}
     for section in data['sections']:
         new_section=Section.objects.create(survey=survey,title=section['title'],description=section.get('description',''),order=section['order'])
@@ -43,9 +52,10 @@ def use_template(request,pk):
         q.question_text=remap_question_piping(q.question_text, remap)
         q.question_html=remap_question_piping(q.question_html, remap)
         q.validation_rules=rules;q.save()
-    return Response(SurveySerializer(survey).data,status=201)
+    return Response(SurveySerializer(survey,context={'request':request}).data,status=201)
 
 @api_view(['GET','POST'])
+@transaction.atomic
 def members(request):
     org=tenant(request) if request.method=='GET' else admin(request)
     if request.method=='GET': return Response(list(Membership.objects.filter(tenant_id=org).values('id','user__username','role')))
@@ -55,18 +65,21 @@ def members(request):
     current=Membership.objects.filter(user=user,tenant_id=org).first()
     if current and current.role=='admin' and role!='admin' and Membership.objects.filter(tenant_id=org,role='admin').count()<=1: raise ValidationError('Cannot demote the last administrator.')
     obj,_=Membership.objects.update_or_create(user=user,tenant_id=org,defaults={'role':role})
+    audit(request, 'assign.membership.' + role, obj)
     return Response({'id':obj.id,'username':user.username,'role':role},status=201)
 
 @api_view(['DELETE'])
+@transaction.atomic
 def member_detail(request,pk):
     org=admin(request);obj=get_object_or_404(Membership,pk=pk,tenant_id=org)
     if obj.role=='admin' and Membership.objects.filter(tenant_id=org,role='admin').count()<=1: raise ValidationError('Cannot remove the last administrator.')
+    audit(request, 'remove.membership', obj)
     obj.delete();return Response(status=204)
 
 @api_view(['GET','POST'])
 def webhooks(request,pk):
     org=admin(request) if request.method=='POST' else tenant(request)
-    survey=get_object_or_404(Survey,pk=pk,tenant_id=org)
+    survey=get_object_or_404(allowed_surveys(request), pk=pk)
     if request.method=='GET': return Response(list(survey.webhooks.values('id','url','enabled')))
     from app.surveys.services.webhooks import validate_url
     url=request.data.get('url');validate_url(url)

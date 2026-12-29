@@ -220,5 +220,18 @@
   "spacePanel.retry": "Réessayer",
   "spacePanel.failed": "Vérifiez votre connexion et choisissez un nom unique.",
   "spacePanel.notEmpty": "Suppression impossible. Déplacez les questionnaires avant de réessayer.",
-  "spacePanel.organization": "Organisation active"
+  "spacePanel.organization": "Organisation active",
+  "spacePanel.members": "Membres et accès",
+  "spacePanel.admin": "Responsable de l’espace",
+  "spacePanel.myRole": "Votre rôle ici",
+  "spacePanel.revokeConfirm": "Retirer {{username}} de « {{space}} » ?",
+  "spacePanel.saved": "Accès enregistré pour {{username}}.",
+  "spacePanel.revoked": "Accès retiré pour {{username}}.",
+  "spacePanel.role": "Rôle de {{username}} dans l’espace",
+  "spacePanel.close": "Fermer",
+  "spacePanel.help": "Les lecteurs consultent les rapports. Les éditeurs gèrent les questionnaires. Les responsables gèrent aussi les membres. Les administrateurs de l’organisation ont accès à tous les espaces.",
+  "spacePanel.choose": "Choisir un membre de l’organisation",
+  "spacePanel.add": "Ajouter un membre",
+  "spacePanel.noCandidates": "Aucun autre membre de l’organisation à ajouter.",
+  "spacePanel.revoke": "Retirer l’accès"
 }

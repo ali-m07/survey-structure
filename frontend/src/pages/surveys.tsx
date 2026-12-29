@@ -7,7 +7,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useLocale } from "../i18n/LocaleProvider";
 import { apiClient, SURVEY_API } from "../services/api";
 import { Survey } from "../types/survey";
-import SpacePanel, { useSpaces } from "../components/SpacePanel";
+import SpacePanel, { canEditSpace, useSpaces } from "../components/SpacePanel";
 import styles from "./Surveys.module.css";
 
 const PAGE_SIZE = 8;
@@ -59,15 +59,19 @@ export default function Surveys() {
   const spaceName = (id?: number | null) => id == null
     ? t("surveys.unassigned")
     : spaces.find((space) => space.id === id)?.name ?? t("surveys.spaceUnavailable");
+  const canCreate = canEditSpace(auth.canEdit, spaces, selected);
+  const writableSpaces = spaces.filter(space => canEditSpace(auth.canEdit, spaces, String(space.id)));
   const spaceOptions = <>
-    <option value="none">{t("surveys.unassigned")}</option>
-    {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
+    {(!moving || auth.isAdmin || moving.created_by_id === String(auth.user?.id)) &&
+      <option value="none">{t("surveys.unassigned")}</option>}
+    {writableSpaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
   </>;
   const moveSurvey = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!moving || busy) return;
+    if (!moving || busy || !canEditSpace(auth.canEdit, spaces, String(moving.space ?? "none"))) return;
     const destination = new FormData(event.currentTarget).get("space");
     const space = destination === "none" ? null : Number(destination);
+    if (!canEditSpace(auth.canEdit, spaces, String(destination))) return;
     if (space === (moving.space ?? null)) {
       dialog.current?.close();
       return;
@@ -145,8 +149,9 @@ export default function Surveys() {
 
   const submitCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !canCreate) return;
     const form = new FormData(event.currentTarget);
+    if (!canEditSpace(auth.canEdit, spaces, String(form.get("space")))) return;
     setBusy(true);
     setError("");
     try {
@@ -164,7 +169,7 @@ export default function Surveys() {
   };
 
   const duplicate = async (survey: Survey) => {
-    if (busy) return;
+    if (busy || !canEditSpace(auth.canEdit, spaces, String(survey.space ?? "none"))) return;
     setBusy(true);
     setError("");
     try {
@@ -203,7 +208,7 @@ export default function Surveys() {
             <h1>{t("surveys.galleryTitle")}</h1>
             <p>{t("surveys.galleryDescription")}</p>
           </div>
-          {auth.canEdit && (
+          {canCreate && (
             <div className={styles.heroActions}>
               <button
                 type="button"
@@ -256,7 +261,7 @@ export default function Surveys() {
           selected={selected} onSelect={selectSpace} />
         {error && <p role="alert" className={styles.alert}>{error}</p>}
 
-        {auth.canEdit && createOpen && (
+        {canCreate && createOpen && (
           <section className={styles.createPanel} aria-labelledby="create-survey-heading">
             <h2 id="create-survey-heading">
               {createWithAI ? t("surveys.startAI") : t("surveys.new")}
@@ -374,6 +379,7 @@ export default function Surveys() {
         </dialog>
         <section className={styles.gallery} aria-label={t("nav.surveys")}>
           {pageItems.map((survey, index) => {
+            const canEdit = canEditSpace(auth.canEdit, spaces, String(survey.space ?? "none"));
             const coverClass = [styles.cover, styles[COVER_VARIANTS[index % COVER_VARIANTS.length]]]
               .filter(Boolean)
               .join(" ");
@@ -385,7 +391,7 @@ export default function Surveys() {
                     {t(`status.${survey.status}`, { defaultValue: survey.status })}
                   </span>
                 </div>
-                {editing === survey.id && auth.canEdit && survey.status === "draft" ? (
+                {editing === survey.id && canEdit && survey.status === "draft" ? (
                   <form
                     className={`${styles.cardBody} ${styles.createForm}`}
                     onSubmit={async (event) => {
@@ -450,7 +456,7 @@ export default function Surveys() {
                         </svg>
                         <bdi>{spaceName(survey.space)}</bdi>
                       </span>
-                      {auth.canEdit && <button type="button" className={styles.quietButton} disabled={busy}
+                      {canEdit && writableSpaces.length > 0 && <button type="button" className={styles.quietButton} disabled={busy}
                         aria-haspopup="dialog" aria-label={t("surveys.moveNamed", { title: survey.title })}
                         onClick={() => { setMoveError(""); setMoving(survey); }}>
                         {t("surveys.move")}
@@ -465,7 +471,7 @@ export default function Surveys() {
                       })}
                     </p>
                     <div className={styles.cardActions}>
-                      {auth.canEdit && survey.status === "draft" && (
+                      {canEdit && survey.status === "draft" && (
                         <button
                           type="button"
                           disabled={busy}
@@ -475,7 +481,7 @@ export default function Surveys() {
                           {t("surveys.editDetails")}
                         </button>
                       )}
-                      {auth.canEdit && survey.status !== "draft" && (
+                      {canEdit && survey.status !== "draft" && (
                         <button
                           type="button"
                           disabled={busy}
@@ -485,13 +491,13 @@ export default function Surveys() {
                           {t("manage.duplicate")}
                         </button>
                       )}
-                      {auth.canEdit && survey.status === "draft" && (
+                      {canEdit && survey.status === "draft" && (
                         <Link className={styles.actionLink} href={`/surveys/${survey.id}/edit`}>
                           {t("manage.builder")}
                         </Link>
                       )}
-                      <Link className={styles.actionLink} href={`/surveys/${survey.id}`}>
-                        {auth.canEdit ? t("surveys.publishReport") : t("surveys.report")}
+                      <Link className={styles.actionLink} href={`/surveys/${survey.id}${canEdit ? "" : "?view=report"}`}>
+                        {canEdit ? t("surveys.publishReport") : t("surveys.report")}
                       </Link>
                     </div>
                   </div>
@@ -502,7 +508,7 @@ export default function Surveys() {
           {!loading && !pageItems.length && (
             <div className={styles.emptyState} role="status">
               <strong>{search || status ? t("surveys.noMatches") : t("surveys.empty")}</strong>
-              {auth.canEdit && !search && !status && (
+              {canCreate && !search && !status && (
                 <button
                   type="button"
                   className={styles.primaryButton}

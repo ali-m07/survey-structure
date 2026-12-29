@@ -185,6 +185,17 @@ class Membership(models.Model):
     class Meta:
         unique_together = [('user', 'tenant_id')]
 
+class SpaceMembership(models.Model):
+    space = models.ForeignKey(Space, on_delete=models.CASCADE, related_name='grants')
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name='space_grants')
+    role = models.CharField(max_length=20, choices=[('admin', 'Admin'), ('editor', 'Editor'), ('viewer', 'Viewer')])
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['space', 'membership'], name='unique_space_membership')
+        ]
+
+
 class AuditEvent(models.Model):
     tenant_id = models.CharField(max_length=255, db_index=True)
     user = models.ForeignKey('auth.User', null=True, on_delete=models.SET_NULL)

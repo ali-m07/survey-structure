@@ -12,3 +12,14 @@
 .row input {flex:1 1 200px;min-width:0;padding:10px 14px;border:1px solid #bca8c5;border-radius:12px;background:white;color:#382344}
 .panel [role=alert] {color:#a72944;font-size:14px}
 @media(max-width:600px){.panel{padding:14px}.row strong{flex-basis:100%}.panel button{padding:7px 10px}}
+.panel .membersButton {background:#f4edf6;font-weight:600}
+.panel small,.members p,.members span {color:#624e68;font-size:14px;line-height:1.75}
+.members {display:grid;gap:12px;min-width:0;padding:16px;background:#fcf9fd;border:1px solid #ede2f0;border-radius:16px;overflow-wrap:anywhere}
+.members ul {list-style:none;padding:0;margin:0;min-width:0}
+.members li {padding-block:10px;border-top:1px solid #ede2f0}
+.members select {max-width:100%;min-width:0;min-height:42px;padding:8px 12px;border:1px solid #bca8c5;border-radius:10px;background:white;color:#382344;font:inherit;font-size:14px}
+.members .candidate {flex:1 1 200px}
+.members .revoke {color:#992441}
+.members .revoke:hover {background:#fdebf1}
+.members a {justify-self:start;color:#5d396a;text-decoration:underline;font-size:14px}
+@media(max-width:600px){.members{padding:10px}.members select{flex:1 1 130px}.members .candidate{flex-basis:100%}}

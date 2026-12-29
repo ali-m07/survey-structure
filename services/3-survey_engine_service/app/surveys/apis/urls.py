@@ -21,7 +21,11 @@ from .views import login, me, logout
 from .extras import templates, use_template, members, member_detail, webhooks, webhook_detail
 from .public import public_survey, submit
 
+from .space_members import space_members, remove_space_member
+
 urlpatterns = [
+    path('spaces/<int:pk>/members/', space_members),
+    path('spaces/<int:pk>/members/remove/', remove_space_member),
     path('templates/', templates),
     path('templates/<int:pk>/use/', use_template),
     path('members/', members),

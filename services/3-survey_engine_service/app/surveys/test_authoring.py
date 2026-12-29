@@ -17,7 +17,7 @@ class AuthoringFixture:
         super().setUp()
         self.user = User.objects.create_user("author")
         self.member = Membership.objects.create(user=self.user, tenant_id="a", role="editor")
-        self.survey = Survey.objects.create(title="Experience", tenant_id="a")
+        self.survey = Survey.objects.create(title="Experience", tenant_id="a", created_by_id=str(self.user.pk))
         self.section = Section.objects.create(survey=self.survey, title="Feedback")
         self.score = Question.objects.create(
             section=self.section, question_type="nps", question_text="Recommend?"

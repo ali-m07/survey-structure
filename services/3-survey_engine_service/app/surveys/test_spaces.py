@@ -36,7 +36,7 @@ class SpaceTests(AuthoringFixture, TestCase):
         self.assertEqual(self.client.post(self.url + "move/", {"space": None}, format="json").status_code, 403)
 
     def test_create_in_space(self):
-        space = Space.objects.create(tenant_id="a", name="Research")
+        space = Space.objects.get(pk=self.client.post(self.path, {"name": "Research"}).data["id"])
         result = self.client.post("/api/v1/survey/surveys/", {"title": "New", "space": space.pk}, format="json")
         self.assertEqual(result.status_code, 201, result.data)
         self.assertEqual(Survey.objects.get(pk=result.data["id"]).space, space)
