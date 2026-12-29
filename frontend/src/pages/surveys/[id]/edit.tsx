@@ -502,6 +502,39 @@ export default function Builder() {
                   </label>{" "}
                 </section>
               </details>
+              <div className={styles.pageBar}>
+                {activeSection && <select aria-label={t("studio.outline")} value={activeSection.id}
+                  onChange={event => {
+                    const target = survey.sections.find(item => item.id === Number(event.target.value));
+                    if (target) action(async () => {
+                      setSelectedSection(target.id);
+                      setSelectedQuestion(target.questions[0]?.id);
+                    });
+                  }}>
+                  {survey.sections.map((item, index) => <option key={item.id} value={item.id}>{index+1}. {item.title}</option>)}
+                </select>}
+              <button
+                className={styles.addSection}
+                onClick={() =>
+                  action(async () => {
+                    const section = await apiClient.post<{ id: number }>(
+                      `${SURVEY_API}/sections/`,
+                      {
+                        survey: survey.id,
+                        title: t("sectionNumber", {number: survey.sections.length + 1}),
+                        description: "",
+                        order: Math.max(-1, ...survey.sections.map(s => s.order)) + 1,
+                      },
+                    );
+                    setSelectedSection(section.id);
+                    setSearch("");
+                    setSelectedQuestion(undefined);
+                  })
+                }
+              >
+                {t("addSection")}
+              </button>
+              </div>
               {!survey.sections.length && (
                 <div className={styles.empty}>
                   <h2>{t("studio.startTitle")}</h2>
@@ -519,7 +552,7 @@ export default function Builder() {
                       key={section.id}
                       className="bg-white p-5 rounded shadow space-y-4"
                     >
-                      <details className={styles.sectionSettings}>
+                      <details className={styles.sectionSettings} open={!section.questions.length}>
                         <summary>{t("sectionNumber", { number: si + 1 })} · {section.title}</summary>
                       <div className="flex flex-wrap gap-3">
 
@@ -722,22 +755,27 @@ export default function Builder() {
                                     value={section.id}
                                     onChange={(e) => {
                                       const value = e.target.value;
-                                      action(() =>
-                                        patch("questions", q.id, {
-                                          section: Number(value),
-                                          order:
-                                            survey.sections.find(
-                                              (s) => s.id === Number(value),
-                                            )?.questions.length || 0,
-                                        }),
-                                      );
+                                      action(async () => {
+                                        const result = await apiClient.post<{section:number}>(
+                                          `${SURVEY_API}/questions/${q.id}/move-section/`,
+                                          {
+                                            section: value === "new" ? value : Number(value),
+                                            from_section: section.id,
+                                            title: t("sectionNumber", {number: survey.sections.length + 1}),
+                                          },
+                                        );
+                                        setSearch("");
+                                        setSelectedSection(result.section);
+                                        setSelectedQuestion(q.id);
+                                      });
                                     }}
                                   >
                                     {survey.sections.map((s) => (
                                       <option key={s.id} value={s.id}>
-                                        {s.title}
+                                        {s.title} · #{s.id}
                                       </option>
                                     ))}
+                                    <option value="new">＋ {t("newSection")}</option>
                                   </select>
                                 </label>
                               </div>
@@ -858,26 +896,6 @@ export default function Builder() {
                     </section>
                   ),
               )}
-              <button
-                className={styles.addSection}
-                onClick={() =>
-                  action(async () => {
-                    const section = await apiClient.post<{ id: number }>(
-                      `${SURVEY_API}/sections/`,
-                      {
-                        survey: survey.id,
-                        title: t("newSection"),
-                        description: "",
-                        order: survey.sections.length,
-                      },
-                    );
-                    setSelectedSection(section.id);
-                    setSelectedQuestion(undefined);
-                  })
-                }
-              >
-                {t("addSection")}
-              </button>
             </div>
           </fieldset>
         )}

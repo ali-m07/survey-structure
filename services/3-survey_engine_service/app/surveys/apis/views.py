@@ -373,6 +373,51 @@ class QuestionViewSet(ScopedViewSet):
     serializer_class = QuestionSerializer
     tenant_path = 'section__survey__tenant_id'
 
+    @action(detail=True, methods=["post"], url_path="move-section")
+    @transaction.atomic
+    def move_section(self, request, pk=None):
+        from django.db.models import Max
+        from django.shortcuts import get_object_or_404
+        from app.surveys.services.logic import validate_flow
+        from app.surveys.services.validation import questions
+
+        original = self.get_object()
+        survey = get_object_or_404(allowed_surveys(request, True).select_for_update(),
+                                   pk=original.section.survey_id)
+        editable(survey)
+        question = get_object_or_404(Question.objects.select_for_update(), pk=pk, section__survey=survey)
+        if not isinstance(request.data, dict) or request.data.get("from_section") != question.section_id:
+            raise ValidationError("The question has moved. Reload the survey.")
+        destination = request.data.get("section")
+        if destination == "new":
+            title = request.data.get("title")
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 255:
+                raise ValidationError("Enter a section title.")
+            last = survey.sections.aggregate(last=Max("order"))["last"]
+            section = survey.sections.create(title=title.strip(), order=last + 1)
+        elif type(destination) is int:
+            section = get_object_or_404(survey.sections, pk=destination)
+        else:
+            raise ValidationError("Select a destination.")
+        if section.pk != question.section_id:
+            last = section.questions.aggregate(last=Max("order"))["last"]
+            question.section = section
+            question.order = 0 if last is None else last + 1
+            question.save(update_fields=["section", "order"])
+            ordered = questions(survey)
+            validate_flow(ordered)
+            import re
+            seen = set()
+            for item in ordered:
+                refs = re.findall(r"\{\{(\d+)\}\}", item.question_text + item.question_html)
+                if any(int(ref) not in seen for ref in refs) or any(
+                    target in seen or target == item.pk for target in item.validation_rules.get("jump_to", {}).values()
+                ):
+                    raise ValidationError("This move would break a question reference.")
+                seen.add(item.pk)
+            audit(request, "move.question", question)
+        return Response({"section": section.pk})
+
 class ParticipantViewSet(ScopedViewSet):
     queryset = Participant.objects.all()
     serializer_class = ParticipantSerializer

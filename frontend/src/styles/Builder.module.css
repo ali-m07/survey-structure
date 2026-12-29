@@ -383,6 +383,14 @@
     align-items: start;
   }
 }
+.pageBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.pageBar select { flex: 1 1 180px; }
+.pageBar .addSection:hover { background: #542f62; }
 .addSection {
   justify-self: start;
   background: #70417e;
