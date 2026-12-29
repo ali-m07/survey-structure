@@ -1424,6 +1424,48 @@ body {
   background: #43264f;
   border-radius: 8px;
 }
+main select:not([multiple]) {
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid #d5c6db;
+  border-radius: 12px;
+  background-color: white;
+  padding: .6rem .85rem;
+  cursor: pointer;
+  transition: background-color .15s, box-shadow .15s, border-color .15s;
+}
+main select:enabled:hover, main select:focus-visible {
+  background-color: #faf6fc;
+  border-color: #835590;
+  box-shadow: 0 0 0 3px #8355901a;
+}
+@supports (appearance: base-select) {
+  main select:not([multiple]):not([size]),
+  main select:not([multiple]):not([size])::picker(select) {
+    appearance: base-select;
+  }
+  main select::picker(select) {
+    border-radius: 14px;
+    border: 1px solid #ded2e4;
+    background: white;
+    color: #40264a;
+    padding: 5px;
+    margin-block: 5px;
+    box-shadow: 0 10px 32px #43264f22;
+    max-height: min(45vh, 360px);
+    max-width: calc(100vw - 24px);
+  }
+  main select option {
+    padding: 10px 12px;
+    border-radius: 9px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  main select option:checked { background: #f3ebf7; }
+  main select option:enabled:is(:hover, :focus-visible) { background: #e9d8f1; }
+  main select::picker-icon { color: #70417e; }
+  main select:open::picker-icon { rotate: 180deg; }
+}
 .pn-app main article {
   border-radius: 12px;
 }
