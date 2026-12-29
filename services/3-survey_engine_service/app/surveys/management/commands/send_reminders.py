@@ -12,7 +12,7 @@ class Command(BaseCommand):
         parser.add_argument('--dry-run',action='store_true')
     def handle(self,*args,**options):
         cutoff=timezone.now()-timedelta(days=max(1,options['days']))
-        participants=Participant.objects.filter(survey_id=options['survey'],survey__tenant_id=options['tenant'],survey__status='active',completed_at__isnull=True,sent_at__lte=cutoff).exclude(delivery_status='failed')
+        participants=Participant.objects.filter(invitation_batch=None, survey_id=options['survey'],survey__tenant_id=options['tenant'],survey__status='active',completed_at__isnull=True,sent_at__lte=cutoff,delivery_status="sent")
         for item in participants:
             if options['dry_run']: self.stdout.write(str(item.id))
             else:

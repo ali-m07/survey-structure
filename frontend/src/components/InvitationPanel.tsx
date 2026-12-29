@@ -3,12 +3,14 @@ import { useTranslation } from "react-i18next";
 import { useLocale } from "../i18n/LocaleProvider";
 import { apiClient, SURVEY_API } from "../services/api";
 import css from "./InvitationPanel.module.css";
+import OrganizationInvites from "./OrganizationInvites";
 
 type Status = "pending" | "started" | "completed";
 type Person = {
   id: number;
   email: string;
   token: string;
+  delivery_status: string;
   started_at: string | null;
   completed_at: string | null;
 };
@@ -106,8 +108,8 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     setSending(person.id);
     setDelivery(undefined);
     try {
-      const result = await apiClient.post<{ delivery_status: string }>(SURVEY_API + "/participants/" + person.id + "/send_invitation/", {});
-      setDelivery({id: person.id, message: result.delivery_status === "sent" ? "inviteSent" : "inviteTest"});
+      const result = await apiClient.post<{ status: string }>(SURVEY_API + "/participants/" + person.id + "/send_invitation/", {});
+      setDelivery({id: person.id, message: result.status === "sent" ? "inviteSent" : "inviteTest"});
     } catch { setDelivery({id: person.id, message: "inviteSendFailed"}); }
     finally { setSending(undefined); }
   }
@@ -132,6 +134,10 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       <h2>{t("inviteTitle")}</h2>
       <a download="emails.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFemail%0D%0A">{t("inviteTemplate")}</a>
     </header>
+    <OrganizationInvites key={surveyId} surveyId={surveyId} active={active} refresh={() => {
+      setRevision(value => value + 1);
+      onRefresh();
+    }} />
     <div className={css.drop}>
       <label htmlFor="invitation-file">{t("inviteGuide")}</label>
       <div className={css.row}>
@@ -178,7 +184,7 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
                 {person.completed_at && <time dateTime={person.completed_at}>{t("inviteCompletedAt")} {date.format(new Date(person.completed_at))}</time>}
               </div>
               <div className={css.controls}>
-              {active && !person.completed_at && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
+              {active && !person.completed_at && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
                 {t(sending === person.id ? "loading" : "inviteSend")}
               </button>}
               {person.token && <button type="button" onClick={() => void copy(person.id, link)}>

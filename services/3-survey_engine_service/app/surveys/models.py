@@ -102,6 +102,7 @@ class Question(models.Model):
 
 
 class Participant(models.Model):
+    invitation_batch = models.ForeignKey("InvitationBatch", null=True, blank=True, on_delete=models.SET_NULL)
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='participants')
     email = models.EmailField()
     token = models.CharField(max_length=255, unique=True)
@@ -228,3 +229,11 @@ class WebhookDelivery(models.Model):
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     delivered_at = models.DateTimeField(null=True,blank=True)
+
+
+class InvitationBatch(models.Model):
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE)
+    owner = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+    provider = models.CharField(max_length=8)
+    html = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)

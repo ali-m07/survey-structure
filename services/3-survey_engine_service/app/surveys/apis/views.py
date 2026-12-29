@@ -450,6 +450,11 @@ class ParticipantViewSet(ScopedViewSet):
         from app.surveys.services.distribution_service import DistributionService
         participant = self.get_object()
         if participant.survey.status != 'active': raise ValidationError('Publish the survey before inviting respondents.')
+        claimed = Participant.objects.filter(
+            pk=participant.pk, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
+        ).update(delivery_status="sending")
+        if not claimed:
+            raise ValidationError("This invitation is already queued, sent or unavailable.")
         link = DistributionService().invite(participant)
         return Response({'survey_link':link,'status':participant.delivery_status,'error':participant.delivery_error},status=200 if participant.delivery_status in ('sent','test_transport') else 502)
 

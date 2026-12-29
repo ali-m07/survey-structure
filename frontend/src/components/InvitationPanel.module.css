@@ -1,5 +1,11 @@
 .panel {display:grid;grid-template-columns:minmax(0,1fr);gap:18px;border:1px solid #e4dbe3;border-radius:20px;padding:clamp(14px,3vw,28px);background:white;container-type:inline-size}
 .panel h2 {font-size:1.26rem;font-weight:700}
+.directory summary {cursor:pointer;font-weight:600;color:#582f69;padding:12px 0}
+.fields {display:grid;gap:12px;min-width:0}
+.fields label {display:grid;gap:6px}
+.fields textarea,.fields select,.fields iframe {width:100%;border:1px solid #cabbd0;border-radius:12px;padding:12px;background:white;max-width:100%}
+.fields button {justify-self:start}
+.fields p {font-size:.92rem;color:#61516b}
 .row,.controls {display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
 .row input {flex:1 1 200px;width:100%;min-width:0}
 .panel input[type=search],.people input {border:1px solid #cabbd0;border-radius:11px;background:white;padding:10px 12px;min-height:44px;width:100%}

@@ -22,10 +22,12 @@ from .extras import templates, use_template, members, member_detail, webhooks, w
 from .public import public_survey, submit, record_open
 
 from .bulk import import_participants, export_participants
+from .directory import invitations
 from .translations import translations
 from .space_members import space_members, remove_space_member
 
 urlpatterns = [
+    path('surveys/<int:pk>/invitations/', invitations),
     path('surveys/<int:pk>/translations/<str:locale>/', translations),
     path('surveys/<int:pk>/participants/import/', import_participants),
     path('surveys/<int:pk>/participants/export/', export_participants),

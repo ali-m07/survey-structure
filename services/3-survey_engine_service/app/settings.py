@@ -130,6 +130,16 @@ if not DEBUG and SECRET_KEY == "django-insecure-survey-service-change-in-product
     raise RuntimeError("Set SECRET_KEY in production.")
 
 EMAIL_TIMEOUT = 10
+DIRECTORY_ORG = config("DIRECTORY_ORG", default="")
+AD_HOST = config("AD_HOST", default="")
+AD_BASE_DN = config("AD_BASE_DN", default="")
+AD_BIND_DN = config("AD_BIND_DN", default="")
+AD_BIND_PASSWORD = config("AD_BIND_PASSWORD", default="")
+AD_CA_FILE = config("AD_CA_FILE", default="")
+ENTRA_TENANT_ID = config("ENTRA_TENANT_ID", default="")
+ENTRA_CLIENT_ID = config("ENTRA_CLIENT_ID", default="")
+ENTRA_CLIENT_SECRET = config("ENTRA_CLIENT_SECRET", default="")
+GRAPH_SENDER = config("GRAPH_SENDER", default="")
 
 # AI credentials remain on the API server. An empty provider disables generation.
 SURVEY_AI_PROVIDER = config('AI_PROVIDER', default='')
