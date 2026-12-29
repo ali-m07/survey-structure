@@ -1,4 +1,13 @@
 {
+  "surveys.unassigned": "Sans espace",
+  "surveys.spaceUnavailable": "Espace indisponible",
+  "surveys.move": "Déplacer",
+  "surveys.moveNamed": "Déplacer le questionnaire {{title}}",
+  "surveys.destination": "Espace de destination",
+  "surveys.chooseSpace": "Choisir une destination",
+  "surveys.moveHelp": "Le lien et les réponses du questionnaire seront conservés.",
+  "surveys.moved": "« {{title}} » a été déplacé vers « {{space}} ».",
+  "surveys.moveFailed": "Déplacement impossible. Vérifiez la destination et réessayez.",
   "surveys.galleryTitle": "Vos questionnaires",
   "surveys.galleryDescription": "Créez vos questionnaires, organisez vos projets et suivez les réponses au même endroit.",
   "surveys.startBlank": "Créer un questionnaire",
@@ -198,5 +207,18 @@
   "history.duplicate.section": "Duplication de la section",
   "history.duplicate.participant": "Duplication du participant",
   "history.duplicate.surveytemplate": "Duplication du modèle",
-  "history.duplicate.webhook": "Duplication du webhook"
+  "history.duplicate.webhook": "Duplication du webhook",
+  "spacePanel.title": "Espaces de travail",
+  "spacePanel.all": "Tous les questionnaires",
+  "spacePanel.none": "Sans espace",
+  "spacePanel.create": "Créer un espace",
+  "spacePanel.rename": "Renommer",
+  "spacePanel.remove": "Supprimer l’espace vide",
+  "spacePanel.name": "Nom de l’espace",
+  "spacePanel.confirm": "Supprimer « {{name}} » ?",
+  "spacePanel.cancel": "Annuler",
+  "spacePanel.retry": "Réessayer",
+  "spacePanel.failed": "Vérifiez votre connexion et choisissez un nom unique.",
+  "spacePanel.notEmpty": "Suppression impossible. Déplacez les questionnaires avant de réessayer.",
+  "spacePanel.organization": "Organisation active"
 }

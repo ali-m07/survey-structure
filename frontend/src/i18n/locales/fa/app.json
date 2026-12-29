@@ -1,4 +1,13 @@
 {
+  "surveys.unassigned": "بدون فضا",
+  "surveys.spaceUnavailable": "فضا در دسترس نیست",
+  "surveys.move": "انتقال",
+  "surveys.moveNamed": "انتقال پرسشنامهٔ {{title}}",
+  "surveys.destination": "فضای مقصد",
+  "surveys.chooseSpace": "فضای مقصد را انتخاب کنید",
+  "surveys.moveHelp": "با انتقال پرسشنامه، لینک و پاسخ‌های آن حفظ می‌شوند.",
+  "surveys.moved": "«{{title}}» به «{{space}}» منتقل شد.",
+  "surveys.moveFailed": "انتقال انجام نشد. فضای مقصد را بررسی و دوباره تلاش کنید.",
   "surveys.galleryTitle": "پرسشنامه‌های شما",
   "surveys.galleryDescription": "پرسشنامه‌ها را بسازید، مرتب کنید و پاسخ‌ها را در یک نگاه دنبال کنید.",
   "surveys.startBlank": "ساخت پرسشنامه",
@@ -198,5 +207,18 @@
   "history.duplicate.section": "کپی بخش",
   "history.duplicate.participant": "کپی شرکت‌کننده",
   "history.duplicate.surveytemplate": "کپی قالب",
-  "history.duplicate.webhook": "کپی وب‌هوک"
+  "history.duplicate.webhook": "کپی وب‌هوک",
+  "spacePanel.title": "فضاهای کاری",
+  "spacePanel.all": "همهٔ پرسشنامه‌ها",
+  "spacePanel.none": "بدون فضا",
+  "spacePanel.create": "ساخت فضای جدید",
+  "spacePanel.rename": "تغییر نام",
+  "spacePanel.remove": "حذف فضای خالی",
+  "spacePanel.name": "نام فضای کاری",
+  "spacePanel.confirm": "فضای «{{name}}» حذف شود؟",
+  "spacePanel.cancel": "انصراف",
+  "spacePanel.retry": "تلاش دوباره",
+  "spacePanel.failed": "نام باید یکتا باشد. نام و اتصال را بررسی کنید.",
+  "spacePanel.notEmpty": "فضا حذف نشد. ابتدا پرسشنامه‌های آن را منتقل کنید.",
+  "spacePanel.organization": "سازمان فعال"
 }

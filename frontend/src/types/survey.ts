@@ -51,6 +51,7 @@ export interface Section {
 }
 export interface Survey {
   id: number;
+  space?: number | null;
   title: string;
   description: string;
   status: string;

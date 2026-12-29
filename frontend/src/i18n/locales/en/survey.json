@@ -198,5 +198,12 @@
     "questionCount_other": "{{count}} questions"
   },
   "npsLow": "Not at all likely",
-  "npsHigh": "Extremely likely"
+  "npsHigh": "Extremely likely",
+  "totalSubmissions": "Submissions",
+  "participantsTotal": "Participants",
+  "questionsTotal": "Questions",
+  "urlCopied": "Link copied",
+  "copyManually": "Copy the link manually",
+  "copyPublicUrl": "Copy public link",
+  "emptyReport": "No responses in this period."
 }

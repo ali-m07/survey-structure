@@ -5,7 +5,7 @@ import secrets
 import io
 from django.http import HttpResponse
 from django.conf import settings
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.contrib.auth import authenticate
 from django.utils import timezone
 from rest_framework import viewsets, status
@@ -15,8 +15,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
-from app.surveys.models import Survey, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership
-from .serializers import SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
+from app.surveys.models import Space, Survey, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership
+from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
 from .access import tenant, editable, audit
 
 class LoginThrottle(AnonRateThrottle):
@@ -66,6 +66,57 @@ class ScopedViewSet(viewsets.ModelViewSet):
         editable(survey)
         audit(self.request, 'delete.'+instance._meta.model_name, instance)
         instance.delete()
+
+class SpaceViewSet(ScopedViewSet):
+    queryset = Space.objects.all()
+    serializer_class = SpaceSerializer
+    tenant_path = 'tenant_id'
+    pagination_class = None
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        return qs.select_for_update() if self.action in ('partial_update', 'destroy') else qs
+
+    def _save(self, serializer, verb):
+        org = tenant(self.request, True)
+        try:
+            with transaction.atomic():
+                obj = serializer.save(tenant_id=org)
+        except IntegrityError as exc:
+            raise ValidationError({'name': 'Space name already exists.'}) from exc
+        audit(self.request, verb, obj)
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        self._save(serializer, 'create.space')
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
+
+    def perform_update(self, serializer):
+        self._save(serializer, 'update.space')
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        space = self.get_object()
+        if space.surveys.exists():
+            return Response({'detail': 'Move surveys before deleting the space.'}, status=409)
+        audit(request, 'delete.space', space)
+        space.delete()
+        return Response(status=204)
+
+
+def destination_space(org, value):
+    if value is None:
+        return None
+    if type(value) is int and 0 < value < 2**63:
+        space = Space.objects.select_for_update().filter(tenant_id=org, pk=value).first()
+        if space:
+            return space
+    raise ValidationError({'space': 'Invalid space.'})
+
 
 class SurveyViewSet(ScopedViewSet):
     queryset = Survey.objects.all().prefetch_related('sections__questions')
@@ -159,11 +210,28 @@ class SurveyViewSet(ScopedViewSet):
         audit(self.request, 'delete.survey', survey)
         survey.delete()
 
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def move(self, request, pk=None):
+        survey = self.get_object()
+        if not isinstance(request.data, dict) or set(request.data) != {'space'}:
+            raise ValidationError({'space': 'Supply a space ID or null.'})
+        survey.space = destination_space(survey.tenant_id, request.data['space'])
+        survey.save(update_fields=['space'])
+        audit(request, 'move.survey', survey)
+        return Response(self.get_serializer(survey).data)
+
+    @transaction.atomic
     def perform_create(self, serializer):
-        obj = serializer.save(tenant_id=tenant(self.request, True), created_by_id=str(self.request.user.id))
+        org = tenant(self.request, True)
+        space = destination_space(org, self.request.data.get('space'))
+        obj = serializer.save(tenant_id=org, space=space, created_by_id=str(self.request.user.id))
         audit(self.request, 'create.survey', obj)
+    @transaction.atomic
     def perform_update(self, serializer):
-        editable(self.get_object())
+        # A concurrent move must survive a stale editor's full model save.
+        serializer.instance = Survey.objects.select_for_update().get(pk=serializer.instance.pk)
+        editable(serializer.instance)
         obj = serializer.save()
         audit(self.request, 'update.survey', obj)
     @action(detail=True, methods=['post'])
@@ -187,7 +255,7 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def duplicate(self, request, pk=None):
         source = self.get_object()
-        copy = Survey.objects.create(tenant_id=source.tenant_id, created_by_id=str(request.user.id), title=request.data.get('title',source.title+' (copy)'), description=source.description, settings=source.settings)
+        copy = Survey.objects.create(tenant_id=source.tenant_id, space=destination_space(source.tenant_id, source.space_id), created_by_id=str(request.user.id), title=request.data.get('title',source.title+' (copy)'), description=source.description, settings=source.settings)
         remap = {}
         for section in source.sections.all():
             new_section = Section.objects.create(survey=copy,title=section.title,description=section.description,order=section.order)

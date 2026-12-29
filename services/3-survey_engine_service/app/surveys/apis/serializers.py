@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from app.surveys.models import (
-    Survey, Section, Question, Participant, Submission, Answer,
+    Space, Survey, Section, Question, Participant, Submission, Answer,
     RealTimeResponse, DEIQuestionSet
 )
 
@@ -79,11 +79,17 @@ class SectionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
 
 
+class SpaceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Space
+        fields = ['id', 'name']
+
+
 class SurveySerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         settings = attrs.get('settings', getattr(self.instance,'settings',{}))
         if not isinstance(settings,dict): raise serializers.ValidationError('Settings must be an object.')
-        for key in ('allow_multiple','invitation_only','randomize_questions','randomize_options'):
+        for key in ('welcome','allow_multiple','invitation_only','randomize_questions','randomize_options'):
             if key in settings and not isinstance(settings[key],bool): raise serializers.ValidationError('Boolean settings must be true or false.')
         start = attrs.get('starts_at',getattr(self.instance,'starts_at',None))
         end = attrs.get('ends_at',getattr(self.instance,'ends_at',None))
@@ -96,10 +102,10 @@ class SurveySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Survey
-        fields = ['id', 'tenant_id', 'title', 'description', 'status', 'created_by_id',
+        fields = ['id', 'tenant_id', 'space', 'title', 'description', 'status', 'created_by_id',
                  'created_at', 'updated_at', 'starts_at', 'ends_at', 'settings',
                  'blockchain_hash', 'sections', 'participant_count', 'submission_count']
-        read_only_fields = ['id', 'tenant_id', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash']
+        read_only_fields = ['id', 'tenant_id', 'space', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash']
 
 
 class ParticipantSerializer(serializers.ModelSerializer):

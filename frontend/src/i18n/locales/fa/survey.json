@@ -198,5 +198,12 @@
     "questionCount_other": "{{count}} سؤال"
   },
   "npsLow": "اصلاً احتمال ندارد",
-  "npsHigh": "بسیار محتمل است"
+  "npsHigh": "بسیار محتمل است",
+  "totalSubmissions": "پاسخ‌های ثبت‌شده",
+  "participantsTotal": "شرکت‌کنندگان",
+  "questionsTotal": "سؤال‌ها",
+  "urlCopied": "لینک کپی شد",
+  "copyManually": "لینک را دستی کپی کنید",
+  "copyPublicUrl": "کپی لینک عمومی",
+  "emptyReport": "در این بازه پاسخی ثبت نشده است."
 }

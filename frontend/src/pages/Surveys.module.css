@@ -471,6 +471,69 @@
   margin-block: 22px;
 }
 
+.spaceLine,
+.spaceLine span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: .85rem;
+  color: #663877;
+}
+
+.spaceLine {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-block: -6px 0;
+}
+
+.spaceLine svg {
+  width: 18px;
+  flex-shrink: 0;
+}
+
+.spaceLine bdi {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.spaceLine button {
+  padding-inline: 10px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.moveDialog {
+  width: min(420px, 94vw);
+  margin: auto;
+  color: #322138;
+  border: 0;
+  padding: clamp(18px, 4vw, 30px);
+  background: #fffdfa;
+  border-radius: 22px;
+  overflow-wrap: anywhere;
+  box-shadow: 0 16px 70px #32213835;
+}
+
+.moveDialog h2 {
+  font-size: 1.3rem;
+  font-weight: 750;
+}
+
+.moveDialog::backdrop {
+  background: #24122e80;
+}
+
+.notice {
+  margin-block: 16px;
+  padding: 14px;
+  background: #e1f4ec;
+  color: #225942;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
 .alert {
   margin-block: 14px;
   border: 1px solid #e5b8b8;

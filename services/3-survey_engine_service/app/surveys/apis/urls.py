@@ -1,12 +1,13 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from app.surveys.apis.views import (
-    SurveyViewSet, SectionViewSet, QuestionViewSet,
+    SpaceViewSet, SurveyViewSet, SectionViewSet, QuestionViewSet,
     ParticipantViewSet, SubmissionViewSet, AnswerViewSet,
     RealTimeResponseViewSet, DEIQuestionSetViewSet
 )
 
 router = DefaultRouter()
+router.register(r'spaces', SpaceViewSet)
 router.register(r'surveys', SurveyViewSet)
 router.register(r'sections', SectionViewSet)
 router.register(r'questions', QuestionViewSet)

@@ -7,6 +7,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useLocale } from "../i18n/LocaleProvider";
 import { apiClient, SURVEY_API } from "../services/api";
 import { Survey } from "../types/survey";
+import SpacePanel, { useSpaces } from "../components/SpacePanel";
 import styles from "./Surveys.module.css";
 
 const PAGE_SIZE = 8;
@@ -22,6 +23,14 @@ export default function Surveys() {
   const { locale, direction } = useLocale();
   const router = useRouter();
   const auth = useAuth();
+  const { spaces, reloadSpaces, spacesFailed } = useSpaces();
+  const spaceParam = router.query.space;
+  const selected = typeof spaceParam === "string" && /^(none|[1-9]\d*)$/.test(spaceParam)
+    ? spaceParam : "all";
+  const [moving, setMoving] = useState<Survey>();
+  const [moveError, setMoveError] = useState("");
+  const [notice, setNotice] = useState("");
+  const dialog = React.useRef<HTMLDialogElement>(null);
   const [surveys, setSurveys] = useState<Survey[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,8 +42,57 @@ export default function Surveys() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
 
+  const selectSpace = (space: string) => {
+    const query = { ...router.query };
+    if (space === "all") delete query.space;
+    else query.space = space;
+    void router.replace({ pathname: "/surveys", query }, undefined, { shallow: true, scroll: false });
+    setPage(1);
+    setNotice("");
+  };
+  const showCreate = (intent?: "1" | "ai") => {
+    const query = { ...router.query };
+    if (intent) query.new = intent;
+    else delete query.new;
+    void router.replace({ pathname: "/surveys", query }, undefined, { shallow: true, scroll: false });
+  };
+  const spaceName = (id?: number | null) => id == null
+    ? t("surveys.unassigned")
+    : spaces.find((space) => space.id === id)?.name ?? t("surveys.spaceUnavailable");
+  const spaceOptions = <>
+    <option value="none">{t("surveys.unassigned")}</option>
+    {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
+  </>;
+  const moveSurvey = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!moving || busy) return;
+    const destination = new FormData(event.currentTarget).get("space");
+    const space = destination === "none" ? null : Number(destination);
+    if (space === (moving.space ?? null)) {
+      dialog.current?.close();
+      return;
+    }
+    setBusy(true);
+    setMoveError("");
+    try {
+      await apiClient.post(`${SURVEY_API}/surveys/${moving.id}/move/`, { space });
+      setSurveys((items) => items.map((item) => item.id === moving.id ? { ...item, space } : item));
+      setNotice(t("surveys.moved", { title: moving.title, space: spaceName(space) }));
+      dialog.current?.close();
+    } catch {
+      setMoveError(t("surveys.moveFailed"));
+      void reloadSpaces();
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (moving) dialog.current?.showModal();
+  }, [moving]);
+
   const statuses = Array.from(new Set(surveys.map((survey) => survey.status)));
   const filtered = surveys.filter((survey) => {
+    if (selected !== "all" && String(survey.space ?? "none") !== selected) return false;
     const matchesStatus = !status || survey.status === status;
     const text = `${survey.title} ${survey.description || ""}`.toLocaleLowerCase(locale);
     return matchesStatus && text.includes(search.trim().toLocaleLowerCase(locale));
@@ -58,10 +116,11 @@ export default function Surveys() {
     }
   };
 
-  const createSurvey = async (title: string, description: string, ai: boolean) => {
+  const createSurvey = async (title: string, description: string, ai: boolean, space: number | null) => {
     const created = await apiClient.post<Survey>(`${SURVEY_API}/surveys/`, {
       title: title.trim(),
       description,
+      space,
       settings: { language: locale },
     });
     const destination = `/surveys/${created.id}/edit${ai ? "?ai=1" : ""}`;
@@ -80,10 +139,8 @@ export default function Surveys() {
   useEffect(() => {
     if (!router.isReady) return;
     const intent = typeof router.query.new === "string" ? router.query.new : "";
-    if (intent === "1" || intent === "ai") {
-      setCreateOpen(true);
-      setCreateWithAI(intent === "ai");
-    }
+    setCreateOpen(intent === "1" || intent === "ai");
+    setCreateWithAI(intent === "ai");
   }, [router.isReady, router.query.new]);
 
   const submitCreate = async (event: FormEvent<HTMLFormElement>) => {
@@ -97,6 +154,7 @@ export default function Surveys() {
         String(form.get("title") || "").trim(),
         String(form.get("description") || ""),
         createWithAI,
+        form.get("space") === "none" ? null : Number(form.get("space")),
       );
     } catch {
       setError(t("common.error"));
@@ -150,10 +208,7 @@ export default function Surveys() {
               <button
                 type="button"
                 className={styles.primaryButton}
-                onClick={() => {
-                  setCreateOpen(true);
-                  void router.replace("/surveys?new=1", undefined, { shallow: true });
-                }}
+                onClick={() => showCreate("1")}
               >
                 {t("surveys.startBlank")}
               </button>
@@ -161,7 +216,7 @@ export default function Surveys() {
                 type="button"
                 className={styles.secondaryButton}
                 disabled={busy}
-                onClick={() => void router.push("/surveys?new=ai")}
+                onClick={() => showCreate("ai")}
               >
                 {t("surveys.startAI")}
               </button>
@@ -174,7 +229,10 @@ export default function Surveys() {
             {t("surveys.organization")}
             <select
               value={auth.tenant || ""}
-              onChange={(event) => auth.switchTenant(event.target.value)}
+              onChange={(event) => {
+                void router.replace("/surveys", undefined, { shallow: true });
+                auth.switchTenant(event.target.value);
+              }}
               className={styles.control}
               disabled={auth.loading || !auth.memberships.length}
             >
@@ -194,6 +252,8 @@ export default function Surveys() {
           </span>
         </div>
 
+        <SpacePanel spaces={spaces} reloadSpaces={reloadSpaces} failed={spacesFailed} surveys={surveys}
+          selected={selected} onSelect={selectSpace} />
         {error && <p role="alert" className={styles.alert}>{error}</p>}
 
         {auth.canEdit && createOpen && (
@@ -217,6 +277,15 @@ export default function Surveys() {
                 {t("surveys.description")}
                 <textarea name="description" disabled={busy} className={styles.control} />
               </label>
+              <label className={styles.fieldLabel}>
+                {t("surveys.destination")}
+                <select key={selected} name="space" className={styles.control}
+                  defaultValue={selected === "all" ? "none" : selected} disabled={busy} required>
+                  {selected !== "none" && selected !== "all" && !spaces.some((s) => String(s.id) === selected) &&
+                    <option value={selected} disabled>{t("surveys.spaceUnavailable")}</option>}
+                  {spaceOptions}
+                </select>
+              </label>
               <div className={styles.formActions}>
                 <button type="submit" disabled={busy} className={styles.primaryButton}>
                   {t("surveys.create")}
@@ -225,11 +294,7 @@ export default function Surveys() {
                   type="button"
                   disabled={busy}
                   className={styles.quietButton}
-                  onClick={() => {
-                    setCreateOpen(false);
-                    setCreateWithAI(false);
-                    void router.replace("/surveys", undefined, { shallow: true });
-                  }}
+                  onClick={() => showCreate()}
                 >
                   {t("surveys.cancel")}
                 </button>
@@ -284,6 +349,29 @@ export default function Surveys() {
           <span>{t("surveys.organization")}: {auth.tenant}</span>
         </div>
 
+        {notice && <p role="status" className={styles.notice}>{notice}</p>}
+        <dialog ref={dialog} className={styles.moveDialog} aria-labelledby="move-title"
+          onCancel={(event) => { if (busy) event.preventDefault(); }}
+          onClose={() => setMoving(undefined)}>
+          {moving && <form className={styles.createForm} onSubmit={moveSurvey}>
+            <h2 id="move-title">{t("surveys.move")}</h2>
+            <strong dir="auto">{moving.title}</strong>
+            <label className={styles.fieldLabel}>
+              {t("surveys.destination")}
+              <select name="space" className={styles.control} required disabled={busy} defaultValue="">
+                <option value="" disabled>{t("surveys.chooseSpace")}</option>
+                {spaceOptions}
+              </select>
+            </label>
+            <p className={styles.summary}>{t("surveys.moveHelp")}</p>
+            {moveError && <p role="alert" className={styles.alert}>{moveError}</p>}
+            <div className={styles.formActions}>
+              <button type="submit" className={styles.primaryButton} disabled={busy}>{t("surveys.move")}</button>
+              <button type="button" className={styles.quietButton} disabled={busy}
+                onClick={() => dialog.current?.close()}>{t("surveys.cancel")}</button>
+            </div>
+          </form>}
+        </dialog>
         <section className={styles.gallery} aria-label={t("nav.surveys")}>
           {pageItems.map((survey, index) => {
             const coverClass = [styles.cover, styles[COVER_VARIANTS[index % COVER_VARIANTS.length]]]
@@ -355,6 +443,19 @@ export default function Surveys() {
                   </form>
                 ) : (
                   <div className={styles.cardBody}>
+                    <div className={styles.spaceLine}>
+                      <span>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                          <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18" />
+                        </svg>
+                        <bdi>{spaceName(survey.space)}</bdi>
+                      </span>
+                      {auth.canEdit && <button type="button" className={styles.quietButton} disabled={busy}
+                        aria-haspopup="dialog" aria-label={t("surveys.moveNamed", { title: survey.title })}
+                        onClick={() => { setMoveError(""); setMoving(survey); }}>
+                        {t("surveys.move")}
+                      </button>}
+                    </div>
                     <h2>{survey.title}</h2>
                     {survey.description && <p className={styles.description}>{survey.description}</p>}
                     <p className={styles.summary}>
@@ -400,12 +501,12 @@ export default function Surveys() {
           })}
           {!loading && !pageItems.length && (
             <div className={styles.emptyState} role="status">
-              <strong>{surveys.length ? t("surveys.noMatches") : t("surveys.empty")}</strong>
-              {auth.canEdit && !surveys.length && (
+              <strong>{search || status ? t("surveys.noMatches") : t("surveys.empty")}</strong>
+              {auth.canEdit && !search && !status && (
                 <button
                   type="button"
                   className={styles.primaryButton}
-                  onClick={() => setCreateOpen(true)}
+                  onClick={() => showCreate("1")}
                 >
                   {t("surveys.startBlank")}
                 </button>

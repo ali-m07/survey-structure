@@ -1,3 +1,4 @@
+import SpacePanel, { useSpaces } from "../components/SpacePanel";
 import Head from "next/head";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -54,11 +55,17 @@ export default function Workspace() {
     return () => { active = false; };
   }, [auth.loading, auth.authenticated, auth.tenant, router, t]);
 
+  const { spaces, reloadSpaces, spacesFailed } = useSpaces();
+  const [selected, setSelected] = useState("all");
+  const visible = useMemo(() => selected === "all" ? surveys :
+    surveys.filter(item => String(item.space ?? "none") === selected), [surveys, selected]);
+  const gallery = selected === "all" ? "/surveys" : "/surveys?space=" + selected;
+  const create = gallery + (selected === "all" ? "?" : "&") + "new=";
   const stats = useMemo(() => ({
-    total: surveys.length,
-    active: surveys.filter((survey) => survey.status === "active").length,
-    responses: surveys.reduce((sum, survey) => sum + (survey.submission_count || 0), 0),
-  }), [surveys]);
+    total: visible.length,
+    active: visible.filter((survey) => survey.status === "active").length,
+    responses: visible.reduce((sum, survey) => sum + (survey.submission_count || 0), 0),
+  }), [visible]);
 
   const destinations = [
     { href: "/workspace", label: t("workspace.dashboard"), icon: "home" as const, active: true },
@@ -78,7 +85,7 @@ export default function Workspace() {
             <span>{t("brand")}<small>PORSNAMA</small></span>
           </Link>
           <div className={styles.workspacePicker}>
-            <label htmlFor="workspace-tenant">{t("workspace.active")}</label>
+            <label htmlFor="workspace-tenant">{t("spacePanel.organization")}</label>
             <select id="workspace-tenant" value={auth.tenant || ""} onChange={(event) => auth.switchTenant(event.target.value)} disabled={auth.loading || !auth.memberships.length}>
               {auth.memberships.map((membership) => <option key={membership.tenant_id} value={membership.tenant_id}>{membership.tenant_id}</option>)}
             </select>
@@ -111,11 +118,13 @@ export default function Workspace() {
               <p>{t("workspace.description")}</p>
             </div>
             {auth.canEdit && <div className={styles.actions}>
-              <Link className={styles.aiButton} href="/surveys?new=ai"><Icon name="spark" />{t("workspace.createWithAi")}</Link>
-              <Link className={styles.createButton} href="/surveys?new=1"><Icon name="plus" />{t("workspace.createSurvey")}</Link>
+              <Link className={styles.aiButton} href={create + "ai"}><Icon name="spark" />{t("workspace.createWithAi")}</Link>
+              <Link className={styles.createButton} href={create + "1"}><Icon name="plus" />{t("workspace.createSurvey")}</Link>
             </div>}
           </section>
 
+          <SpacePanel spaces={spaces} reloadSpaces={reloadSpaces} failed={spacesFailed}
+            selected={selected} onSelect={setSelected} surveys={surveys} />
           <section className={styles.stats} aria-label={t("workspace.stats")} aria-busy={loading}>
             <article><span>{t("workspace.totalSurveys")}</span><strong>{loading ? "—" : stats.total}</strong><small>{t("workspace.totalSurveysHint")}</small></article>
             <article><span>{t("workspace.activeSurveys")}</span><strong>{loading ? "—" : stats.active}</strong><small>{t("workspace.activeSurveysHint")}</small></article>
@@ -125,12 +134,12 @@ export default function Workspace() {
           <section className={styles.recent}>
             <div className={styles.sectionHeading}>
               <div><p className={styles.eyebrow}>{t("workspace.overview")}</p><h2>{t("workspace.recentSurveys")}</h2></div>
-              <Link href="/surveys">{t("workspace.viewAll")}<Icon name="arrow" /></Link>
+              <Link href={gallery}>{t("workspace.viewAll")}<Icon name="arrow" /></Link>
             </div>
             {error && <p className={styles.error} role="alert">{error}</p>}
-            {loading ? <div className={styles.loading} role="status">{t("common.loading")}</div> : surveys.length ? (
+            {loading ? <div className={styles.loading} role="status">{t("common.loading")}</div> : visible.length ? (
               <div className={styles.surveyList}>
-                {[...surveys].sort((a, b) => b.id - a.id).slice(0, 5).map((survey) => (
+                {[...visible].sort((a, b) => b.id - a.id).slice(0, 5).map((survey) => (
                   <Link href={`/surveys/${survey.id}`} className={styles.surveyRow} key={survey.id}>
                     <span className={styles.surveyIcon}><Icon name="surveys" /></span>
                     <span className={styles.surveyInfo}><strong>{survey.title}</strong><small>{survey.description || t("workspace.noDescription")}</small></span>
@@ -140,7 +149,7 @@ export default function Workspace() {
                   </Link>
                 ))}
               </div>
-            ) : <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="surveys" /></span><h3>{t("workspace.emptyTitle")}</h3><p>{t("workspace.emptyDescription")}</p>{auth.canEdit && <Link href="/surveys?new=1" className={styles.createButton}><Icon name="plus" />{t("workspace.createSurvey")}</Link>}</div>}
+            ) : <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="surveys" /></span><h3>{t("workspace.emptyTitle")}</h3><p>{t("workspace.emptyDescription")}</p>{auth.canEdit && <Link href={create + "1"} className={styles.createButton}><Icon name="plus" />{t("workspace.createSurvey")}</Link>}</div>}
           </section>
           <footer className={styles.footer}><span>{t("workspace.tagline")}</span><div><Link href="/product">{t("nav.product")}</Link><Link href="/about">{t("nav.about")}</Link></div></footer>
         </div>

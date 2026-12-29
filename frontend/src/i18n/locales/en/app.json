@@ -1,4 +1,13 @@
 {
+  "surveys.unassigned": "Unassigned",
+  "surveys.spaceUnavailable": "Space unavailable",
+  "surveys.move": "Move",
+  "surveys.moveNamed": "Move survey {{title}}",
+  "surveys.destination": "Destination space",
+  "surveys.chooseSpace": "Choose a destination",
+  "surveys.moveHelp": "Your survey link and responses stay the same.",
+  "surveys.moved": "Moved “{{title}}” to “{{space}}”.",
+  "surveys.moveFailed": "Couldn’t move the survey. Check the destination and try again.",
   "surveys.galleryTitle": "Your surveys",
   "surveys.galleryDescription": "Create surveys, keep projects organized, and follow responses from one place.",
   "surveys.startBlank": "Create a survey",
@@ -198,5 +207,18 @@
   "history.duplicate.section": "Duplicated section",
   "history.duplicate.participant": "Duplicated participant",
   "history.duplicate.surveytemplate": "Duplicated template",
-  "history.duplicate.webhook": "Duplicated webhook"
+  "history.duplicate.webhook": "Duplicated webhook",
+  "spacePanel.title": "Workspaces",
+  "spacePanel.all": "All surveys",
+  "spacePanel.none": "Unassigned",
+  "spacePanel.create": "Create workspace",
+  "spacePanel.rename": "Rename",
+  "spacePanel.remove": "Delete empty workspace",
+  "spacePanel.name": "Workspace name",
+  "spacePanel.confirm": "Delete “{{name}}”?",
+  "spacePanel.cancel": "Cancel",
+  "spacePanel.retry": "Retry",
+  "spacePanel.failed": "Check your connection and choose a unique name.",
+  "spacePanel.notEmpty": "Could not delete. Move all surveys out first.",
+  "spacePanel.organization": "Active organization"
 }

@@ -6,7 +6,21 @@ except AttributeError:
     from django.contrib.postgres.fields import JSONField
 
 
+class Space(models.Model):
+    tenant_id = models.CharField(max_length=255)
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                models.functions.Lower('name'), 'tenant_id', name='unique_space_name_per_tenant',
+            )
+        ]
+
+
 class Survey(models.Model):
+    space = models.ForeignKey(Space, null=True, blank=True, on_delete=models.PROTECT, related_name='surveys')
     STATUS_CHOICES = [
         ('draft', 'Draft'),
         ('active', 'Active'),
