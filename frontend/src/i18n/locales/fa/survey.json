@@ -1,4 +1,11 @@
 {
+  "inviteCampaign": "کمپین",
+  "defaultCampaign": "فهرست اصلی",
+  "campaignName": "نام کمپین جدید",
+  "newCampaign": "ساخت کمپین",
+  "campaignFailed": "نام معتبر و غیرتکراری وارد کنید.",
+  "generateFailed": "ساخت لینک ناموفق بود. دوباره تلاش کنید.",
+  "importContacts": "افزودن مخاطبان",
   "shuffleQuestions": "ترتیب تصادفی سؤال‌های هر بخش در فرم‌های بدون شرط و ارجاع",
   "directoryTitle": "دفترچه سازمان و دعوت‌نامه HTML",
   "mailProvider": "سرویس",

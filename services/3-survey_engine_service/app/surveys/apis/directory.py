@@ -15,10 +15,12 @@ from ..services.directory import capabilities, contacts
 from ..services.distribution_service import DistributionService, invitation_html
 from ..services.rich_content import sanitize_question_html
 from .access import allowed_surveys, audit, organization_member, require_permission
+from .bulk import selected_campaign
 
 
-def eligible(survey):
-    return survey.participants.filter(completed_at=None, sent_at=None, delivery_status="pending")
+def eligible(survey, campaign):
+    return survey.participants.filter(campaign=campaign, token__isnull=False,
+                                      completed_at=None, sent_at=None, delivery_status="pending")
 
 
 def accepting(survey):
@@ -32,11 +34,12 @@ def invitations(request, pk):
     available = allowed_surveys(request, True)
     survey = get_object_or_404(available, pk=pk)
     require_permission(request, "view_invitations", survey)
+    campaign = selected_campaign(request, survey)
     options = capabilities(survey.tenant_id)
     admin = organization_member(request).role == "admin"
     if request.method == "GET":
-        counts = survey.participants.values("delivery_status").annotate(total=Count("pk"))
-        return Response({"providers": options, "admin": admin, "eligible": eligible(survey).count(),
+        counts = survey.participants.filter(campaign=campaign).values("delivery_status").annotate(total=Count("pk"))
+        return Response({"providers": options, "admin": admin, "eligible": eligible(survey, campaign).count(),
                          "delivery": {row["delivery_status"]: row["total"] for row in counts}})
     if not isinstance(request.data, dict):
         raise ValidationError("Invalid request")
@@ -59,9 +62,12 @@ def invitations(request, pk):
             raise ValidationError("Review the current directory selection.")
         with transaction.atomic():
             survey = get_object_or_404(available.select_for_update(), pk=pk)
-            existing = {email.casefold() for email in survey.participants.values_list("email", flat=True)}
-            rows = [Participant(survey=survey, revision=survey.published_revision, email=email, token=secrets.token_urlsafe(32))
-                    for email in set(selected) if email.casefold() not in existing]
+            existing = {email.casefold() for email in survey.participants.filter(campaign=campaign).values_list("email", flat=True)}
+            defer = campaign is not None or request.data.get("defer_links") is True
+            unique = {email.casefold(): email for email in selected}
+            rows = [Participant(survey=survey, revision=survey.published_revision, email=email,
+                                campaign=campaign, token=None if defer else secrets.token_urlsafe(32))
+                    for key, email in unique.items() if key not in existing]
             Participant.objects.bulk_create(rows, batch_size=500)
             audit(request, "import.directory", survey)
         return Response({"created": len(rows)})
@@ -74,7 +80,7 @@ def invitations(request, pk):
         raise ValidationError("Confirm the provider and recipients")
     with transaction.atomic():
         survey = get_object_or_404(available.select_for_update(), pk=pk)
-        recipients = eligible(survey)
+        recipients = eligible(survey, campaign)
         count = recipients.count()
         if not accepting(survey) or not count or count != request.data.get("count"):
             raise ValidationError("Check survey availability and recipient count")

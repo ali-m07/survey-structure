@@ -22,6 +22,7 @@ from app.surveys.services.tracking import STATES, participants_with_state, state
 from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
 from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member, permissions_for, require_permission
 from .space_members import ManagedSpaceSerializer
+from .bulk import selected_campaign
 
 class LoginThrottle(AnonRateThrottle):
     scope='login'
@@ -183,13 +184,48 @@ class SurveyViewSet(ScopedViewSet):
     queryset = Survey.objects.all().prefetch_related('sections__questions')
     serializer_class = SurveySerializer
     tenant_path = 'tenant_id'
+    @action(detail=True, methods=['post'], url_path='participants/campaigns')
+    @transaction.atomic
+    def create_campaign(self, request, pk=None):
+        survey = get_object_or_404(allowed_surveys(request, True).select_for_update(), pk=pk)
+        require_permission(request, 'view_identity', survey)
+        require_permission(request, 'view_invitations', survey)
+        name = request.data.get('name') if isinstance(request.data, dict) else None
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or not name.strip().isprintable():
+            raise ValidationError({'name': 'Provide a campaign name of up to 100 characters.'})
+        name = name.strip()
+        if survey.campaigns.filter(name__iexact=name).exists():
+            raise ValidationError({'name': 'Campaign already exists.'})
+        campaign = survey.campaigns.create(name=name)
+        audit(request, 'campaign.create', campaign)
+        return Response({'id': campaign.pk, 'name': campaign.name}, status=201)
+
+    @action(detail=True, methods=['post'], url_path='participants/generate-links')
+    @transaction.atomic
+    def generate_links(self, request, pk=None):
+        survey = get_object_or_404(allowed_surveys(request, True).select_for_update(), pk=pk)
+        require_permission(request, 'view_identity', survey)
+        require_permission(request, 'view_invitations', survey)
+        campaign = selected_campaign(request, survey)
+        people = list(survey.participants.select_for_update().filter(
+            campaign=campaign, token=None, delivery_status='pending', completed_at=None))
+        for person in people:
+            person.token = secrets.token_urlsafe(32)
+            person.revision = survey.published_revision
+        if people:
+            Participant.objects.bulk_update(people, ['token', 'revision'], batch_size=500)
+            audit(request, 'campaign.generate_links', campaign or survey)
+        return Response({'generated': len(people)})
+
     @action(detail=True, methods=['get'], url_path='participants/tracking')
     def tracking(self, request, pk=None):
         from django.db.models import Count, Q
         from django.shortcuts import get_object_or_404
         survey = get_object_or_404(allowed_surveys(request), pk=pk)
         require_permission(request, 'view_identity', survey)
-        participants = survey.participants.all()
+        campaign = selected_campaign(request, survey)
+        participants = survey.participants.filter(campaign=campaign)
+        unlinked = participants.filter(token=None, delivery_status='pending', completed_at=None).count()
         conditions = {
             'pending': Q(started_at__isnull=True, completed_at__isnull=True),
             'started': Q(started_at__isnull=False, completed_at__isnull=True),
@@ -209,7 +245,7 @@ class SurveyViewSet(ScopedViewSet):
         totals = participants.aggregate(total=Count('pk'), **{
             key: Count('pk', filter=predicate) for key, predicate in conditions.items()
         })
-        participants = participants_with_state(survey, now)
+        participants = participants_with_state(survey, now).filter(campaign=campaign)
         if state != 'all':
             participants = participants.filter(state=state)
         if status != 'all':
@@ -223,7 +259,9 @@ class SurveyViewSet(ScopedViewSet):
         rows = list(participants.order_by('-pk').values(*fields)[start:start + 50])
         return Response({
             **totals,
-            **state_counts(survey, now),
+            **state_counts(survey, now, campaign=campaign),
+            'campaigns': list(survey.campaigns.order_by('name').values('id', 'name')),
+            'unlinked': unlinked,
             'count': participants.count(),
             'results': rows,
         }, headers={'Cache-Control': 'private, no-store'})
@@ -987,7 +1025,11 @@ class ParticipantViewSet(ScopedViewSet):
             raise ValidationError('Invalid survey.')
         require_permission(self.request, 'view_identity', survey)
         require_permission(self.request, 'view_invitations', survey)
-        serializer.save(token=secrets.token_urlsafe(32), revision=survey.published_revision)
+        campaign = selected_campaign(self.request, survey)
+        if survey.participants.filter(campaign=campaign, email__iexact=serializer.validated_data['email']).exists():
+            raise ValidationError({'email': 'Already invited in this campaign.'})
+        serializer.save(token=None if campaign else secrets.token_urlsafe(32),
+                        campaign=campaign, revision=survey.published_revision)
     def perform_update(self, serializer):
         survey = serializer.validated_data.get('survey', self.get_object().survey)
         if survey.pk != serializer.instance.survey_id:
@@ -996,6 +1038,10 @@ class ParticipantViewSet(ScopedViewSet):
             raise ValidationError('Invalid survey.')
         require_permission(self.request, 'view_identity', survey)
         require_permission(self.request, 'view_invitations', survey)
+        if 'email' in serializer.validated_data and survey.participants.filter(
+                campaign=serializer.instance.campaign, email__iexact=serializer.validated_data['email']
+        ).exclude(pk=serializer.instance.pk).exists():
+            raise ValidationError({'email': 'Already invited in this campaign.'})
         serializer.save()
 
     @action(detail=True, methods=['post'])
@@ -1005,7 +1051,7 @@ class ParticipantViewSet(ScopedViewSet):
         require_permission(request, 'view_invitations', participant.survey)
         if participant.survey.status != 'active': raise ValidationError('Publish the survey before inviting respondents.')
         claimed = Participant.objects.filter(
-            pk=participant.pk, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
+            pk=participant.pk, token__isnull=False, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
         ).update(delivery_status="sending")
         if not claimed:
             raise ValidationError("This invitation is already queued, sent or unavailable.")

@@ -11,13 +11,15 @@ type Status = {
   eligible: number;
 };
 
-export default function OrganizationInvites({surveyId, active, refresh}: {
+export default function OrganizationInvites({surveyId, active, refresh, scope, revision}: {
+  scope: string;
+  revision: number;
   surveyId: number;
   active: boolean;
   refresh: () => void;
 }) {
   const { t } = useTranslation("survey");
-  const endpoint = SURVEY_API + "/surveys/" + surveyId + "/invitations/";
+  const endpoint = SURVEY_API + "/surveys/" + surveyId + "/invitations/" + scope;
   const [provider, setProvider] = useState<Provider>("ad");
   const [status, setStatus] = useState<Status>();
   const [addresses, setAddresses] = useState<string[]>();
@@ -36,7 +38,7 @@ export default function OrganizationInvites({surveyId, active, refresh}: {
       if (current) setStatus(result);
     }).catch(() => { if (current) setError(true); });
     return () => { current = false; };
-  }, [endpoint, reload]);
+  }, [endpoint, reload, revision]);
 
   async function submit(action: "list" | "import" | "preview" | "send") {
     if (busy || !status) return;
@@ -46,7 +48,7 @@ export default function OrganizationInvites({surveyId, active, refresh}: {
     setNote("");
     try {
       const result = await apiClient.post<{addresses:string[]; html:string; created:number; queued:number}>(endpoint, {
-        provider, action, html, addresses:action === "import" ? matches : undefined,
+        provider, action, html, defer_links: true, addresses:action === "import" ? matches : undefined,
         count:status.eligible, confirm:action === "send",
       });
       if (action === "list") setAddresses(result.addresses);

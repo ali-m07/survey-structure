@@ -1,4 +1,11 @@
 {
+  "inviteCampaign": "Campaign",
+  "defaultCampaign": "Default list",
+  "campaignName": "New campaign name",
+  "newCampaign": "Create campaign",
+  "campaignFailed": "Enter a valid, unique campaign name.",
+  "generateFailed": "Could not generate links. Try again.",
+  "importContacts": "Import contacts",
   "shuffleQuestions": "Shuffle questions within sections on forms without logic or piping",
   "directoryTitle": "Directory and HTML invitations",
   "mailProvider": "Service",

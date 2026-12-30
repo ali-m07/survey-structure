@@ -120,12 +120,22 @@ class Question(models.Model):
         return self.question_text[:50]
 
 
+class InvitationCampaign(models.Model):
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name="campaigns")
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        unique_together = [["survey", "name"]]
+
+
 class Participant(models.Model):
+    campaign = models.ForeignKey(InvitationCampaign, null=True, blank=True,
+                                 on_delete=models.CASCADE, related_name="participants")
     revision = models.PositiveIntegerField(null=True, blank=True)
     invitation_batch = models.ForeignKey("InvitationBatch", null=True, blank=True, on_delete=models.SET_NULL)
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='participants')
     email = models.EmailField()
-    token = models.CharField(max_length=255, unique=True)
+    token = models.CharField(max_length=255, unique=True, null=True, blank=True)
     invited_at = models.DateTimeField(auto_now_add=True)
     delivery_status = models.CharField(max_length=20, default='pending')
     delivery_error = models.TextField(blank=True)
@@ -136,7 +146,11 @@ class Participant(models.Model):
 
     class Meta:
         db_table = 'participants'
-        unique_together = [['survey', 'email']]
+        constraints = [
+            models.UniqueConstraint(fields=["survey", "email"], condition=models.Q(campaign=None),
+                                    name="unique_default_contact"),
+            models.UniqueConstraint(fields=["survey", "campaign", "email"], name="unique_campaign_contact"),
+        ]
 
     def __str__(self):
         return f"{self.survey.title} - {self.email}"

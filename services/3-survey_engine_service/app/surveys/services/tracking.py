@@ -87,10 +87,13 @@ def participants_with_state(survey, now=None):
     ))
 
 
-def state_counts(survey, now=None):
+def state_counts(survey, now=None, *, campaign=...):
     """Exclusive ``states`` counts plus denominator, excluded and completion_rate."""
     now = now or timezone.now()
-    counts = dict(participants_with_state(survey, now).order_by()
+    people = participants_with_state(survey, now)
+    if campaign is not ...:
+        people = people.filter(campaign=campaign)
+    counts = dict(people.order_by()
                   .values("state").annotate(n=Count("pk")).values_list("state", "n"))
     states = {name: counts.get(name, 0) for name in STATES}
     total = sum(states.values())
@@ -99,6 +102,8 @@ def state_counts(survey, now=None):
     sessions = ResponseSession.objects.filter(
         survey=survey, participant__isnull=False, is_test=False
     )
+    if campaign is not ...:
+        sessions = sessions.filter(participant__campaign=campaign)
     return {
         "states": states,
         "denominator": denominator,

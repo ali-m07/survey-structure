@@ -85,12 +85,21 @@ def _parse(upload):
     return emails, duplicates, invalid, count, rows
 
 
-def _existing_keys(survey, keys):
+def selected_campaign(request, survey):
+    value = request.query_params.get("campaign")
+    if value is None:
+        return None
+    if not value.isascii() or not value.isdigit() or len(value) > 18:
+        raise ValidationError({"campaign": "Invalid campaign."})
+    return get_object_or_404(survey.campaigns, pk=int(value))
+
+
+def _existing_keys(survey, keys, campaign):
     """Return the subset of casefolded ``keys`` already in the survey."""
     if not keys:
         return set()
     present = set()
-    for address in survey.participants.values_list("email", flat=True).iterator():
+    for address in survey.participants.filter(campaign=campaign).values_list("email", flat=True).iterator():
         key = address.strip().casefold()
         if key in keys:
             present.add(key)
@@ -111,10 +120,13 @@ def import_participants(request, pk):
         require_permission(request, 'view_invitations', survey)
         require_permission(request, 'view_identity', survey)
         valid = len(emails)
-        present = _existing_keys(survey, emails)
+        campaign = selected_campaign(request, survey)
+        present = _existing_keys(survey, emails, campaign)
+        defer = campaign is not None or request.data.get("defer_links") == "1"
         existing = len(present)
         contacts = [
-            Participant(survey=survey, revision=survey.published_revision, email=address, token=secrets.token_urlsafe(32))
+            Participant(survey=survey, revision=survey.published_revision, email=address,
+                        campaign=campaign, token=None if defer else secrets.token_urlsafe(32))
             for key, address in emails.items() if key not in present
         ]
         if contacts:
@@ -155,7 +167,7 @@ def preview_participants(request, pk):
     require_permission(request, 'view_invitations', survey)
     require_permission(request, 'view_identity', survey)
     emails, duplicates, invalid, total_rows, rows = _parse(request.FILES.get("file"))
-    present = _existing_keys(survey, set(emails))
+    present = _existing_keys(survey, set(emails), selected_campaign(request, survey))
     existing = len(present)
     valid = len(emails)
     seen = set()
@@ -195,7 +207,11 @@ def export_participants(request, pk):
     writer = csv.writer(response, quoting=csv.QUOTE_ALL)
     writer.writerow(["email", "link", "status", "started_at", "completed_at"])
     distribution = DistributionService()
-    for person in survey.participants.order_by("pk").iterator():
+    campaign = selected_campaign(request, survey)
+    people = survey.participants.filter(campaign=campaign).order_by("pk")
+    if people.filter(token=None).exists():
+        raise ValidationError("Generate links before exporting this campaign.")
+    for person in people.exclude(token=None).iterator():
         status = "completed" if person.completed_at else "started" if person.started_at else "pending"
         writer.writerow([
             _safe_cell(person.email),

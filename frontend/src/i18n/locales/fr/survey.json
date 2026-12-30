@@ -1,4 +1,11 @@
 {
+  "inviteCampaign": "Campagne",
+  "defaultCampaign": "Liste principale",
+  "campaignName": "Nom de la campagne",
+  "newCampaign": "Créer une campagne",
+  "campaignFailed": "Saisissez un nom valide et unique.",
+  "generateFailed": "Impossible de générer les liens. Réessayez.",
+  "importContacts": "Importer les contacts",
   "shuffleQuestions": "Mélanger les questions de chaque section sans logique ni renvoi",
   "directoryTitle": "Annuaire et invitations HTML",
   "mailProvider": "Service",
