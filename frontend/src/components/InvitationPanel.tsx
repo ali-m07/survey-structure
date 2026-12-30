@@ -4,6 +4,7 @@ import { useLocale } from "../i18n/LocaleProvider";
 import { apiClient, SURVEY_API } from "../services/api";
 import css from "./InvitationPanel.module.css";
 import OrganizationInvites from "./OrganizationInvites";
+import AudienceSegments from "./AudienceSegments";
 
 const filters = ["all", "invited", "opened", "in_progress", "completed", "declined", "not_delivered", "expired", "revoked"] as const;
 type Status = Exclude<typeof filters[number], "all">;
@@ -213,6 +214,8 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       setRevision(value => value + 1);
       onRefresh();
     }} />
+    <AudienceSegments key={surveyId + scope} surveyId={surveyId} scope={scope}
+      onImport={() => { setRevision(value => value + 1); onRefresh(); }} />
     <div className={css.drop}>
       <label htmlFor="invitation-file">{t("inviteGuide")}</label>
       <div className={css.row}>

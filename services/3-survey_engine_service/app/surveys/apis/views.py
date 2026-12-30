@@ -455,6 +455,12 @@ class SurveyViewSet(ScopedViewSet):
         if any(field in serializer.validated_data for field in ('title', 'description', 'settings', 'translations')):
             bump(obj)
         audit(self.request, 'update.survey', obj)
+    @action(detail=True, methods=['get', 'post'], url_path='audience-segments')
+    def audience_segments(self, request, pk=None):
+        from .segments import segments
+
+        return segments(request, pk)
+
     @action(detail=True, methods=['patch'], url_path='embed')
     @transaction.atomic
     def embed(self, request, pk=None):

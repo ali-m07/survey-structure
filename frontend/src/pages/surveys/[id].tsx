@@ -54,6 +54,7 @@ export default function ManageSurvey() {
   const [refresh, setRefresh] = useState(0);
   const [reportError, setReportError] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const [distributionChannel, setDistributionChannel] = useState("link");
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -246,7 +247,20 @@ export default function ManageSurvey() {
                   {t("manage.duplicate")}
                 </button>
               </div>
-              {survey.status === "active" &&
+              {survey.status === "active" && !survey.settings?.invitation_only && (
+                <nav className="flex flex-wrap gap-2" aria-label={label("distributionChannels")}>
+                  {["link", "qr", ...(canEdit ? ["embed"] : [])].map(channel =>
+                    <button type="button" className="rounded border px-3 py-2 aria-pressed:bg-purple-100"
+                      aria-pressed={distributionChannel === channel} key={channel}
+                      onClick={() => setDistributionChannel(channel)}>
+                      {label("distributionChannel." + channel)}
+                    </button>)}
+                  {canEdit && <a className="rounded border px-3 py-2" href="#survey-email">
+                    {label("distributionChannel.email")}
+                  </a>}
+                </nav>
+              )}
+              {distributionChannel === "link" && survey.status === "active" &&
                 !survey.settings?.invitation_only && (
                   <div className={styles.share}>
                     <label htmlFor="public-url">{t("manage.responseLink")}</label>
@@ -271,6 +285,10 @@ export default function ManageSurvey() {
                       {shares.map(([name, href]) => (
                         <a key={name} href={href} target="_blank" rel="noopener noreferrer">{name}</a>
                       ))}
+                    </div>
+                  </div>
+                )}
+              {distributionChannel === "qr" && survey.status === "active" && !survey.settings?.invitation_only && (
                       <button
                         onClick={() =>
                           action(() =>
@@ -283,20 +301,18 @@ export default function ManageSurvey() {
                       >
                         {t("manage.qr")}
                       </button>
-                    </div>
-                  </div>
                 )}
               {survey.settings?.invitation_only && (
                 <p>{t("manage.inviteOnly")}</p>
               )}
-              {survey.status === "active" && !survey.settings?.invitation_only && canEdit && (
+              {distributionChannel === "embed" && survey.status === "active" && !survey.settings?.invitation_only && canEdit && (
                 <SurveyEmbed survey={survey} url={publicLink} onSaved={load} />
               )}
             </section>
           )}
           {section === "publish" && canEdit && (
             <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
-              <h2 className="text-xl font-bold">{t("manage.invite")}</h2>
+              <h2 id="survey-email" className="text-xl font-bold">{t("manage.invite")}</h2>
               <form
                 className="flex flex-wrap gap-3 items-end"
                 onSubmit={(e) => {

@@ -120,6 +120,15 @@ class Question(models.Model):
         return self.question_text[:50]
 
 
+class AudienceSegment(models.Model):
+    source = models.ForeignKey(Survey, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    emails = models.JSONField(default=list)
+
+    class Meta:
+        unique_together = [["source", "name"]]
+
+
 class InvitationCampaign(models.Model):
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name="campaigns")
     name = models.CharField(max_length=100)
