@@ -110,6 +110,37 @@ class EvaluationFlow(TestCase):
         self.login('reviewer')
         result = self.client.get(self.base + 'report/').data
         self.assertEqual((result['others'], result['gap_100']), (3.3, 17.5))
+        self.assertEqual(result['competencies'][0]['distributions'], {})
+
+    def test_period_comparison_uses_only_released_history(self):
+        self.launch()
+        self.rate('employee', 4)
+        self.rate('manager', 3)
+        self.login('lead')
+        self.assertEqual(self.post(self.base + 'compute/').status_code, 200)
+        self.login('reviewer')
+        self.assertEqual(self.post(self.base + 'approve/').status_code, 200)
+        self.login('lead')
+        self.assertEqual(self.post(self.base + 'release/').status_code, 200)
+        previous = self.base
+        self.data['name'] = 'Current period'
+        self.launch()
+        self.rate('employee', 5)
+        self.rate('manager', 4)
+        self.login('lead')
+        self.assertEqual(self.post(self.base + 'compute/').status_code, 200)
+        self.login('reviewer')
+        self.assertIsNone(self.client.get(self.base + 'report/').data['comparison'])
+        self.assertEqual(self.post(self.base + 'approve/').status_code, 200)
+        self.login('lead')
+        self.assertEqual(self.post(self.base + 'release/').status_code, 200)
+        self.login('employee')
+        self.assertEqual(self.client.get(self.base + 'report/').data['comparison'],
+                         {'cycle': 'Feedback', 'others_100': 50})
+        self.login('lead')
+        self.assertEqual(self.post(previous + 'revoke/', {'reason':'Withdrawn'}).status_code, 200)
+        self.login('employee')
+        self.assertIsNone(self.client.get(self.base + 'report/').data['comparison'])
 
     def test_behavioral_anchors_and_directory_target(self):
         from .models import DirectoryPerson
@@ -449,8 +480,14 @@ class EvaluationVerticalTests(EvaluationVerticalFixture, TestCase):
         self.assertEqual(policy.data['org_report_min'], 5)
         submitted = self.submit_task(manager.data["token"], self.answers(3), guest)
         self.assertEqual(submitted.status_code, 201, submitted.data)
-        response = EvaluationResponse.objects.get(assignment=assignment)
+        response = EvaluationResponse.objects.get(subject_id=self.subject["id"], group=assignment.group)
+        self.assertIsNone(response.assignment_id)
+        self.assertIsNone(response.submitted_at)
         self.assertIsNone(response.ip_address)
+        assignment.refresh_from_db()
+        self.assertIsNone(assignment.opened_at)
+        self.assertIsNone(assignment.submitted_at)
+        self.assertEqual(self.submit_task(manager.data["token"], self.answers(3), guest).status_code, 409)
         # my-tasks does not leak anonymous tasks.
         self.assertEqual(self.subject_client.get(EVAL + "my-tasks/").data["count"], 0)
 

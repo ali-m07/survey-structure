@@ -262,7 +262,20 @@ def report(request, pk):
         for item in run.results.get('competencies', []):
             if item['code'] == 'clarity':
                 item['name'] = 'Clarity' if language == 'en' else 'Clarté'
-    return Response({**run.results, 'can_plan': released, 'actions': actions, 'coaches': coaches},
+    comparison = None
+    if released and run.results.get('others_100') is not None:
+        previous = ReportRelease.objects.filter(
+            cycle__space_id=cycle.space_id, cycle__tenant_id=cycle.tenant_id,
+            cycle__pattern=cycle.pattern, cycle__status__in=('released', 'follow_up', 'archived'),
+            subject__user_id=request.user.pk, audience='subject',
+            revoked_at=None, released_at__lt=run.computed_at,
+        ).exclude(cycle=cycle).select_related('cycle').order_by('-released_at').first()
+        if previous:
+            earlier = ScoreRun.objects.filter(cycle=previous.cycle, version=previous.cycle.revision).first()
+            if earlier and earlier.results.get('others_100') is not None:
+                comparison = {'cycle': previous.cycle.name, 'others_100': earlier.results['others_100']}
+    return Response({**run.results, 'can_plan': released, 'actions': actions, 'coaches': coaches,
+                     'comparison': comparison},
                     headers={'Cache-Control': 'private, no-store'})
 
 

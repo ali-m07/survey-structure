@@ -108,6 +108,7 @@ def score_subject(subject):
                 raise ValueError("Behavior codes must be unique across the framework.")
             codes.add(behavior.code)
         values = {}
+        distributions = {}
         for group in groups:
             kind = group.kind
             minimum = group.min_raters
@@ -119,6 +120,13 @@ def score_subject(subject):
                 if value is not None:
                     valid.append(value)
             values[kind] = sum(valid) / len(valid) if len(valid) >= minimum else None
+            if kind not in ('self', 'manager') and len(valid) >= max(minimum, cycle.org_report_min):
+                buckets = [0, 0, 0]
+                for value in valid:
+                    index = min(2, int(3 * (value - low) / (high - low)))
+                    buckets[index] += 1
+                if all(count == 0 or count >= cycle.min_group_size for count in buckets):
+                    distributions[kind] = buckets
 
         own = values.get("self")
         # No suppressed group is included in totals, even indirectly. Optional
@@ -132,10 +140,12 @@ def score_subject(subject):
             "target_gap": _number(others - competency.expected_level)
             if others is not None and competency.expected_level is not None else None,
             "groups": {key: _number(value) for key, value in values.items()},
+            "distributions": distributions,
             **_summary(own, others, low, high),
         })
     return {
         "competencies": items,
+        "scale_min": cycle.scale_min, "scale_max": cycle.scale_max,
         **_summary(_mean(own_scores), _mean(other_scores), low, high),
     }
 

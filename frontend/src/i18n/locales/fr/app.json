@@ -1,4 +1,11 @@
 {
+  "evaluation.previousPeriod": "Période précédente publiée",
+  "evaluation.meetsTarget": "Point fort · Niveau attendu atteint",
+  "evaluation.belowTarget": "Axe de progrès · Sous le niveau attendu",
+  "evaluation.distribution": "Répartition des notes",
+  "evaluation.lowerThird": "Tiers inférieur",
+  "evaluation.middleThird": "Tiers médian",
+  "evaluation.upperThird": "Tiers supérieur",
   "evaluation.anchors": "Repères comportementaux et cible",
   "evaluation.anchorsHint": "Ajoutez un exemple observable pour les cinq notes ou laissez les champs vides. La cible dépend du poste indiqué dans l’annuaire.",
   "evaluation.expectedRole": "Poste dans l’annuaire",

@@ -30,7 +30,11 @@ type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[]; feedback: Req
 type Scores = { self_100:number|null; others_100:number|null; gap_100:number|null; self: number | null; others: number | null; gap: number | null };
 type Report = Scores & {
   competencies: (Scores & { name: string; groups: Record<string, number | null>;
-    expected_role?: string; expected_level?: number | null; target_gap?: number | null })[];
+    expected_role?: string; expected_level?: number | null; target_gap?: number | null;
+    distributions?: Record<string, number[]> })[];
+  scale_min?: number;
+  scale_max?: number;
+  comparison?: { cycle: string; others_100: number } | null;
   can_plan: boolean;
   actions: Goal[];
   coaches: {user_id:number; user__username:string}[];
@@ -242,6 +246,10 @@ function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit:
     </details>
     <p>{label("basis")}</p>
     <p>{label(cycle.pattern === "360" ? "weights360" : "weights180")}</p>
+    {report.comparison && report.others_100 != null && <p>
+      {label("previousPeriod")} · <bdi>{report.comparison.cycle}</bdi>
+      {" · "}{display(report.comparison.others_100)} → {display(report.others_100)} / 100
+    </p>}
     {report.competencies.map((item, index) => <article className={css.competency} key={index}>
       <h3 dir="auto">{item.name}</h3>
       <dl className={css.breakdown}>
@@ -253,6 +261,17 @@ function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit:
         {Object.entries(item.groups).filter(([role]) => role !== "self").map(([role,score]) =>
           <div key={role}><dt>{label(role)}</dt><dd>{display(score)}</dd></div>)}
       </dl>
+      <div className={css.row}>{(["self","others"] as const).map(key => item[key] == null ? null :
+        <label key={key}>{label(key)} <meter min={report.scale_min ?? 1} max={report.scale_max ?? 5}
+          value={item[key] ?? 0}>{display(item[key])}</meter></label>
+      )}</div>
+      {item.target_gap != null && <p>{label(item.target_gap >= 0 ? "meetsTarget" : "belowTarget")}</p>}
+      {Object.entries(item.distributions ?? {}).map(([role, counts]) => <table key={role} className={css.metrics}>
+        <caption>{label("distribution")} · {label(role)}</caption>
+        <thead><tr>{["lowerThird","middleThird","upperThird"].map(band =>
+          <th key={band} scope="col">{label(band)}</th>)}</tr></thead>
+        <tbody><tr>{counts.map((count, index) => <td key={index}>{numbers.format(count)}</td>)}</tr></tbody>
+      </table>)}
     </article>)}
     {report.can_plan && <>
       <h3>{label("plan")}</h3>

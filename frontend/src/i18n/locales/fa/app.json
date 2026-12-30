@@ -1,4 +1,11 @@
 {
+  "evaluation.previousPeriod": "دورهٔ منتشرشدهٔ قبلی",
+  "evaluation.meetsTarget": "نقطه قوت · در سطح مورد انتظار",
+  "evaluation.belowTarget": "فرصت رشد · پایین‌تر از سطح مورد انتظار",
+  "evaluation.distribution": "توزیع امتیاز ارزیابان",
+  "evaluation.lowerThird": "یک‌سوم پایین",
+  "evaluation.middleThird": "یک‌سوم میانی",
+  "evaluation.upperThird": "یک‌سوم بالا",
   "evaluation.anchors": "توصیف رفتاری و سطح مورد انتظار",
   "evaluation.anchorsHint": "برای هر پنج امتیاز نمونهٔ رفتاری بنویسید یا همه را خالی بگذارید. سطح مورد انتظار با عنوان شغلی دایرکتوری سازمان تطبیق داده می‌شود.",
   "evaluation.expectedRole": "عنوان شغلی در دایرکتوری",
