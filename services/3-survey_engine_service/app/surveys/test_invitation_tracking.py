@@ -51,3 +51,31 @@ class TrackingTests(AuthoringFixture, TestCase):
         self.member.role = "viewer"
         self.member.save()
         self.assertEqual(self.client.get(self.track).status_code, 403)
+
+    def test_exclusive_states_and_filtered_totals(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import ResponseSession
+
+        now = timezone.now()
+        def add(email, **values):
+            return self.survey.participants.create(email=email + "@example.org", token=str(uuid4()), **values)
+        self.assertIsNone(self.client.get(self.track).data["completion_rate"])
+        add("invited", sent_at=now)
+        add("done", completed_at=now)
+        add("open", started_at=now)
+        for test in (False, True):
+            ResponseSession.objects.create(
+                survey=self.survey, participant=add(str(test), started_at=now),
+                response_id=uuid4(), resume_token=str(uuid4()), is_test=test,
+                expires_at=now + timedelta(hours=4), answers={"q": 2},
+            )
+        report = self.client.get(self.track, {"state": "in_progress"}).data
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["results"][0]["state"], "in_progress")
+        self.assertEqual(report["states"]["opened"], 2)
+        self.assertEqual(sum(report["states"].values()), 6)
+        self.assertEqual(report["denominator"], 5)
+        self.assertEqual(report["completion_rate"], 0.2)
+        self.assertEqual(report["sessions_partial"], 1)
+        self.assertEqual(self.client.get(self.track, {"state": "bad"}).status_code, 400)

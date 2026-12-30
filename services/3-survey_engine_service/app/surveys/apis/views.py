@@ -18,6 +18,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404
 from app.surveys.models import Space, Survey, SurveyRevision, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership, SavedReportView
 from app.surveys.services.revisions import bump, check_revision, expected_revision, snapshot
+from app.surveys.services.tracking import STATES, participants_with_state, state_counts
 from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
 from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member, permissions_for, require_permission
 from .space_members import ManagedSpaceSerializer
@@ -192,27 +193,38 @@ class SurveyViewSet(ScopedViewSet):
             'started': Q(started_at__isnull=False, completed_at__isnull=True),
             'completed': Q(completed_at__isnull=False),
         }
-        state = request.query_params.get('status', 'all')
+        # Keep legacy status filters; state uses the exclusive participation funnel.
+        state = request.query_params.get('state', 'all')
+        status = request.query_params.get('status', 'all')
+        now = timezone.now()
         search = request.query_params.get('search', '').strip()
         try:
             page = int(request.query_params.get('page', 1))
         except ValueError:
             page = 0
-        if not 1 <= page <= 1000000 or len(search) > 320 or state not in ('all', *conditions):
+        if not 1 <= page <= 1000000 or len(search) > 320 or status not in ('all', *conditions) or state not in ('all', *STATES):
             raise ValidationError('Invalid tracking filters.')
         totals = participants.aggregate(total=Count('pk'), **{
             key: Count('pk', filter=predicate) for key, predicate in conditions.items()
         })
+        participants = participants_with_state(survey, now)
         if state != 'all':
-            participants = participants.filter(conditions[state])
+            participants = participants.filter(state=state)
+        if status != 'all':
+            participants = participants.filter(conditions[status])
         if search:
             participants = participants.filter(email__icontains=search)
         start = (page - 1) * 50
-        rows = participants.order_by('-pk').values(
-            'id', 'email', 'token', 'started_at', 'completed_at', 'delivery_status', 'sent_at'
-        )[start:start + 50]
-        return Response({**totals, 'count': participants.count(), 'results': list(rows)},
-                        headers={'Cache-Control': 'private, no-store'})
+        fields = ['id', 'email', 'started_at', 'completed_at', 'delivery_status', 'sent_at', 'state']
+        if 'view_invitations' in permissions_for(organization_member(request), survey.space):
+            fields.append('token')
+        rows = list(participants.order_by('-pk').values(*fields)[start:start + 50])
+        return Response({
+            **totals,
+            **state_counts(survey, now),
+            'count': participants.count(),
+            'results': rows,
+        }, headers={'Cache-Control': 'private, no-store'})
 
     @action(detail=True, methods=['post'], throttle_classes=[GenerationThrottle])
     def generate(self, request, pk=None):
@@ -947,23 +959,30 @@ class ParticipantViewSet(ScopedViewSet):
                 raise PermissionDenied('You do not have permission to perform this action.')
         return super().list(request, *args, **kwargs)
 
+    def perform_destroy(self, instance):
+        require_permission(self.request, 'view_invitations', instance.survey)
+        super().perform_destroy(instance)
+
     def perform_create(self, serializer):
         survey = serializer.validated_data['survey']
         if survey.tenant_id != tenant(self.request, True):
             raise ValidationError('Invalid survey.')
         require_permission(self.request, 'view_identity', survey)
+        require_permission(self.request, 'view_invitations', survey)
         serializer.save(token=secrets.token_urlsafe(32))
     def perform_update(self, serializer):
         survey = serializer.validated_data.get('survey', self.get_object().survey)
         if survey.tenant_id != tenant(self.request, True):
             raise ValidationError('Invalid survey.')
         require_permission(self.request, 'view_identity', survey)
+        require_permission(self.request, 'view_invitations', survey)
         serializer.save()
 
     @action(detail=True, methods=['post'])
     def send_invitation(self, request, pk=None):
         from app.surveys.services.distribution_service import DistributionService
         participant = self.get_object()
+        require_permission(request, 'view_invitations', participant.survey)
         if participant.survey.status != 'active': raise ValidationError('Publish the survey before inviting respondents.')
         claimed = Participant.objects.filter(
             pk=participant.pk, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]

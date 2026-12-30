@@ -41,3 +41,8 @@
   .controls {justify-content:start}
   .row button,.controls button {flex:1 1 auto}
 }
+
+.summary summary {cursor:pointer;font-weight:600;min-height:40px;padding-block:6px}
+.summary details {max-height:18rem;overflow:auto;overflow-wrap:anywhere}
+.summary li {border-top:1px solid #c8ded5;padding-block:6px}
+.summary li bdi {flex:1;min-width:0}

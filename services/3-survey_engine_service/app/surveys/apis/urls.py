@@ -27,13 +27,43 @@ from .question_bank import (
 )
 from .public import public_survey, submit, record_open, create_response_session, response_session_detail
 
-from .bulk import import_participants, export_participants
+from .bulk import preview_participants, import_participants, export_participants
 from .directory import invitations
 from .translations import translations
 from .space_members import space_members, remove_space_member
 from .comments import comments, comment_detail, survey_activity, survey_review
 
+from . import evaluations
+from . import evaluation
+
 urlpatterns = [
+    path('surveys/<int:pk>/participants/import/preview/', preview_participants),
+    path('surveys/<int:pk>/participants/preview/', preview_participants),
+    path('evaluations/', evaluations.index),
+    path('evaluations/tasks/<int:pk>/', evaluations.submit),
+    path('evaluations/<int:pk>/report/', evaluations.report),
+    path('evaluations/<int:pk>/<str:operation>/', evaluations.transition),
+    # 180/360 evaluation (C-2..C-7, D-3, D-4)
+    path('evaluation/frameworks/', evaluation.frameworks),
+    path('evaluation/frameworks/<int:pk>/', evaluation.framework_detail),
+    path('evaluation/cycles/', evaluation.cycles),
+    path('evaluation/cycles/<int:pk>/', evaluation.cycle_detail),
+    path('evaluation/cycles/<int:pk>/subjects/', evaluation.cycle_subjects),
+    path('evaluation/cycles/<int:pk>/assignments/', evaluation.cycle_assignments),
+    path('evaluation/cycles/<int:pk>/launch/', evaluation.cycle_launch),
+    path('evaluation/cycles/<int:pk>/close/', evaluation.cycle_close),
+    path('evaluation/cycles/<int:pk>/score/', evaluation.cycle_score),
+    path('evaluation/cycles/<int:pk>/results/', evaluation.cycle_results),
+    path('evaluation/cycles/<int:pk>/reopen/', evaluation.cycle_reopen),
+    path('evaluation/cycles/<int:pk>/subjects/<int:subject_id>/release/', evaluation.subject_release),
+    path('evaluation/cycles/<int:pk>/subjects/<int:subject_id>/revoke/', evaluation.subject_revoke),
+    path('evaluation/tasks/<str:token>/', evaluation.task_detail),
+    path('evaluation/tasks/<str:token>/submit/', evaluation.task_submit),
+    path('evaluation/tasks/<str:token>/decline/', evaluation.task_decline),
+    path('evaluation/my-tasks/', evaluation.my_tasks),
+    path('evaluation/reports/<int:subject_id>/', evaluation.subject_report),
+    path('evaluation/subjects/<int:subject_id>/actions/', evaluation.subject_actions),
+    path('evaluation/actions/<int:pk>/', evaluation.action_detail),
     path('surveys/<int:pk>/comments/', comments),
     path('surveys/<int:pk>/activity/', survey_activity),
     path('surveys/<int:pk>/review/', survey_review),

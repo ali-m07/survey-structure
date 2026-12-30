@@ -1,0 +1,71 @@
+.page { min-height:100vh; color:#35243d; background:#f7f5f2; line-height:1.75; overflow-wrap:anywhere; }
+.container { width:min(100% - 32px, 1080px); margin:auto; padding:22px 0 70px }
+.row,.hero,.controls {display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:space-between}
+.row > *, .hero > *, .controls > *, .grid > * {min-width:0;max-width:100%}
+.page nav a {color:#612e70;text-decoration:underline;text-underline-offset:5px;font-weight:600}
+.page h1,.page h2,.page h3,.page p {margin:0}
+.page h1 {font-size:clamp(23px,3vw,34px);font-weight:750}
+.page h2 {font-size:21px;font-weight:750}
+.page h3,.page summary {font-size:17px;font-weight:700}
+.page p {color:#705e74;font-size:15px}
+.page small,.badge {display:inline-flex;gap:8px;align-items:center;font-size:14px;background:#eee3ef;color:#552a5f;border-radius:20px;padding:3px 12px}
+.hero {padding:clamp(20px,4vw,36px);background:#38213f;border-radius:22px;color:white;margin-block:22px}
+.hero p {color:#e7d8eb;max-width:62ch}
+.page button,.page select,.page input:not([type=radio]):not([type=checkbox]) {border-radius:11px;border:1px solid #c8b7cc;background:#fff;color:#492650;padding:9px 14px;min-height:44px;max-width:100%;font-size:15px}
+.page button {cursor:pointer;font-weight:600}
+.page button:hover:enabled {border-color:#694376;background:#f3eef6}
+.page button.primary {color:white;background:#60316a;border-color:#60316a}
+.page button.primary:hover:enabled {background:#3c1a47}
+.page button.danger {color:#942539}
+.page button:disabled {opacity:.55;cursor:not-allowed}
+.page :focus-visible {outline:3px solid #078179;outline-offset:3px}
+.page fieldset {min-width:0}
+.page .body,.grid,.card,.selected,.card form,.results {display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.page .body {margin-block-start:18px}
+.body > h2 {margin-top:16px}
+.card,.selected {padding:clamp(16px,3vw,26px);border:1px solid #e6dfe7;background:white;border-radius:18px;box-shadow:0 6px 20px #46214b05}
+.selected {border-color:#9f80a5}
+.page summary {cursor:pointer;color:#582a64}
+.page summary + form {padding-top:16px}
+.grid {grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.grid > label {display:grid;gap:6px;font-weight:600}
+.grid select,.grid input {width:100%;min-width:0;font-weight:400}
+.group {border:1px solid #dfd6e0;border-radius:12px;padding:12px}
+.group > div {max-height:230px;overflow:auto}
+.group label {display:flex;align-items:center;gap:10px;padding:8px}
+.page input[type=checkbox],.page input[type=radio] {accent-color:#633472;flex:none;width:18px;height:18px}
+.page .note,.page .warning {background:#e5f4f1;color:#154d49;border-radius:12px;padding:12px 16px}
+.page .warning {color:#852539;background:#fbe9ed}
+.page legend {font-weight:650;max-width:100%}
+.question {padding-block:10px;border-bottom:1px solid #ede7ed}
+.scale {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:7px}
+.scale label {display:flex;align-items:center;gap:8px;padding:10px;border:1px solid #dfd6e0;border-radius:12px;cursor:pointer;font-size:14px}
+.scale label:has(input:checked) {background:#f3e9f4;border-color:#76427f;color:#512257}
+.page progress {accent-color:#19776f;width:min(100%,240px);height:12px}
+.controls {justify-content:flex-start}
+.controls:empty {display:none}
+.results {border-top:1px solid #e3d8e6;padding-top:18px}
+.metrics,.breakdown {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(124px,100%),1fr));gap:12px}
+.metrics div {padding:16px;border-radius:14px;background:#f5eef6}
+.metrics div:last-child {color:#174f4d;background:#e5f4f1}
+.metrics dd {font-size:24px;font-weight:750}
+.competency {border-bottom:1px solid #e3d8e6;padding-block:12px}
+.breakdown {margin-top:10px}
+.breakdown dt {color:#715b76}
+.breakdown dd {font-weight:700}
+.results form.row {display:flex}
+.results input {flex:1;min-width:0}
+@media (max-width:560px) {
+  .hero button {width:100%}
+  .scale {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page h2 {font-size:18px}
+  .controls button {flex-grow:1}
+}
+@media print {
+  .page {background:#fff;color:#111;min-height:0}
+  .container {width:100%;padding:0}
+  .container > :not(.body),.body > :not(.selected),.selected button,.selected form,.controls {display:none!important}
+  .selected,.metrics,.results,.body {display:block!important;box-shadow:none;border:0;padding:0}
+  .metrics > div,.competency,.breakdown {break-inside:avoid}
+  .metrics > div {display:inline-block;width:32%}
+}

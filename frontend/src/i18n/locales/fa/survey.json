@@ -354,5 +354,21 @@
   "resumeLinkCopied": "پیوند ادامه کپی شد",
   "resumeLinkManual": "این پیوند را برای ادامه در دستگاه دیگر کپی کنید:",
   "resumeInvalid": "این پیوند ادامه نامعتبر یا منقضی است. پاسخ تازه آغاز می‌شود.",
-  "resumeCompleted": "این پاسخ قبلاً ارسال شده است."
+  "resumeCompleted": "این پاسخ قبلاً ارسال شده است.",
+  "invitePreview": "پیش‌نمایش فایل",
+  "invitePreviewFailed": "بررسی فایل انجام نشد. قالب و حجم فایل را بررسی و دوباره تلاش کنید.",
+  "inviteCheck": "بررسی {{total}} ردیف پیش از ثبت",
+  "inviteSample": "نمونهٔ ردیف‌ها و خطاها",
+  "inviteRow_new": "جدید",
+  "inviteRow_existing": "موجود",
+  "inviteRow_duplicate": "تکراری",
+  "inviteRow_invalid": "نامعتبر",
+  "invite_invited": "دعوت‌شده",
+  "invite_opened": "بازشده",
+  "invite_in_progress": "در حال تکمیل",
+  "invite_expired": "منقضی",
+  "invite_revoked": "لغوشده",
+  "invite_not_delivered": "بدون ارسال ثبت‌شده",
+  "inviteRateUnknown": "قابل محاسبه نیست",
+  "inviteRate": "نرخ تکمیل {{rate}} از {{denominator}} دعوت واجد شرایط · {{excluded}} دعوت بدون ارسال یا بازدید ثبت‌شده کنار گذاشته شد."
 }

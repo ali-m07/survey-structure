@@ -1,0 +1,981 @@
+"""180/360 evaluation endpoints (C-2..C-7, D-3, D-4).
+
+Mounted under ``/api/v1/survey/evaluation/...`` alongside the existing
+``/evaluations/`` vertical. Permission mapping (reuses existing keys):
+
+* create/edit frameworks and cycles: ``edit_surveys`` (org membership, write)
+* launch/close/reopen/assign: ``edit_surveys`` (or ``publish_surveys``)
+* score: ``edit_surveys``
+* release/revoke: ``publish_surveys``
+* results aggregate: ``view_analytics``
+* per-subject report: active ``ReportRelease`` for the caller's audience, or
+  ``view_analytics`` with ``?preview=1`` (documented preview, not released)
+* viewers are read-only: any write needs a non-viewer membership.
+
+All evaluation objects are tenant-scoped; cross-tenant ids resolve to 404.
+"""
+import secrets
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from django.contrib.auth.models import User
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+
+from app.surveys.models import (
+    AuditEvent, Behavior, Competency, CompetencyFramework, CycleAssignment,
+    CycleGroup, CycleSubject, DevelopmentAction, EvaluationCycle,
+    EvaluationResponse, ReportRelease, ScoreRun,
+)
+from app.surveys.services.evaluation_scoring import score_cycle
+from .access import has_permission, organization_member, permissions_for, require_org_permission, tenant
+
+API = '/api/v1/survey/'
+
+
+def _audit(request, action, obj, **detail):
+    cycle_id = detail.pop('cycle_id', None)
+    AuditEvent.objects.create(
+        tenant_id=tenant(request), user=request.user, action=action,
+        object_id=str(obj.pk),
+        detail={'model': obj._meta.model_name, 'cycle_id': cycle_id, **detail},
+    )
+
+
+def _member(request, write=False):
+    return organization_member(request, write)
+
+
+def _can(request, key):
+    return has_permission(request, key)
+
+
+def _require(request, key):
+    if not _can(request, key):
+        raise PermissionDenied('You do not have permission to perform this action.')
+
+
+def _tenant_cycles(request):
+    return EvaluationCycle.objects.filter(tenant_id=_member(request).tenant_id)
+
+
+def _cycle(request, pk):
+    return get_object_or_404(_tenant_cycles(request), pk=pk)
+
+
+def _int(value, field):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValidationError({field: 'Provide an integer id.'})
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValidationError({field: 'Provide an integer id.'})
+
+
+def _bool(value, field):
+    if not isinstance(value, bool):
+        raise ValidationError({field: 'Must be true or false.'})
+    return value
+
+
+def _decimal(value, field, places='0.01'):
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError({field: 'Provide a number.'})
+    if not number.is_finite():
+        raise ValidationError({field: 'Provide a number.'})
+    return number.quantize(Decimal(places))
+
+
+# --- Frameworks -------------------------------------------------------------
+
+def _framework_payload(framework):
+    return {
+        'id': framework.pk,
+        'name': framework.name,
+        'version': framework.version,
+        'description': framework.description,
+        'created_by_id': framework.created_by_id,
+        'created_at': framework.created_at.isoformat(),
+        'competencies': [
+            {
+                'id': competency.pk, 'code': competency.code, 'name': competency.name,
+                'description': competency.description, 'weight': str(competency.weight),
+                'order': competency.order,
+                'behaviors': [
+                    {
+                        'id': behavior.pk, 'code': behavior.code,
+                        'self_text': behavior.self_text, 'other_text': behavior.other_text,
+                        'reverse': behavior.reverse, 'weight': str(behavior.weight),
+                        'order': behavior.order,
+                    }
+                    for behavior in competency.behaviors.all()
+                ],
+            }
+            for competency in framework.competencies.all()
+        ],
+    }
+
+
+def _validate_framework(data):
+    if not isinstance(data, dict):
+        raise ValidationError('Expected an object.')
+    name = data.get('name')
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
+        raise ValidationError({'name': 'Provide a framework name.'})
+    version = data.get('version', 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ValidationError({'version': 'Version must be a positive integer.'})
+    description = data.get('description', '')
+    if not isinstance(description, str):
+        raise ValidationError({'description': 'Provide text.'})
+    raw_competencies = data.get('competencies')
+    if not isinstance(raw_competencies, list) or not 1 <= len(raw_competencies) <= 100:
+        raise ValidationError({'competencies': 'Provide between 1 and 100 competencies.'})
+    seen_codes = set()
+    prepared = []
+    for index, raw in enumerate(raw_competencies):
+        if not isinstance(raw, dict):
+            raise ValidationError({'competencies': {index: 'Expected an object.'}})
+        code = raw.get('code')
+        if not isinstance(code, str) or not code.strip() or len(code.strip()) > 64:
+            raise ValidationError({'competencies': {index: 'A code is required.'}})
+        code = code.strip()
+        if code in seen_codes:
+            raise ValidationError({'competencies': {index: f'Duplicate competency code: {code}'}})
+        seen_codes.add(code)
+        name = raw.get('name')
+        if not isinstance(name, str) or not name.strip():
+            raise ValidationError({'competencies': {index: 'A name is required.'}})
+        weight = _decimal(raw.get('weight', 1), 'weight')
+        if weight <= 0:
+            raise ValidationError({'competencies': {index: 'Weight must be greater than zero.'}})
+        raw_behaviors = raw.get('behaviors', [])
+        if not isinstance(raw_behaviors, list):
+            raise ValidationError({'competencies': {index: 'Behaviors must be a list.'}})
+        behavior_codes = set()
+        behaviors = []
+        for b_index, behavior in enumerate(raw_behaviors):
+            if not isinstance(behavior, dict):
+                raise ValidationError({'competencies': {index: 'Expected a behavior object.'}})
+            b_code = behavior.get('code')
+            if not isinstance(b_code, str) or not b_code.strip() or len(b_code.strip()) > 64:
+                raise ValidationError({'competencies': {index: 'A behavior code is required.'}})
+            b_code = b_code.strip()
+            if b_code in behavior_codes:
+                raise ValidationError({'competencies': {index: f'Duplicate behavior code: {b_code}'}})
+            behavior_codes.add(b_code)
+            self_text = behavior.get('self_text')
+            other_text = behavior.get('other_text')
+            if not isinstance(self_text, str) or not self_text.strip():
+                raise ValidationError({'competencies': {index: 'self_text is required.'}})
+            if not isinstance(other_text, str) or not other_text.strip():
+                raise ValidationError({'competencies': {index: 'other_text is required.'}})
+            b_weight = _decimal(behavior.get('weight', 1), 'weight')
+            if b_weight <= 0:
+                raise ValidationError({'competencies': {index: 'Behavior weight must be greater than zero.'}})
+            reverse = behavior.get('reverse', False)
+            if not isinstance(reverse, bool):
+                raise ValidationError({'competencies': {index: 'reverse must be true or false.'}})
+            order = behavior.get('order', b_index)
+            if isinstance(order, bool) or not isinstance(order, int):
+                raise ValidationError({'competencies': {index: 'order must be an integer.'}})
+            behaviors.append({'code': b_code, 'self_text': self_text.strip(),
+                              'other_text': other_text.strip(), 'reverse': reverse,
+                              'weight': b_weight, 'order': order})
+        order = raw.get('order', index)
+        if isinstance(order, bool) or not isinstance(order, int):
+            raise ValidationError({'competencies': {index: 'order must be an integer.'}})
+        prepared.append({'code': code, 'name': name.strip(),
+                         'description': raw.get('description', '') if isinstance(raw.get('description', ''), str) else '',
+                         'weight': weight, 'order': order, 'behaviors': behaviors})
+    return {'name': name.strip(), 'version': version, 'description': description.strip(),
+            'competencies': prepared}
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def frameworks(request):
+    org = tenant(request)
+    if request.method == 'GET':
+        rows = CompetencyFramework.objects.filter(tenant_id=org).prefetch_related('competencies__behaviors')
+        return Response({'count': rows.count(), 'results': [_framework_payload(row) for row in rows]})
+    _member(request, True)
+    _require(request, 'edit_surveys')
+    cleaned = _validate_framework(request.data)
+    if CompetencyFramework.objects.filter(tenant_id=org, name=cleaned['name'], version=cleaned['version']).exists():
+        raise ValidationError({'name': 'A framework with this name and version already exists.'})
+    framework = CompetencyFramework.objects.create(
+        tenant_id=org, name=cleaned['name'], version=cleaned['version'],
+        description=cleaned['description'], created_by_id=str(request.user.pk),
+    )
+    for item in cleaned['competencies']:
+        competency = Competency.objects.create(
+            framework=framework, code=item['code'], name=item['name'],
+            description=item['description'], weight=item['weight'], order=item['order'],
+        )
+        for behavior in item['behaviors']:
+            Behavior.objects.create(competency=competency, **behavior)
+    _audit(request, 'evaluation.framework.create', framework)
+    return Response(_framework_payload(framework), status=201)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def framework_detail(request, pk):
+    framework = get_object_or_404(
+        CompetencyFramework.objects.filter(tenant_id=_member(request).tenant_id).prefetch_related('competencies__behaviors'),
+        pk=pk,
+    )
+    return Response(_framework_payload(framework))
+
+
+# --- Cycles -----------------------------------------------------------------
+
+def _group_payload(group):
+    return {
+        'id': group.pk, 'kind': group.kind, 'name': group.name,
+        'weight': str(group.weight), 'min_raters': group.min_raters,
+        'required': group.required, 'order': group.order,
+    }
+
+
+def _cycle_payload(cycle):
+    counts = {}
+    for row in cycle.assignments.values('status'):
+        counts[row['status']] = counts.get(row['status'], 0) + 1
+    return {
+        'id': cycle.pk, 'name': cycle.name, 'pattern': cycle.pattern,
+        'status': cycle.status, 'identity_mode': cycle.identity_mode,
+        'framework': cycle.framework_id, 'scale_min': cycle.scale_min,
+        'scale_max': cycle.scale_max, 'coverage_threshold': str(cycle.coverage_threshold),
+        'min_group_size': cycle.min_group_size, 'org_report_min': cycle.org_report_min,
+        'self_included_in_others': cycle.self_included_in_others,
+        'starts_at': cycle.starts_at.isoformat() if cycle.starts_at else None,
+        'ends_at': cycle.ends_at.isoformat() if cycle.ends_at else None,
+        'revision': cycle.revision,
+        'groups': [_group_payload(group) for group in cycle.groups.all()],
+        'subjects': [
+            {'id': subject.pk, 'name': subject.name, 'email': subject.email,
+             'position': subject.position, 'user': subject.user_id}
+            for subject in cycle.subjects.all()
+        ],
+        'assignment_counts': counts,
+    }
+
+
+def _validate_cycle(request, data):
+    if not isinstance(data, dict):
+        raise ValidationError('Expected an object.')
+    name = data.get('name')
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
+        raise ValidationError({'name': 'Provide a cycle name.'})
+    pattern = data.get('pattern', '180')
+    if pattern not in dict(EvaluationCycle.PATTERN_CHOICES):
+        raise ValidationError({'pattern': 'Invalid pattern.'})
+    framework_id = _int(data.get('framework'), 'framework')
+    framework = CompetencyFramework.objects.filter(
+        tenant_id=_member(request).tenant_id, pk=framework_id
+    ).first()
+    if framework is None:
+        raise ValidationError({'framework': 'Framework not found in this organization.'})
+    identity_mode = data.get('identity_mode', 'confidential')
+    if identity_mode not in dict(EvaluationCycle.IDENTITY_CHOICES):
+        raise ValidationError({'identity_mode': 'Invalid identity mode.'})
+    scale_min = data.get('scale_min', 1)
+    scale_max = data.get('scale_max', 5)
+    if isinstance(scale_min, bool) or not isinstance(scale_min, int) or isinstance(scale_max, bool) or not isinstance(scale_max, int) or scale_max <= scale_min:
+        raise ValidationError({'scale': 'Scale bounds must be integers with max > min.'})
+    coverage = _decimal(data.get('coverage_threshold', '0.600'), 'coverage_threshold', '0.001')
+    if not 0 <= coverage <= 1:
+        raise ValidationError({'coverage_threshold': 'Must be between 0 and 1.'})
+    min_group_size = data.get('min_group_size', 3)
+    org_report_min = data.get('org_report_min', 5)
+    for field, value in (('min_group_size', min_group_size), ('org_report_min', org_report_min)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValidationError({field: 'Must be a positive integer.'})
+    self_included = data.get('self_included_in_others', False)
+    if not isinstance(self_included, bool):
+        raise ValidationError({'self_included_in_others': 'Must be true or false.'})
+    raw_groups = data.get('groups')
+    if not isinstance(raw_groups, list) or not raw_groups:
+        raise ValidationError({'groups': 'Provide at least one group.'})
+    groups = []
+    kinds = set()
+    for index, raw in enumerate(raw_groups):
+        if not isinstance(raw, dict):
+            raise ValidationError({'groups': {index: 'Expected an object.'}})
+        kind = raw.get('kind')
+        if kind not in dict(CycleGroup.KIND_CHOICES):
+            raise ValidationError({'groups': {index: 'Invalid group kind.'}})
+        if kind in kinds:
+            raise ValidationError({'groups': {index: f'Duplicate group kind: {kind}'}})
+        kinds.add(kind)
+        weight = _decimal(raw.get('weight', 0), 'weight')
+        if weight < 0 or weight > 100:
+            raise ValidationError({'groups': {index: 'Weight must be between 0 and 100.'}})
+        min_raters = raw.get('min_raters', 1)
+        if isinstance(min_raters, bool) or not isinstance(min_raters, int) or min_raters < 1:
+            raise ValidationError({'groups': {index: 'min_raters must be positive.'}})
+        required = raw.get('required', True)
+        if not isinstance(required, bool):
+            raise ValidationError({'groups': {index: 'required must be true or false.'}})
+        groups.append({'kind': kind, 'name': raw.get('name') or kind, 'weight': weight,
+                       'min_raters': min_raters, 'required': required,
+                       'order': raw.get('order', index)})
+    if 'self' not in kinds:
+        raise ValidationError({'groups': 'A self group is required.'})
+    non_self = [g for g in groups if g['kind'] != 'self']
+    if not non_self:
+        raise ValidationError({'groups': 'Provide at least one non-self rater group.'})
+    if sum((g['weight'] for g in non_self), Decimal(0)) != Decimal('100'):
+        raise ValidationError({'groups': 'Non-self group weights must sum to 100.'})
+    return {
+        'name': name.strip(), 'pattern': pattern, 'framework': framework,
+        'identity_mode': identity_mode, 'scale_min': scale_min, 'scale_max': scale_max,
+        'coverage_threshold': coverage, 'min_group_size': min_group_size,
+        'org_report_min': org_report_min, 'self_included_in_others': self_included,
+        'groups': groups,
+    }
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycles(request):
+    org = tenant(request)
+    if request.method == 'GET':
+        rows = _tenant_cycles(request).prefetch_related('groups', 'subjects', 'assignments')
+        return Response({'count': rows.count(), 'results': [_cycle_payload(row) for row in rows]})
+    _member(request, True)
+    _require(request, 'edit_surveys')
+    cleaned = _validate_cycle(request, request.data)
+    if EvaluationCycle.objects.filter(tenant_id=org, name=cleaned['name']).exists():
+        raise ValidationError({'name': 'A cycle with this name already exists.'})
+    cycle = EvaluationCycle.objects.create(
+        tenant_id=org, name=cleaned['name'], pattern=cleaned['pattern'],
+        framework=cleaned['framework'], identity_mode=cleaned['identity_mode'],
+        scale_min=cleaned['scale_min'], scale_max=cleaned['scale_max'],
+        coverage_threshold=cleaned['coverage_threshold'],
+        min_group_size=cleaned['min_group_size'], org_report_min=cleaned['org_report_min'],
+        self_included_in_others=cleaned['self_included_in_others'],
+        created_by_id=str(request.user.pk),
+    )
+    for group in cleaned['groups']:
+        CycleGroup.objects.create(cycle=cycle, **group)
+    _audit(request, 'evaluation.cycle.create', cycle)
+    return Response(_cycle_payload(cycle), status=201)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def cycle_detail(request, pk):
+    return Response(_cycle_payload(_cycle(request, pk)))
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_subjects(request, pk):
+    cycle = _cycle(request, pk)
+    _member(request, True)
+    _require(request, 'edit_surveys')
+    if cycle.status not in ('draft', 'scheduled'):
+        raise ValidationError('Subjects can only be added before launch.')
+    data = request.data if isinstance(request.data, dict) else {}
+    name = data.get('name')
+    email = data.get('email')
+    if not isinstance(name, str) or not name.strip():
+        raise ValidationError({'name': 'A name is required.'})
+    if not isinstance(email, str) or '@' not in email or len(email) > 254:
+        raise ValidationError({'email': 'A valid email is required.'})
+    email = email.strip().lower()
+    if cycle.subjects.filter(email=email).exists():
+        raise ValidationError({'email': 'This subject already exists in the cycle.'})
+    user = None
+    if data.get('user') not in (None, ''):
+        user_id = _int(data.get('user'), 'user')
+        user = User.objects.filter(pk=user_id).first()
+        if user is None:
+            raise ValidationError({'user': 'User not found.'})
+    position = data.get('position', '')
+    subject = CycleSubject.objects.create(
+        cycle=cycle, user=user, name=name.strip(), email=email,
+        position=position if isinstance(position, str) else '',
+    )
+    _audit(request, 'evaluation.subject.create', subject, cycle_id=cycle.pk)
+    return Response({'id': subject.pk, 'name': subject.name, 'email': subject.email,
+                     'position': subject.position, 'user': subject.user_id}, status=201)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_assignments(request, pk):
+    cycle = _cycle(request, pk)
+    _member(request, True)
+    _require(request, 'edit_surveys')
+    if cycle.status not in ('draft', 'scheduled'):
+        raise ValidationError('Assignments can only be added before launch.')
+    data = request.data if isinstance(request.data, dict) else {}
+    subject = cycle.subjects.filter(pk=_int(data.get('subject'), 'subject')).first()
+    if subject is None:
+        raise ValidationError({'subject': 'Subject not found in this cycle.'})
+    group = cycle.groups.filter(pk=_int(data.get('group'), 'group')).first()
+    if group is None:
+        raise ValidationError({'group': 'Group not found in this cycle.'})
+    rater_email = (data.get('rater_email') or '').strip().lower() if isinstance(data.get('rater_email') or '', str) else ''
+    rater_name = (data.get('rater_name') or '').strip() if isinstance(data.get('rater_name') or '', str) else ''
+    rater_user = None
+    if data.get('rater_user') not in (None, ''):
+        rater_user = User.objects.filter(pk=_int(data.get('rater_user'), 'rater_user')).first()
+        if rater_user is None:
+            raise ValidationError({'rater_user': 'Rater user not found.'})
+    if group.kind == 'self':
+        if not rater_email or rater_email != subject.email:
+            raise ValidationError({'rater_email': 'Self assessments are only allowed for the subject.'})
+    if cycle.identity_mode == 'anonymous' and group.kind != 'self':
+        rater_email = ''
+        rater_user = None
+    if rater_email and cycle.assignments.filter(subject=subject, group=group, rater_email=rater_email).exists():
+        raise ValidationError({'rater_email': 'This rater is already assigned to this group.'})
+    if rater_user and cycle.assignments.filter(subject=subject, group=group, rater_user=rater_user).exists():
+        raise ValidationError({'rater_user': 'This rater is already assigned to this group.'})
+    assignment = CycleAssignment.objects.create(
+        cycle=cycle, subject=subject, group=group, rater_user=rater_user,
+        rater_name=rater_name, rater_email=rater_email,
+        token=secrets.token_urlsafe(32), status='invited',
+    )
+    _audit(request, 'evaluation.assignment.create', assignment, cycle_id=cycle.pk)
+    return Response({'id': assignment.pk, 'token': assignment.token,
+                     'subject': subject.pk, 'group': group.pk,
+                     'rater_email': assignment.rater_email, 'status': assignment.status}, status=201)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_launch(request, pk):
+    cycle = _cycle(request, pk)
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    if cycle.status not in ('draft', 'scheduled'):
+        raise ValidationError('Only draft or scheduled cycles can be launched.')
+    cycle.status = 'open'
+    if cycle.starts_at is None:
+        cycle.starts_at = timezone.now()
+    cycle.save(update_fields=['status', 'starts_at', 'updated_at'])
+    _audit(request, 'evaluation.cycle.launch', cycle, cycle_id=cycle.pk)
+    return Response({'status': cycle.status, 'assignments': cycle.assignments.count()})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_close(request, pk):
+    cycle = _cycle(request, pk)
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    if cycle.status != 'open':
+        raise ValidationError('Only open cycles can be closed.')
+    cycle.status = 'closed'
+    cycle.ends_at = timezone.now()
+    cycle.save(update_fields=['status', 'ends_at', 'updated_at'])
+    _audit(request, 'evaluation.cycle.close', cycle, cycle_id=cycle.pk)
+    return Response({'status': cycle.status})
+
+
+def _cycle_data(cycle):
+    return {
+        'scale_min': cycle.scale_min, 'scale_max': cycle.scale_max,
+        'coverage_threshold': str(cycle.coverage_threshold),
+        'min_group_size': cycle.min_group_size,
+        'self_included_in_others': cycle.self_included_in_others,
+        'identity_mode': cycle.identity_mode,
+        'groups': [
+            {'id': group.pk, 'kind': group.kind, 'weight': str(group.weight),
+             'min_raters': group.min_raters, 'required': group.required}
+            for group in cycle.groups.all()
+        ],
+        'competencies': [
+            {
+                'id': competency.pk, 'code': competency.code, 'weight': str(competency.weight),
+                'behaviors': [
+                    {'id': behavior.pk, 'code': behavior.code,
+                     'reverse': behavior.reverse, 'weight': str(behavior.weight)}
+                    for behavior in competency.behaviors.all()
+                ],
+            }
+            for competency in cycle.framework.competencies.prefetch_related('behaviors')
+        ],
+        'subjects': [{'id': subject.pk, 'name': subject.name} for subject in cycle.subjects.all()],
+    }
+
+
+def _cycle_responses(cycle):
+    rows = []
+    for response in EvaluationResponse.objects.filter(
+        subject__cycle=cycle, assignment__cycle=cycle, assignment__status='submitted',
+    ).select_related('assignment', 'subject'):
+        assignment = response.assignment
+        rater_key = assignment.rater_email or (f'user:{assignment.rater_user_id}' if assignment.rater_user_id else f'token:{assignment.pk}')
+        rows.append({
+            'subject_id': response.subject_id,
+            'group_id': response.group_id,
+            'rater_key': rater_key,
+            'answers': response.answers if isinstance(response.answers, dict) else {},
+        })
+    return rows
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_score(request, pk):
+    cycle = _cycle(request, pk)
+    _member(request, True)
+    _require(request, 'edit_surveys')
+    if cycle.status not in ('closed', 'scoring', 'review'):
+        raise ValidationError('Close the cycle before scoring.')
+    results = score_cycle(_cycle_data(cycle), _cycle_responses(cycle))
+    version = (cycle.score_runs.order_by('-version').values_list('version', flat=True).first() or 0) + 1
+    run = ScoreRun.objects.create(
+        cycle=cycle, version=version, status='computed', results=results,
+        created_by_id=str(request.user.pk),
+    )
+    cycle.status = 'review'
+    cycle.save(update_fields=['status', 'updated_at'])
+    _audit(request, 'evaluation.cycle.score', cycle, cycle_id=cycle.pk, version=version)
+    return Response({'status': cycle.status, 'version': run.version, 'results': results}, status=201)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def cycle_results(request, pk):
+    cycle = _cycle(request, pk)
+    _require(request, 'view_analytics')
+    run = cycle.score_runs.order_by('-version').first()
+    if run is None:
+        return Response({'detail': 'No score run yet.'}, status=404)
+    return Response({'cycle': cycle.pk, 'version': run.version, 'status': run.status,
+                     'computed_at': run.computed_at.isoformat(), 'results': run.results})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_reopen(request, pk):
+    cycle = _cycle(request, pk)
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    data = request.data if isinstance(request.data, dict) else {}
+    reason = data.get('reason', '')
+    if not isinstance(reason, str):
+        raise ValidationError({'reason': 'Provide a reason.'})
+    if cycle.status not in ('closed', 'scoring', 'review', 'released', 'follow_up', 'archived'):
+        raise ValidationError('This cycle cannot be reopened.')
+    now = timezone.now()
+    cycle.status = 'open'
+    cycle.ends_at = None
+    cycle.save(update_fields=['status', 'ends_at', 'updated_at'])
+    cycle.releases.filter(revoked_at__isnull=True).update(revoked_at=now, revoke_reason=reason.strip())
+    _audit(request, 'evaluation.cycle.reopen', cycle, cycle_id=cycle.pk, reason=reason.strip())
+    return Response({'status': cycle.status})
+
+
+# --- Token-based task endpoints (AllowAny, no login) ------------------------
+
+def _task_payload(assignment):
+    group = assignment.group
+    cycle = assignment.cycle
+    kind = group.kind
+    behaviors = []
+    for competency in cycle.framework.competencies.prefetch_related('behaviors'):
+        for behavior in competency.behaviors.all():
+            behaviors.append({
+                'id': behavior.pk,
+                'code': behavior.code,
+                'competency': competency.code,
+                'text': behavior.self_text if kind == 'self' else behavior.other_text,
+            })
+    return {
+        'cycle_name': cycle.name,
+        'subject_name': assignment.subject.name,
+        'group_kind': kind,
+        'group_name': group.name,
+        'scale_min': cycle.scale_min,
+        'scale_max': cycle.scale_max,
+        'identity_mode': cycle.identity_mode,
+        'status': assignment.status,
+        'behaviors': behaviors,
+    }
+
+
+def _task(request, token):
+    assignment = CycleAssignment.objects.filter(token=token).select_related(
+        'cycle', 'subject', 'group', 'cycle__framework'
+    ).first()
+    if assignment is None:
+        raise ValidationError('Invalid task token.')
+    return assignment
+
+
+def _task_blocked(assignment):
+    if assignment.status in ('revoked', 'expired'):
+        return Response({'detail': 'This task is no longer available.'}, status=410)
+    cycle = assignment.cycle
+    if cycle.status in ('closed', 'scoring', 'review', 'released', 'follow_up', 'archived'):
+        return Response({'detail': 'This cycle is closed.'}, status=410)
+    return None
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def task_detail(request, token):
+    assignment = _task(request, token)
+    blocked = _task_blocked(assignment)
+    if blocked:
+        return blocked
+    if assignment.status == 'submitted':
+        return Response({'status': 'submitted'})
+    if assignment.status == 'declined':
+        return Response({'status': 'declined'})
+    now = timezone.now()
+    if assignment.opened_at is None:
+        assignment.opened_at = now
+    if assignment.status == 'invited':
+        assignment.status = 'seen'
+    assignment.save(update_fields=['opened_at', 'status', 'updated_at'])
+    return Response(_task_payload(assignment))
+
+
+def _valid_answer(value, cycle):
+    if value == 'not_observed':
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and cycle.scale_min <= value <= cycle.scale_max
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@transaction.atomic
+def task_submit(request, token):
+    assignment = _task(request, token)
+    blocked = _task_blocked(assignment)
+    if blocked:
+        return blocked
+    if assignment.status == 'submitted':
+        return Response({'detail': 'This task was already submitted.'}, status=409)
+    if assignment.status == 'declined':
+        return Response({'detail': 'This task was declined.'}, status=409)
+    cycle = assignment.cycle
+    data = request.data if isinstance(request.data, dict) else {}
+    answers = data.get('answers')
+    if not isinstance(answers, dict):
+        raise ValidationError({'answers': 'Provide a map of behavior id to value.'})
+    behavior_ids = [
+        str(behavior.pk)
+        for competency in cycle.framework.competencies.prefetch_related('behaviors')
+        for behavior in competency.behaviors.all()
+    ]
+    expected = set(behavior_ids)
+    supplied = set(str(key) for key in answers)
+    unknown = supplied - expected
+    if unknown:
+        raise ValidationError({'answers': 'Answers contain unknown behaviors.'})
+    missing = expected - supplied
+    if missing:
+        raise ValidationError({'answers': 'Answer every behavior or mark it not_observed.'})
+    cleaned = {}
+    for key in behavior_ids:
+        value = answers.get(key)
+        if not _valid_answer(value, cycle):
+            raise ValidationError({'answers': {key: 'Provide a value in range or not_observed.'}})
+        cleaned[key] = value
+    if EvaluationResponse.objects.filter(assignment=assignment).exists():
+        return Response({'detail': 'This task was already submitted.'}, status=409)
+    ip = None
+    if cycle.identity_mode != 'anonymous':
+        ip = request.META.get('REMOTE_ADDR') or None
+    EvaluationResponse.objects.create(
+        assignment=assignment, subject=assignment.subject, group=assignment.group,
+        answers=cleaned, ip_address=ip,
+    )
+    assignment.status = 'submitted'
+    assignment.submitted_at = timezone.now()
+    assignment.save(update_fields=['status', 'submitted_at', 'updated_at'])
+    return Response({'status': 'submitted'}, status=201)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@transaction.atomic
+def task_decline(request, token):
+    assignment = _task(request, token)
+    blocked = _task_blocked(assignment)
+    if blocked:
+        return blocked
+    if assignment.status == 'submitted':
+        return Response({'detail': 'This task was already submitted.'}, status=409)
+    if assignment.status == 'declined':
+        return Response({'status': 'declined'})
+    data = request.data if isinstance(request.data, dict) else {}
+    reason = data.get('reason', '')
+    assignment.status = 'declined'
+    assignment.declined_at = timezone.now()
+    assignment.decline_reason = reason.strip() if isinstance(reason, str) else ''
+    assignment.save(update_fields=['status', 'declined_at', 'decline_reason', 'updated_at'])
+    return Response({'status': 'declined'})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def my_tasks(request):
+    member = organization_member(request)
+    query = Q(rater_user=request.user)
+    if request.user.email:
+        query |= Q(rater_email__iexact=request.user.email)
+    assignments = CycleAssignment.objects.filter(
+        query, cycle__tenant_id=member.tenant_id,
+    ).exclude(cycle__identity_mode='anonymous').select_related('cycle', 'subject', 'group')
+    return Response({'count': assignments.count(), 'results': [
+        {
+            'id': assignment.pk, 'token': assignment.token,
+            'cycle': assignment.cycle_id, 'cycle_name': assignment.cycle.name,
+            'subject': assignment.subject_id, 'subject_name': assignment.subject.name,
+            'group_kind': assignment.group.kind, 'status': assignment.status,
+        }
+        for assignment in assignments
+    ]})
+
+
+# --- Reports and release ----------------------------------------------------
+
+def _report_body(cycle, subject, run):
+    results = run.results if isinstance(run.results, dict) else {}
+    subject_result = (results.get('subjects') or {}).get(str(subject.pk), {})
+    competencies = []
+    for item in subject_result.get('competencies', []):
+        competencies.append({
+            'competency_id': item.get('competency_id'),
+            'code': item.get('code'),
+            'self': item.get('self'),
+            'groups': [
+                {
+                    'group_id': group.get('group_id'), 'kind': group.get('kind'),
+                    'raters': group.get('raters'), 'suppressed': group.get('suppressed'),
+                    'reason': group.get('reason'),
+                    'score': None if group.get('suppressed') else group.get('score'),
+                    'normalized': None if group.get('suppressed') else group.get('normalized'),
+                }
+                for group in item.get('groups', [])
+            ],
+            'others': item.get('others'),
+            'self_gap': item.get('self_gap'),
+            'target_gap': item.get('target_gap'),
+        })
+    return {
+        'cycle': cycle.pk, 'cycle_name': cycle.name, 'subject': subject.pk,
+        'subject_name': subject.name, 'version': run.version,
+        'scale_min': cycle.scale_min, 'scale_max': cycle.scale_max,
+        'competencies': competencies,
+        'composite': subject_result.get('composite'),
+        'meta': results.get('meta', {}),
+        'formula_notes': [
+            'Each rater score is the weighted mean of answered behaviors; reverse items use min + max - x.',
+            'Group score is the mean over unique valid raters; groups below the minimum are hidden.',
+            'Others is the weighted mean of non-self groups; required hidden groups hide others.',
+            'Self gap is self minus others; normalized gap is on the 0..100 scale.',
+        ],
+    }
+
+
+def _subject_in_tenant(request, subject_id):
+    return get_object_or_404(
+        CycleSubject.objects.select_related('cycle', 'user').filter(
+            pk=subject_id, cycle__tenant_id=_member(request).tenant_id
+        )
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def subject_release(request, pk, subject_id):
+    subject = _subject_in_tenant(request, subject_id)
+    cycle = subject.cycle
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    data = request.data if isinstance(request.data, dict) else {}
+    audience = data.get('audience', 'subject')
+    if audience not in dict(ReportRelease.AUDIENCE_CHOICES):
+        raise ValidationError({'audience': 'Use subject, manager or coach.'})
+    release, _ = ReportRelease.objects.update_or_create(
+        cycle=cycle, subject=subject, audience=audience,
+        defaults={'released_by_id': str(request.user.pk), 'released_at': timezone.now(),
+                  'revoked_at': None, 'revoke_reason': ''},
+    )
+    _audit(request, 'evaluation.report.release', release, cycle_id=cycle.pk, audience=audience)
+    return Response({'id': release.pk, 'audience': audience, 'active': release.active,
+                     'released_at': release.released_at.isoformat()}, status=201)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def subject_revoke(request, pk, subject_id):
+    subject = _subject_in_tenant(request, subject_id)
+    cycle = subject.cycle
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    data = request.data if isinstance(request.data, dict) else {}
+    audience = data.get('audience')
+    if audience is not None and audience not in dict(ReportRelease.AUDIENCE_CHOICES):
+        raise ValidationError({'audience': 'Use subject, manager or coach.'})
+    reason = data.get('reason', '')
+    now = timezone.now()
+    releases = cycle.releases.filter(subject=subject, revoked_at__isnull=True)
+    if audience:
+        releases = releases.filter(audience=audience)
+    updated = releases.update(revoked_at=now, revoke_reason=reason.strip() if isinstance(reason, str) else '')
+    _audit(request, 'evaluation.report.revoke', subject, cycle_id=cycle.pk, audience=audience or 'all',
+           revoked=updated)
+    return Response({'revoked': updated})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def subject_report(request, subject_id):
+    subject = _subject_in_tenant(request, subject_id)
+    cycle = subject.cycle
+    member = organization_member(request)
+    preview = request.query_params.get('preview') == '1'
+    run = cycle.score_runs.order_by('-version').first()
+    if run is None:
+        return Response({'detail': 'No score run yet.'}, status=404)
+    is_subject = subject.user_id == request.user.pk
+    releases = cycle.releases.filter(subject=subject, released_at__isnull=False, revoked_at__isnull=True)
+    if preview and has_permission(request, 'view_analytics'):
+        body = _report_body(cycle, subject, run)
+        body['preview'] = True
+        body['released'] = False
+        return Response(body)
+    if is_subject:
+        if not releases.filter(audience='subject').exists():
+            return Response({'detail': 'This report has not been released.'}, status=403)
+    elif releases.filter(audience__in=('manager', 'coach')).exists() and has_permission(request, 'view_analytics'):
+        pass
+    elif has_permission(request, 'view_analytics') and member.role == 'admin' and not is_subject:
+        pass
+    else:
+        return Response({'detail': 'This report has not been released.'}, status=403)
+    body = _report_body(cycle, subject, run)
+    body['preview'] = False
+    body['released'] = True
+    _audit(request, 'evaluation.report.view', subject, cycle_id=cycle.pk)
+    return Response(body, headers={'Cache-Control': 'private, no-store'})
+
+
+# --- Development actions (D-4) ----------------------------------------------
+
+def _action_payload(action):
+    return {
+        'id': action.pk, 'subject': action.subject_id, 'title': action.title,
+        'behavior_code': action.behavior_code, 'baseline': action.baseline,
+        'target': action.target, 'owner_name': action.owner_name,
+        'resources': action.resources,
+        'check_in_30': action.check_in_30.isoformat() if action.check_in_30 else None,
+        'check_in_60': action.check_in_60.isoformat() if action.check_in_60 else None,
+        'check_in_90': action.check_in_90.isoformat() if action.check_in_90 else None,
+        'private_note': action.private_note, 'status': action.status,
+        'created_at': action.created_at.isoformat(), 'updated_at': action.updated_at.isoformat(),
+    }
+
+
+def _parse_date(value, field):
+    if value in (None, ''):
+        return None
+    try:
+        return date.fromisoformat(value) if isinstance(value, str) else value
+    except ValueError:
+        raise ValidationError({field: 'Use an ISO date.'})
+
+
+def _clean_action(data, partial=False):
+    cleaned = {}
+    if 'title' in data or not partial:
+        title = data.get('title')
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200:
+            raise ValidationError({'title': 'Provide a title up to 200 characters.'})
+        cleaned['title'] = title.strip()
+    for field in ('behavior_code', 'baseline', 'target', 'owner_name', 'resources', 'private_note'):
+        if field in data or not partial:
+            value = data.get(field, '')
+            if not isinstance(value, str):
+                raise ValidationError({field: 'Provide text.'})
+            cleaned[field] = value.strip() if field != 'private_note' else value
+    for field in ('check_in_30', 'check_in_60', 'check_in_90'):
+        if field in data or not partial:
+            cleaned[field] = _parse_date(data.get(field), field)
+    if 'status' in data:
+        if data['status'] not in dict(DevelopmentAction.STATUS_CHOICES):
+            raise ValidationError({'status': 'Use open or closed.'})
+        cleaned['status'] = data['status']
+    return cleaned
+
+
+def _can_manage_actions(request, subject):
+    if subject.user_id == request.user.pk:
+        return True
+    return has_permission(request, 'view_analytics') and _member(request).role in ('admin', 'editor')
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def subject_actions(request, subject_id):
+    subject = _subject_in_tenant(request, subject_id)
+    if request.method == 'GET':
+        return Response({'count': subject.actions.count(),
+                         'results': [_action_payload(a) for a in subject.actions.all()]})
+    if not _can_manage_actions(request, subject):
+        raise PermissionDenied('Only the subject or an authorized coach can manage actions.')
+    data = request.data if isinstance(request.data, dict) else {}
+    cleaned = _clean_action(data)
+    action = DevelopmentAction.objects.create(
+        subject=subject, created_by_id=str(request.user.pk), **cleaned,
+    )
+    _audit(request, 'evaluation.action.create', action, cycle_id=subject.cycle_id)
+    return Response(_action_payload(action), status=201)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def action_detail(request, pk):
+    action = get_object_or_404(
+        DevelopmentAction.objects.select_related('subject').filter(
+            pk=pk, subject__cycle__tenant_id=_member(request).tenant_id
+        )
+    )
+    subject = action.subject
+    if not _can_manage_actions(request, subject):
+        raise PermissionDenied('Only the subject or an authorized coach can manage actions.')
+    if request.method == 'DELETE':
+        _audit(request, 'evaluation.action.delete', action, cycle_id=subject.cycle_id)
+        action.delete()
+        return Response(status=204)
+    data = request.data if isinstance(request.data, dict) else {}
+    cleaned = _clean_action(data, partial=True)
+    for field, value in cleaned.items():
+        setattr(action, field, value)
+    action.save()
+    _audit(request, 'evaluation.action.update', action, cycle_id=subject.cycle_id)
+    return Response(_action_payload(action))

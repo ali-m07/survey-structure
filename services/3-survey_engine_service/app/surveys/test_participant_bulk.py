@@ -30,7 +30,7 @@ class BulkParticipantTests(AuthoringFixture, TestCase):
         result = self.upload(content)
         self.assertEqual(result.status_code, 200, result.data)
         self.assertEqual(result.data, {
-            "created": 4000, "existing": 0, "duplicates": 0, "invalid": 0, "invalid_rows": [],
+            "total_rows": 4000, "valid": 4000, "created": 4000, "existing": 0, "duplicates": 0, "invalid": 0, "invalid_rows": [],
         })
         rows = self.export()
         self.assertEqual(len(rows), 4000)
@@ -47,7 +47,7 @@ class BulkParticipantTests(AuthoringFixture, TestCase):
     def test_plain_list_and_progress(self):
         result = self.upload(" Alpha@example.org \nalPHa@example.org\ninvalid\n+safe@example.org\n")
         self.assertEqual(result.data, {
-            "created": 2, "existing": 0, "duplicates": 1, "invalid": 1, "invalid_rows": [3],
+            "total_rows": 4, "valid": 2, "created": 2, "existing": 0, "duplicates": 1, "invalid": 1, "invalid_rows": [3],
         })
         first, second = self.survey.participants.order_by("pk")
         first.started_at = timezone.now()
@@ -75,3 +75,34 @@ class BulkParticipantTests(AuthoringFixture, TestCase):
         self.assertEqual(self.upload("one@example.org").status_code, 404)
         self.assertEqual(self.client.get(self.url + "participants/export/").status_code, 404)
         self.assertFalse(Participant.objects.exists())
+
+    def preview(self, content):
+        file = SimpleUploadedFile("preview.csv", content.encode("utf-8"), content_type="text/csv")
+        return self.client.post(self.url + "participants/preview/", {"file": file}, format="multipart")
+
+    def test_preview_is_read_only_and_matches_commit(self):
+        self.upload("present@example.org")
+        source = "Person;email\n1;present@example.org\n2;new@example.org\n3;NEW@example.org\n4;bad"
+        preview = self.preview(source)
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn("no-store", preview["Cache-Control"])
+        self.assertEqual(self.survey.participants.count(), 1)
+        self.assertEqual(preview.data["new"], 1)
+        self.assertEqual([row["status"] for row in preview.data["sample"]],
+                         ["existing", "new", "duplicate", "invalid"])
+        result = self.upload(source)
+        for key in ["valid", "existing", "invalid", "invalid_rows", "duplicates", "total_rows"]:
+            self.assertEqual(preview.data[key], result.data[key])
+        self.assertEqual(result.data["created"], preview.data["new"])
+
+    def test_identity_and_invitation_permissions(self):
+        self.upload("member@example.org")
+        for key in ("view_identity", "view_invitations"):
+            self.member.permissions = {key: False}
+            self.member.save()
+            self.assertEqual(self.preview("new@example.org").status_code, 403)
+            self.assertEqual(self.upload("new@example.org").status_code, 403)
+            self.assertEqual(self.client.get(self.url + "participants/export/").status_code, 403)
+        self.assertNotIn("token", self.client.get(self.url + "participants/tracking/").data["results"][0])
+        person = self.survey.participants.get()
+        self.assertNotIn("token", self.client.get(f"/api/v1/survey/participants/{person.id}/").data)

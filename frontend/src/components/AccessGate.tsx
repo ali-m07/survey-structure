@@ -11,7 +11,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const auth = useAuth();
   const protectedRoute =
-    /^\/(workspace|surveys|analytics|reports|templates|team|ai-insights)(\/|$)/.test(
+    /^\/(workspace|evaluations|surveys|analytics|reports|templates|team|ai-insights)(\/|$)/.test(
       router.pathname,
     );
   useEffect(() => {
@@ -61,7 +61,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
         message={t("access.viewerDetail")}
       />
     );
-  const studio = ["/workspace", "/surveys", "/surveys/[id]/edit"].includes(router.pathname);
+  const studio = ["/workspace", "/evaluations", "/surveys", "/surveys/[id]/edit"].includes(router.pathname);
   return (
     <div className={studio ? "pn-studio" : "pn-app"} key={auth.tenant}>
       {children}

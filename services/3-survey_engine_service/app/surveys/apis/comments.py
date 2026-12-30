@@ -204,7 +204,7 @@ def comment_detail(request, pk):
         raise ValidationError({'status': 'Use open or resolved.'})
     new_body = _clean_body(data.get('body')) if has_body else None
     with transaction.atomic():
-        comment = SurveyComment.objects.select_for_update().select_related('survey', 'question').get(pk=comment.pk)
+        comment = SurveyComment.objects.select_for_update(of=('self',)).select_related('survey', 'question').get(pk=comment.pk)
         if has_body:
             comment.body = new_body
         if has_status:

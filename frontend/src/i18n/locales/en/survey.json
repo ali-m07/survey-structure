@@ -354,5 +354,21 @@
   "resumeLinkCopied": "Resume link copied",
   "resumeLinkManual": "Copy this link to continue on another device:",
   "resumeInvalid": "This resume link is invalid or expired. Starting a new response.",
-  "resumeCompleted": "This response was already submitted."
+  "resumeCompleted": "This response was already submitted.",
+  "invitePreview": "Preview file",
+  "invitePreviewFailed": "Could not check the file. Check the format and size, then try again.",
+  "inviteCheck": "Review {{total}} rows before import",
+  "inviteSample": "Sample rows and errors",
+  "inviteRow_new": "New",
+  "inviteRow_existing": "Existing",
+  "inviteRow_duplicate": "Duplicate",
+  "inviteRow_invalid": "Invalid",
+  "invite_invited": "Invited",
+  "invite_opened": "Opened",
+  "invite_in_progress": "In progress",
+  "invite_expired": "Expired",
+  "invite_revoked": "Revoked",
+  "invite_not_delivered": "No recorded delivery",
+  "inviteRateUnknown": "not calculable",
+  "inviteRate": "Completion {{rate}} of {{denominator}} eligible invitations · {{excluded}} without recorded delivery or visit excluded."
 }

@@ -21,14 +21,27 @@ from .access import allowed_surveys, audit, require_permission
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 10_000
+SAMPLE_ROWS = 20
 
 
 def _parse(upload):
+    """Parse a participant CSV into unique addresses, duplicates and invalid rows.
+
+    Shared by the import and preview endpoints so both accept exactly the same
+    format: UTF-8 with optional BOM, an ``email`` header or a single-column
+    list, ``,`` ``;`` or tab delimiters, quoted fields, up to 5 MiB / 10,000
+    rows. Returns ``(emails, duplicates, invalid, total_rows, rows)`` where
+    ``emails`` maps casefolded address to the first spelling seen, ``invalid``
+    holds the reader line numbers of rejected rows, ``total_rows`` is the
+    number of data rows (valid and invalid) and ``rows`` is the ordered list of
+    ``(line_number, address_or_None)`` pairs for previews.
+    """
     if not upload or upload.size > MAX_BYTES:
         raise ValidationError({"file": "Upload a UTF-8 CSV of up to 5 MiB."})
     emails = {}
     duplicates = 0
     invalid = []
+    rows = []
     column = None
     count = 0
     try:
@@ -57,17 +70,31 @@ def _parse(upload):
                 validate_email(address)
             except InvalidEmail:
                 invalid.append(reader.line_num)
+                rows.append((reader.line_num, None))
                 continue
             key = address.casefold()
             if key in emails:
                 duplicates += 1
             else:
                 emails[key] = address
+            rows.append((reader.line_num, address))
     except (UnicodeDecodeError, csv.Error) as exc:
         raise ValidationError({"file": "Invalid UTF-8 CSV."}) from exc
     if not count:
         raise ValidationError({"file": "The CSV has no contacts."})
-    return emails, duplicates, invalid
+    return emails, duplicates, invalid, count, rows
+
+
+def _existing_keys(survey, keys):
+    """Return the subset of casefolded ``keys`` already in the survey."""
+    if not keys:
+        return set()
+    present = set()
+    for address in survey.participants.values_list("email", flat=True).iterator():
+        key = address.strip().casefold()
+        if key in keys:
+            present.add(key)
+    return present
 
 
 @api_view(["POST"])
@@ -77,16 +104,18 @@ def import_participants(request, pk):
     surveys = allowed_surveys(request, True)
     survey = get_object_or_404(surveys, pk=pk)
     require_permission(request, 'view_invitations', survey)
-    emails, duplicates, invalid = _parse(request.FILES.get("file"))
+    require_permission(request, 'view_identity', survey)
+    emails, duplicates, invalid, total_rows, _rows = _parse(request.FILES.get("file"))
     with transaction.atomic():
         survey = get_object_or_404(surveys.select_for_update(), pk=pk)
-        existing = 0
-        for address in survey.participants.values_list("email", flat=True).iterator():
-            if emails.pop(address.strip().casefold(), None) is not None:
-                existing += 1
+        require_permission(request, 'view_invitations', survey)
+        require_permission(request, 'view_identity', survey)
+        valid = len(emails)
+        present = _existing_keys(survey, emails)
+        existing = len(present)
         contacts = [
             Participant(survey=survey, email=address, token=secrets.token_urlsafe(32))
-            for address in emails.values()
+            for key, address in emails.items() if key not in present
         ]
         if contacts:
             try:
@@ -100,7 +129,50 @@ def import_participants(request, pk):
         "duplicates": duplicates,
         "invalid": len(invalid),
         "invalid_rows": invalid,
+        "valid": valid,
+        "total_rows": total_rows,
     })
+
+
+def _row_status(row, seen, present):
+    """Classify one parsed data row as invalid, duplicate, existing or new."""
+    line, address = row
+    if address is None:
+        return "invalid"
+    key = address.casefold()
+    if key in seen:
+        return "duplicate"
+    seen.add(key)
+    return "existing" if key in present else "new"
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser])
+def preview_participants(request, pk):
+    """Report what importing a CSV would do without touching any data."""
+    survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+    require_permission(request, 'view_invitations', survey)
+    require_permission(request, 'view_identity', survey)
+    emails, duplicates, invalid, total_rows, rows = _parse(request.FILES.get("file"))
+    present = _existing_keys(survey, set(emails))
+    existing = len(present)
+    valid = len(emails)
+    seen = set()
+    sample = [
+        {"row": line, "email": address, "status": _row_status((line, address), seen, present)}
+        for line, address in rows[:SAMPLE_ROWS]
+    ]
+    return Response({
+        "total_rows": total_rows,
+        "valid": valid,
+        "duplicates": duplicates,
+        "existing": existing,
+        "invalid": len(invalid),
+        "invalid_rows": invalid,
+        "new": valid - existing,
+        "sample": sample,
+    }, headers={"Cache-Control": "private, no-store"})
 
 
 def _safe_cell(value):
@@ -114,6 +186,7 @@ def _safe_cell(value):
 def export_participants(request, pk):
     survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
     require_permission(request, 'export', survey)
+    require_permission(request, 'view_invitations', survey)
     require_permission(request, 'view_identity', survey)
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="survey-{survey.pk}-links.csv"'

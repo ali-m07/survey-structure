@@ -1,0 +1,265 @@
+"""Confidential, account-bound 180 and 360 assessments."""
+import secrets
+from uuid import uuid4
+
+from django.db import transaction, IntegrityError
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import serializers
+from rest_framework.decorators import api_view
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from ..models import (
+    AuditEvent, Behavior, Competency, CompetencyFramework, CycleAssignment,
+    CycleGroup, CycleSubject, EvaluationCycle, EvaluationResponse, Membership,
+    ReportRelease, ScoreRun,
+)
+from .access import allowed_spaces, organization_member, permissions_for
+
+
+class Setup(serializers.Serializer):
+    space = serializers.IntegerField(min_value=1)
+    name = serializers.CharField(max_length=255)
+    pattern = serializers.ChoiceField(choices=('180', '360'))
+    subject = serializers.CharField()
+    reviewer = serializers.CharField()
+    manager = serializers.CharField()
+    peers = serializers.ListField(child=serializers.CharField(), default=list, max_length=100)
+    reports = serializers.ListField(child=serializers.CharField(), default=list, max_length=100)
+
+
+TEXT = {
+    'fa': ('اولویت‌ها را برای تیم توضیح می‌دهم.', 'اولویت‌ها را برای تیم توضیح می‌دهد.'),
+    'en': ('I explain priorities to the team.', 'Explains priorities to the team.'),
+    'fr': ('J’explique les priorités à mon équipe.', 'Explique les priorités à son équipe.'),
+}
+
+
+def event(request, cycle, operation, **detail):
+    AuditEvent.objects.create(tenant_id=cycle.tenant_id, user=request.user,
+                              action='evaluation.' + operation, object_id=str(cycle.pk),
+                              detail={'round': cycle.revision, **detail})
+
+
+def directory(space, operator):
+    return Membership.objects.filter(
+        tenant_id=space.tenant_id, user__is_active=True
+    ).filter(Q(role='admin') | Q(space_grants__space=space)).exclude(
+        user=operator
+    ).select_related('user').distinct().order_by('user__username')
+
+
+def operator_allowed(member, space):
+    return (space.role == 'admin' and member.role != 'viewer'
+            and 'edit_surveys' in permissions_for(member, space))
+
+
+def assign(cycle, subject, group, user):
+    return CycleAssignment.objects.create(
+        cycle=cycle, subject=subject, group=group, round_number=cycle.revision,
+        rater_user=user, rater_name=user.username, token=secrets.token_hex(32),
+    )
+
+
+@transaction.atomic
+def launch(request):
+    form = Setup(data=request.data)
+    form.is_valid(raise_exception=True)
+    data = form.validated_data
+    member = organization_member(request, True)
+    space = get_object_or_404(allowed_spaces(request, True).select_for_update(), pk=data['space'])
+    if not operator_allowed(member, space):
+        raise PermissionDenied()
+    full = data['pattern'] == '360'
+    if (full and min(len(data['peers']), len(data['reports'])) < 3) or (
+        not full and (data['peers'] or data['reports'])
+    ):
+        raise ValidationError('Invalid rater group sizes.')
+    names = [data['subject'], data['manager'], data['reviewer'], *data['peers'], *data['reports']]
+    people = {row.user.username: row.user for row in directory(space, request.user)}
+    if len(set(names)) != len(names) or not set(names).issubset(people):
+        raise ValidationError('Select distinct workspace members.')
+    owner = str(request.user.pk)
+    framework = CompetencyFramework.objects.create(
+        tenant_id=member.tenant_id, name='Clarity ' + uuid4().hex, created_by_id=owner)
+    skill = Competency.objects.create(framework=framework, code='clarity', name='شفافیت')
+    Behavior.objects.create(competency=skill, code='priorities', self_text=TEXT['fa'][0],
+                            other_text=TEXT['fa'][1])
+    cycle = EvaluationCycle.objects.create(
+        tenant_id=member.tenant_id, space=space, name=data['name'], pattern=data['pattern'],
+        framework=framework, created_by_id=owner, reviewer=people[data['reviewer']],
+        status='open', starts_at=timezone.now())
+    person = people[data['subject']]
+    subject = CycleSubject.objects.create(cycle=cycle, user=person, name=person.username, email=person.email)
+    groups = [('self', 0, [person.username]), ('manager', 40 if full else 100, [data['manager']])]
+    if full:
+        groups.extend([('peer', 30, data['peers']), ('direct_report', 30, data['reports'])])
+    for order, (kind, weight, raters) in enumerate(groups):
+        group = CycleGroup.objects.create(cycle=cycle, kind=kind, name=kind, weight=weight,
+                                          min_raters=3 if order >= 2 else 1, order=order)
+        for username in raters:
+            assign(cycle, subject, group, people[username])
+    event(request, cycle, 'launch')
+    return Response({'id': cycle.pk}, status=201)
+
+
+def cycles(request):
+    return EvaluationCycle.objects.filter(
+        tenant_id=organization_member(request).tenant_id, space__in=allowed_spaces(request))
+
+
+def rights(request, cycle, subject):
+    manage = (cycle.created_by_id == str(request.user.pk) and
+              operator_allowed(organization_member(request),
+                               allowed_spaces(request).get(pk=cycle.space_id)))
+    reviewer = cycle.reviewer_id == request.user.pk and subject.user_id != request.user.pk
+    released = (subject.user_id == request.user.pk and cycle.status == 'released'
+                and cycle.releases.filter(subject=subject, audience='subject',
+                                          released_at__isnull=False, revoked_at__isnull=True).exists())
+    return manage, reviewer, released
+
+
+@api_view(['GET', 'POST'])
+def index(request):
+    if request.method == 'POST':
+        try:
+            return launch(request)
+        except IntegrityError:
+            return Response({'code': 'cycle_conflict'}, status=409)
+    member = organization_member(request)
+    spaces = [{'id': sp.pk, 'name': sp.name,
+               'users': [row.user.username for row in directory(sp, request.user)]}
+              for sp in allowed_spaces(request) if operator_allowed(member, sp)]
+    visible = cycles(request)
+    rows = []
+    for cycle in visible.filter(Q(created_by_id=str(request.user.pk)) |
+                                Q(reviewer=request.user) | Q(subjects__user=request.user)).distinct():
+        subject = cycle.subjects.get()
+        manage, reviewer, released = rights(request, cycle, subject)
+        assignments = cycle.assignments.filter(round_number=cycle.revision)
+        if manage or reviewer or subject.user_id == request.user.pk:
+            rows.append(dict(id=cycle.pk, name=cycle.name, pattern=cycle.pattern, status=cycle.status,
+                             subject=subject.name, submitted=assignments.filter(status='submitted').count() if manage else 0,
+                             total=assignments.count() if manage else 0, can_manage=manage,
+                             can_approve=reviewer and cycle.status == 'computed',
+                             can_report=released or (reviewer and cycle.status in ('computed', 'approved'))))
+    tasks = []
+    for task in CycleAssignment.objects.filter(cycle__in=visible, cycle__status='open',
+            rater_user=request.user, status='invited').select_related('cycle', 'group', 'subject'):
+        if task.round_number != task.cycle.revision:
+            continue
+        texts = TEXT.get(request.query_params.get('lang'), TEXT['fa'])
+        tasks.append(dict(id=task.pk, subject=task.subject.name, role=task.group.kind,
+                          cycle_name=task.cycle.name, questions=[
+                              {'code': 'priorities', 'text': texts[0 if task.group.kind == 'self' else 1]}]))
+    return Response({'spaces': spaces, 'cycles': rows, 'tasks': tasks}, headers={'Cache-Control': 'no-store'})
+
+
+@api_view(['POST'])
+@transaction.atomic
+def submit(request, pk):
+    task = get_object_or_404(CycleAssignment, pk=pk, rater_user=request.user, cycle__in=cycles(request))
+    cycle = get_object_or_404(cycles(request).select_for_update(), pk=task.cycle_id)
+    task.refresh_from_db()
+    answers = request.data.get('answers') if isinstance(request.data, dict) else None
+    if task.status == 'submitted' and task.response.answers == answers:
+        return Response({'id': task.pk})
+    if cycle.status != 'open' or task.round_number != cycle.revision or task.status != 'invited':
+        return Response(status=409)
+    if not isinstance(answers, dict) or set(answers) != {'priorities'}:
+        raise ValidationError('Invalid answer keys.')
+    value = answers['priorities']
+    if value is not None and (type(value) is not int or not cycle.scale_min <= value <= cycle.scale_max):
+        raise ValidationError('Invalid scale value.')
+    EvaluationResponse.objects.create(assignment=task, subject=task.subject, group=task.group, answers=answers)
+    task.status = 'submitted'
+    task.submitted_at = timezone.now()
+    task.save(update_fields=['status', 'submitted_at'])
+    return Response({'id': task.pk}, status=201)
+
+
+@api_view(['GET'])
+def report(request, pk):
+    cycle = get_object_or_404(cycles(request), pk=pk)
+    subject = cycle.subjects.get()
+    _, reviewer, released = rights(request, cycle, subject)
+    if not (released or reviewer and cycle.status in ('computed', 'approved')):
+        raise PermissionDenied()
+    run = get_object_or_404(ScoreRun, cycle=cycle, version=cycle.revision)
+    event(request, cycle, 'view')
+    actions = list(subject.actions.values('id', 'title', 'status')) if released else []
+    language = request.query_params.get('lang')
+    if language in ('en', 'fr'):
+        for item in run.results.get('competencies', []):
+            if item['code'] == 'clarity':
+                item['name'] = 'Clarity' if language == 'en' else 'Clarté'
+    return Response({**run.results, 'can_plan': released, 'actions': actions},
+                    headers={'Cache-Control': 'private, no-store'})
+
+
+@api_view(['POST'])
+@transaction.atomic
+def transition(request, pk, operation):
+    cycle = get_object_or_404(cycles(request).select_for_update(), pk=pk)
+    subject = cycle.subjects.get()
+    manage, reviewer, released = rights(request, cycle, subject)
+    if not isinstance(request.data, dict):
+        raise ValidationError('Invalid input.')
+    if operation == 'plan':
+        if not released:
+            raise PermissionDenied()
+        if 'id' in request.data:
+            if type(request.data['id']) is not int or request.data.get('status') != 'completed':
+                raise ValidationError('Invalid action.')
+            action = get_object_or_404(subject.actions, pk=request.data['id'])
+            action.status = 'closed'
+            action.save(update_fields=['status'])
+        else:
+            title = request.data.get('title')
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200 or subject.actions.filter(status='open').count() >= 3:
+                raise ValidationError('Provide a goal or close an existing one.')
+            subject.actions.create(title=title.strip(), created_by_id=str(request.user.pk))
+        event(request, cycle, 'plan')
+        return Response(status=204)
+    if not (reviewer if operation == 'approve' else manage):
+        raise PermissionDenied()
+    allowed = {'compute': ['open'], 'approve': ['computed'], 'release': ['approved'],
+               'revoke': ['released'], 'reopen': ['computed', 'approved', 'released', 'revoked']}
+    if cycle.status not in allowed.get(operation, []):
+        return Response(status=409)
+    now = timezone.now()
+    detail = {}
+    tasks = cycle.assignments.filter(round_number=cycle.revision)
+    if operation == 'compute':
+        from ..services.evaluation_scoring import score_subject
+        if tasks.exclude(status='submitted').exists():
+            return Response(status=409)
+        ScoreRun.objects.create(cycle=cycle, version=cycle.revision, results=score_subject(subject),
+                                created_by_id=str(request.user.pk))
+        cycle.status = 'computed'
+    elif operation == 'approve':
+        cycle.status = 'approved'
+    elif operation == 'release':
+        cycle.releases.update_or_create(subject=subject, audience='subject', defaults={
+            'released_by_id': str(request.user.pk), 'released_at': now, 'revoked_at': None, 'revoke_reason': ''})
+        cycle.status = 'released'
+    else:
+        reason = request.data.get('reason')
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+            raise ValidationError('Reason required.')
+        detail['reason'] = reason.strip()
+        cycle.releases.filter(revoked_at=None).update(revoked_at=now, revoke_reason=reason.strip())
+        cycle.status = 'revoked'
+        if operation == 'reopen':
+            cycle.revision += 1
+            cycle.status = 'open'
+            for task in tasks.select_related('group', 'rater_user'):
+                if not task.rater_user_id:
+                    raise ValidationError('Missing rater.')
+                assign(cycle, subject, task.group, task.rater_user)
+    cycle.save(update_fields=['status', 'revision', 'updated_at'])
+    event(request, cycle, operation, **detail)
+    return Response({'status': cycle.status})
+

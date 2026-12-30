@@ -11,13 +11,14 @@ import { apiClient, SURVEY_API } from "../services/api";
 import type { Survey } from "../types/survey";
 import styles from "../styles/Workspace.module.css";
 
-function Icon({ name }: { name: "home" | "surveys" | "insights" | "templates" | "team" | "plus" | "spark" | "arrow" }) {
+function Icon({ name }: { name: "home" | "surveys" | "insights" | "templates" | "team" | "evaluations" | "plus" | "spark" | "arrow" }) {
   const paths: Record<typeof name, string> = {
     home: "M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6",
     surveys: "M7 3h10v18H7zM10 7h4M10 11h4M10 15h4",
     insights: "M4 19V5m0 14h17M8 16v-4m5 4V8m5 8v-7",
     templates: "M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z",
     team: "M16 20v-1.5a4.5 4.5 0 0 0-4.5-4.5h-3A4.5 4.5 0 0 0 4 18.5V20m6-10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm5-6.5a3.5 3.5 0 0 1 0 6.8m2 3.2a4.5 4.5 0 0 1 3 4.3V20",
+    evaluations: "M12 3a9 9 0 1 1-8 5m0-5v5h5m-1 4 3 3 5-6",
     plus: "M12 5v14M5 12h14",
     spark: "m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Zm7 12 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z",
     arrow: "M5 12h14m-6-6 6 6-6 6",
@@ -70,6 +71,7 @@ export default function Workspace() {
   const destinations = [
     { href: "/workspace", label: t("workspace.dashboard"), icon: "home" as const, active: true },
     { href: "/surveys", label: t("nav.surveys"), icon: "surveys" as const },
+    { href: "/evaluations", label: t("evaluation.title"), icon: "evaluations" as const },
     { href: "/analytics", label: t("workspace.insights"), icon: "insights" as const },
     { href: "/templates", label: t("workspace.library"), icon: "templates" as const },
     ...(auth.isAdmin ? [{ href: "/team", label: t("workspace.members"), icon: "team" as const }] : []),

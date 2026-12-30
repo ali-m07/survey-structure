@@ -151,6 +151,14 @@ class SurveySerializer(serializers.ModelSerializer):
 
 
 class ParticipantSerializer(ScopedParentSerializer):
+    def to_representation(self, instance):
+        from .access import has_permission
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if not request or not has_permission(request, 'view_invitations', instance.survey):
+            data.pop('token', None)
+        return data
+
     class Meta:
         model = Participant
         fields = ['id', 'survey', 'email', 'token', 'invited_at', 'started_at',

@@ -354,5 +354,21 @@
   "resumeLinkCopied": "Lien de reprise copié",
   "resumeLinkManual": "Copiez ce lien pour continuer sur un autre appareil :",
   "resumeInvalid": "Ce lien de reprise est invalide ou expiré. Une nouvelle réponse commence.",
-  "resumeCompleted": "Cette réponse a déjà été envoyée."
+  "resumeCompleted": "Cette réponse a déjà été envoyée.",
+  "invitePreview": "Aperçu du fichier",
+  "invitePreviewFailed": "Impossible de vérifier le fichier. Vérifiez le format et la taille, puis réessayez.",
+  "inviteCheck": "Vérifier {{total}} lignes avant import",
+  "inviteSample": "Échantillon et erreurs",
+  "inviteRow_new": "Nouvelle",
+  "inviteRow_existing": "Existante",
+  "inviteRow_duplicate": "Doublon",
+  "inviteRow_invalid": "Invalide",
+  "invite_invited": "Invitations",
+  "invite_opened": "Ouvertes",
+  "invite_in_progress": "En cours",
+  "invite_expired": "Expirées",
+  "invite_revoked": "Révoquées",
+  "invite_not_delivered": "Sans envoi enregistré",
+  "inviteRateUnknown": "non calculable",
+  "inviteRate": "Taux de réponse {{rate}} sur {{denominator}} invitations admissibles · {{excluded}} sans envoi ni visite enregistrés exclues."
 }

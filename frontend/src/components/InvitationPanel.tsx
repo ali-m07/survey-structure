@@ -5,18 +5,24 @@ import { apiClient, SURVEY_API } from "../services/api";
 import css from "./InvitationPanel.module.css";
 import OrganizationInvites from "./OrganizationInvites";
 
-type Status = "pending" | "started" | "completed";
+const filters = ["all", "invited", "opened", "in_progress", "completed", "not_delivered", "expired", "revoked"] as const;
+type Status = Exclude<typeof filters[number], "all">;
 type Person = {
   id: number;
   email: string;
-  token: string;
+  token?: string;
+  state: Status;
   delivery_status: string;
   started_at: string | null;
   completed_at: string | null;
 };
-type Tracking = Record<Status, number> & { total: number; count: number; results: Person[] };
+type Tracking = { states: Record<Status, number>; completion_rate: number | null; denominator: number; excluded: number; total: number; count: number; results: Person[] };
 type Summary = { created: number; existing: number; duplicates: number; invalid: number; invalid_rows: number[] };
-const filters = ["all", "pending", "started", "completed"] as const;
+type Preview = Omit<Summary, "created"> & {
+  new: number;
+  total_rows: number;
+  sample: { row: number; email: string | null; status: "new" | "duplicate" | "existing" | "invalid" }[];
+};
 
 export default function InvitationPanel({ surveyId, onRefresh, active, revision: sourceRevision }: { surveyId: number; active: boolean; revision: number; onRefresh: () => void }) {
   const { t } = useTranslation("survey");
@@ -27,10 +33,11 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState<"upload" | "export" | null>(null);
+  const [busy, setBusy] = useState<"upload" | "preview" | "export" | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState("");
+  const [preview, setPreview] = useState<Preview>();
   const [summary, setSummary] = useState<Summary>();
   const [selected, setSelected] = useState<File>();
   const [sending, setSending] = useState<number>();
@@ -50,7 +57,7 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     setCopied(undefined);
     setManual(undefined);
     const timer = window.setTimeout(async () => {
-      const query = new URLSearchParams({ page: String(page), status, search: search.trim() });
+      const query = new URLSearchParams({ page: String(page), state: status, search: search.trim() });
       try {
         const data = await apiClient.get<Tracking>(endpoint + "tracking/?" + query);
         if (current) setTracking(data);
@@ -66,8 +73,21 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     return () => { current = false; window.clearTimeout(timer); };
   }, [endpoint, status, search, page, revision, sourceRevision]);
 
+  async function previewFile(file: File) {
+    setBusy("preview");
+    setError("");
+    setSummary(undefined);
+    setPreview(undefined);
+    const form = new FormData();
+    form.set("file", file);
+    try {
+      setPreview(await apiClient.request<Preview>(endpoint + "import/preview/", "POST", form));
+    } catch { setError("invitePreviewFailed"); }
+    finally { setBusy(null); }
+  }
+
   async function upload() {
-    if (!selected || busy) return;
+    if (!selected || !preview || busy) return;
     setBusy("upload");
     setError("");
     setSummary(undefined);
@@ -76,6 +96,7 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     try {
       const result = await apiClient.request<Summary>(endpoint + "import/", "POST", form);
       setSummary(result);
+      setPreview(undefined);
       if (fileInput.current) fileInput.current.value = "";
       setSelected(undefined);
       setPage(1);
@@ -109,6 +130,7 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     setDelivery(undefined);
     try {
       const result = await apiClient.post<{ status: string }>(SURVEY_API + "/participants/" + person.id + "/send_invitation/", {});
+      setRevision(value => value + 1);
       setDelivery({id: person.id, message: result.status === "sent" ? "inviteSent" : "inviteTest"});
     } catch { setDelivery({id: person.id, message: "inviteSendFailed"}); }
     finally { setSending(undefined); }
@@ -142,11 +164,30 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       <label htmlFor="invitation-file">{t("inviteGuide")}</label>
       <div className={css.row}>
         <input ref={fileInput} id="invitation-file" type="file" accept=".csv,text/csv" disabled={!!busy}
-          onChange={event => { setSelected(event.target.files?.[0]); setError(""); setSummary(undefined); }} />
-        <button type="button" className={css.action} disabled={!selected || !!busy} onClick={upload}>
-          {t(busy === "upload" ? "inviteUploading" : "inviteUpload")}
+          onChange={event => {
+            const file = event.target.files?.[0];
+            setPreview(undefined);
+            setSelected(file);
+            setError("");
+            setSummary(undefined);
+            if (file) void previewFile(file);
+          }} />
+        <button type="button" className={css.action} disabled={!selected || !preview || !!busy || preview.new === 0} onClick={upload}>
+          {t(busy === "upload" ? "loading" : preview ? "inviteUpload" : busy === "preview" ? "loading" : "invitePreview")}
         </button>
       </div>
+      {preview && <div className={css.summary}>
+        <strong role="status">{t("inviteCheck", { total: format(preview.total_rows) })}</strong>
+        <p>{t("inviteSummary", { created: format(preview.new), existing: format(preview.existing),
+          duplicates: format(preview.duplicates), invalid: format(preview.invalid) })}</p>
+        <details>
+          <summary>{t("inviteSample")}</summary>
+          <ul>{preview.sample.map(item => <li key={item.row} className={css.row}>
+            <span>{format(item.row)}</span><bdi>{item.email || "—"}</bdi><span>{t("inviteRow_" + item.status)}</span>
+          </li>)}</ul>
+          {!!preview.invalid_rows.length && <p>{t("inviteInvalidRows")} <bdi>{preview.invalid_rows.join(", ")}</bdi></p>}
+        </details>
+      </div>}
       <p>{t("invitePrivacy")}</p>
     </div>
     {error && <p role="alert">{t(error)}</p>}
@@ -155,11 +196,16 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
         duplicates: format(summary.duplicates), invalid: format(summary.invalid) })}
       {summary.invalid_rows.length > 0 && <p>{t("inviteInvalidRows")} <bdi>{summary.invalid_rows.slice(0, 20).map(value => format(value)).join(", ")}{summary.invalid > 20 && " …"}</bdi></p>}
     </div>}
+    {tracking && <p>{t("inviteRate", {
+      rate: tracking.completion_rate === null ? t("inviteRateUnknown") :
+        new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(tracking.completion_rate),
+      denominator: format(tracking.denominator), excluded: format(tracking.excluded),
+    })}</p>}
     <div className={css.stats} role="group" aria-label={t("inviteFilter")}>
       {filters.map(key => <button key={key} type="button" aria-pressed={status === key}
         onClick={() => { setStatus(key); setPage(1); }}>
         {t("invite_" + key)}
-        <strong>{tracking ? format(tracking[key === "all" ? "total" : key]) : "—"}</strong>
+        <strong>{tracking ? format(key === "all" ? tracking.total : tracking.states[key]) : "—"}</strong>
       </button>)}
     </div>
     <div className={css.row}>
@@ -173,18 +219,18 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       !tracking?.results.length ? <p role="status">{t(tracking?.total ? "inviteNoResults" : "inviteEmpty")}</p> :
       <ul className={css.people}>
         {tracking.results.map(person => {
-          const key = person.completed_at ? "completed" : person.started_at ? "started" : "pending";
-          const link = window.location.origin + "/survey/" + surveyId + "?token=" + encodeURIComponent(person.token);
+          const key = person.state;
+          const link = window.location.origin + "/survey/" + surveyId + "?token=" + encodeURIComponent(person.token || "");
           return <li key={person.id}>
             <div className={css.person}>
               <bdi dir="ltr">{person.email}</bdi>
-              <span className={css[key]}>{t("invite_" + key)}</span>
+              <span className={key === "completed" ? css.completed : ["opened", "in_progress"].includes(key) ? css.started : css.pending}>{t("invite_" + key)}</span>
               <div className={css.times}>
                 {person.started_at && <time dateTime={person.started_at}>{t("inviteOpenedAt")} {date.format(new Date(person.started_at))}</time>}
                 {person.completed_at && <time dateTime={person.completed_at}>{t("inviteCompletedAt")} {date.format(new Date(person.completed_at))}</time>}
               </div>
               <div className={css.controls}>
-              {active && !person.completed_at && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
+              {active && person.token && !["expired", "revoked"].includes(key) && !person.completed_at && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
                 {t(sending === person.id ? "loading" : "inviteSend")}
               </button>}
               {person.token && <button type="button" onClick={() => void copy(person.id, link)}>

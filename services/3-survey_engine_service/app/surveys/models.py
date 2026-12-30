@@ -434,3 +434,294 @@ class SurveyComment(models.Model):
 
     def __str__(self):
         return f"Comment on {self.survey.title} by {self.created_by_name}"
+
+
+# --- 180/360 evaluation vertical path (C-2..C-7, D-3, D-4) ----------------
+
+
+class CompetencyFramework(models.Model):
+    """Versioned competency framework owned by a tenant."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    name = models.CharField(max_length=255)
+    version = models.PositiveIntegerField(default=1)
+    description = models.TextField(blank=True)
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'evaluation_frameworks'
+        ordering = ['name', 'version', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['tenant_id', 'name', 'version'], name='unique_framework_tenant_name_version')
+        ]
+
+    def __str__(self):
+        return f"{self.name} v{self.version}"
+
+
+class Competency(models.Model):
+    framework = models.ForeignKey(CompetencyFramework, on_delete=models.CASCADE, related_name='competencies')
+    code = models.CharField(max_length=64)
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    weight = models.DecimalField(max_digits=6, decimal_places=2, default=1)
+    order = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'evaluation_competencies'
+        ordering = ['order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['framework', 'code'], name='unique_competency_code_per_framework'),
+            models.CheckConstraint(check=models.Q(weight__gt=0), name='competency_weight_positive'),
+        ]
+
+    def __str__(self):
+        return f"{self.code} ({self.framework.name})"
+
+
+class Behavior(models.Model):
+    """Observable behavior; ``self_text`` is first person, ``other_text`` third person."""
+
+    competency = models.ForeignKey(Competency, on_delete=models.CASCADE, related_name='behaviors')
+    code = models.CharField(max_length=64)
+    self_text = models.TextField()
+    other_text = models.TextField()
+    reverse = models.BooleanField(default=False)
+    weight = models.DecimalField(max_digits=6, decimal_places=2, default=1)
+    order = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'evaluation_behaviors'
+        ordering = ['order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['competency', 'code'], name='unique_behavior_code_per_competency'),
+            models.CheckConstraint(check=models.Q(weight__gt=0), name='behavior_weight_positive'),
+        ]
+
+    def __str__(self):
+        return self.code
+
+
+class EvaluationCycle(models.Model):
+    PATTERN_CHOICES = [
+        ('self', 'Self'), ('90', '90'), ('180', '180'), ('270', '270'),
+        ('360', '360'), ('540', '540'), ('720', '720'), ('custom', 'Custom'),
+    ]
+    STATUS_CHOICES = [
+        ('computed', 'Computed'), ('approved', 'Approved'), ('revoked', 'Revoked'),
+        ('draft', 'Draft'), ('nomination', 'Nomination'), ('approval', 'Approval'),
+        ('scheduled', 'Scheduled'), ('open', 'Open'), ('closed', 'Closed'),
+        ('scoring', 'Scoring'), ('review', 'Review'), ('released', 'Released'),
+        ('follow_up', 'Follow-up'), ('archived', 'Archived'),
+    ]
+    IDENTITY_CHOICES = [
+        ('identified', 'Identified'), ('confidential', 'Confidential'), ('anonymous', 'Anonymous'),
+    ]
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    name = models.CharField(max_length=255)
+    space = models.ForeignKey(Space, on_delete=models.PROTECT, null=True, related_name='evaluations')
+    reviewer = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, related_name='review_cycles')
+    pattern = models.CharField(max_length=10, choices=PATTERN_CHOICES, default='180')
+    framework = models.ForeignKey(CompetencyFramework, on_delete=models.PROTECT, related_name='cycles')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    identity_mode = models.CharField(max_length=20, choices=IDENTITY_CHOICES, default='confidential')
+    scale_min = models.IntegerField(default=1)
+    scale_max = models.IntegerField(default=5)
+    coverage_threshold = models.DecimalField(max_digits=4, decimal_places=3, default=0.600)
+    min_group_size = models.IntegerField(default=3)
+    org_report_min = models.IntegerField(default=5)
+    self_included_in_others = models.BooleanField(default=False)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = 'evaluation_cycles'
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['tenant_id', 'name'], name='unique_cycle_name_per_tenant')
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class CycleGroup(models.Model):
+    KIND_CHOICES = [
+        ('self', 'Self'), ('manager', 'Manager'), ('peer', 'Peer'),
+        ('direct_report', 'Direct report'), ('customer', 'Customer'), ('custom', 'Custom'),
+    ]
+
+    cycle = models.ForeignKey(EvaluationCycle, on_delete=models.CASCADE, related_name='groups')
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    name = models.CharField(max_length=255)
+    weight = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    min_raters = models.IntegerField(default=1)
+    required = models.BooleanField(default=True)
+    order = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'evaluation_cycle_groups'
+        ordering = ['order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['cycle', 'kind', 'name'], name='unique_group_kind_name_per_cycle')
+        ]
+
+    def __str__(self):
+        return f"{self.cycle.name} - {self.kind}/{self.name}"
+
+
+class CycleSubject(models.Model):
+    cycle = models.ForeignKey(EvaluationCycle, on_delete=models.CASCADE, related_name='subjects')
+    user = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.SET_NULL, related_name='evaluation_subjects')
+    name = models.CharField(max_length=255)
+    email = models.EmailField()
+    position = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'evaluation_cycle_subjects'
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['cycle', 'email'], name='unique_subject_email_per_cycle')
+        ]
+
+    def __str__(self):
+        return f"{self.cycle.name} - {self.name}"
+
+
+class CycleAssignment(models.Model):
+    STATUS_CHOICES = [
+        ('invited', 'Invited'), ('seen', 'Seen'), ('in_progress', 'In progress'),
+        ('submitted', 'Submitted'), ('declined', 'Declined'), ('expired', 'Expired'), ('revoked', 'Revoked'),
+    ]
+
+    cycle = models.ForeignKey(EvaluationCycle, on_delete=models.CASCADE, related_name='assignments')
+    subject = models.ForeignKey(CycleSubject, on_delete=models.CASCADE, related_name='assignments')
+    group = models.ForeignKey(CycleGroup, on_delete=models.PROTECT, related_name='assignments')
+    rater_user = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.SET_NULL, related_name='evaluation_assignments')
+    round_number = models.PositiveIntegerField(default=1)
+    rater_name = models.CharField(max_length=255, blank=True)
+    rater_email = models.EmailField(blank=True)
+    token = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='invited')
+    opened_at = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    declined_at = models.DateTimeField(null=True, blank=True)
+    decline_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'evaluation_cycle_assignments'
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(fields=['cycle', 'subject', 'rater_user', 'round_number'], name='unique_rater_per_round'),
+            models.UniqueConstraint(
+                fields=['cycle', 'subject', 'group', 'rater_email', 'round_number'],
+                condition=~models.Q(rater_email=''),
+                name='unique_assignment_rater_per_group',
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.subject.name} <- {self.group.kind} ({self.status})"
+
+
+class EvaluationResponse(models.Model):
+    """Submitted answers for one assignment.
+
+    ``ip_address`` is only stored for identified/confidential cycles; anonymous
+    cycles store ``None``. Anonymous assignments have no rater identity on the
+    assignment row either, so no link exists between a rater and the answers.
+    """
+
+    assignment = models.OneToOneField(CycleAssignment, on_delete=models.CASCADE, related_name='response')
+    subject = models.ForeignKey(CycleSubject, on_delete=models.CASCADE, related_name='responses')
+    group = models.ForeignKey(CycleGroup, on_delete=models.PROTECT, related_name='responses')
+    answers = models.JSONField(default=dict)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'evaluation_responses'
+        ordering = ['-submitted_at', '-id']
+
+
+class ScoreRun(models.Model):
+    STATUS_CHOICES = [('computed', 'Computed')]
+
+    cycle = models.ForeignKey(EvaluationCycle, on_delete=models.CASCADE, related_name='score_runs')
+    version = models.PositiveIntegerField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='computed')
+    results = models.JSONField(default=dict)
+    computed_at = models.DateTimeField(auto_now_add=True)
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+
+    class Meta:
+        db_table = 'evaluation_score_runs'
+        ordering = ['-version', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['cycle', 'version'], name='unique_score_run_version')
+        ]
+
+    def __str__(self):
+        return f"{self.cycle.name} scoring v{self.version}"
+
+
+class ReportRelease(models.Model):
+    AUDIENCE_CHOICES = [('subject', 'Subject'), ('manager', 'Manager'), ('coach', 'Coach')]
+
+    cycle = models.ForeignKey(EvaluationCycle, on_delete=models.CASCADE, related_name='releases')
+    subject = models.ForeignKey(CycleSubject, on_delete=models.CASCADE, related_name='releases')
+    audience = models.CharField(max_length=20, choices=AUDIENCE_CHOICES)
+    released_by_id = models.CharField(max_length=255, null=True, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'evaluation_report_releases'
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(fields=['cycle', 'subject', 'audience'], name='unique_release_per_audience')
+        ]
+
+    @property
+    def active(self):
+        return self.released_at is not None and self.revoked_at is None
+
+
+class DevelopmentAction(models.Model):
+    """Minimal development plan action (D-4)."""
+
+    STATUS_CHOICES = [('open', 'Open'), ('closed', 'Closed')]
+
+    subject = models.ForeignKey(CycleSubject, on_delete=models.CASCADE, related_name='actions')
+    title = models.CharField(max_length=200)
+    behavior_code = models.CharField(max_length=64, blank=True)
+    baseline = models.TextField(blank=True)
+    target = models.TextField(blank=True)
+    owner_name = models.CharField(max_length=255, blank=True)
+    resources = models.TextField(blank=True)
+    check_in_30 = models.DateField(null=True, blank=True)
+    check_in_60 = models.DateField(null=True, blank=True)
+    check_in_90 = models.DateField(null=True, blank=True)
+    private_note = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'evaluation_development_actions'
+        ordering = ['id']
+
+    def __str__(self):
+        return self.title
