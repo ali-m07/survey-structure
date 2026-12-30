@@ -222,7 +222,34 @@ class QuestionBankTests(AuthoringFixture, TestCase):
         self.assertEqual(self.other_client.post(f"{self.url}insert-bank/", {"item": item["id"]}, format="json").status_code, 404)
         self.assertEqual(self.viewer_client.post(f"{self.url}insert-bank/", {"item": item["id"]}, format="json").status_code, 403)
 
-    def test_gallery_has_four_sets_with_real_translations(self):
+    def test_employee_templates_save_insert_and_branch_on_local_ratings(self):
+        from .services.logic import path
+        from .services.validation import validate_structure
+
+        entries = {item["key"]: item for item in self.client.get(GALLERY).data}
+        for key in ("pulse", "engagement", "onboarding-7", "onboarding-30",
+                    "onboarding-90", "exit", "candidate", "training-pre",
+                    "training-post", "team-safety", "internal-service", "event-review"):
+            with self.subTest(key=key):
+                entry = entries[key]
+                for label in ("هدف", "مخاطب", "مقیاس", "گزارش", "اقدام"):
+                    self.assertIn(label, entry["description"])
+                saved = self.create_item(**{k: entry[k] for k in (
+                    "title", "description", "language", "category", "questions"
+                )})
+                self.assertEqual(saved.status_code, 201, saved.data)
+                response = self.client.post(f"{self.url}insert-bank/", {"item": saved.data["id"]}, format="json")
+                self.assertEqual(response.status_code, 201, response.data)
+                first, second, comment = reversed(self.section.questions.order_by("-id")[:3])
+                block = [first, second, comment]
+                for obj in block:
+                    self.assertEqual(set(obj.translations), {"en", "fr"})
+                self.assertEqual(list(path(block, {first.id: 4, second.id: 5})), block[:2])
+                self.assertEqual(list(path(block, {first.id: 5, second.id: 3})), block)
+                self.assertEqual(list(path(block, {first.id: 1})), block)
+        validate_structure(self.survey)
+
+    def test_gallery_has_translated_starter_sets(self):
         response = self.client.get(GALLERY)
         self.assertEqual(response.status_code, 200)
         sets = response.data

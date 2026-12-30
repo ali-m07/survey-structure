@@ -7,7 +7,7 @@ question references use local placeholder ids (1..N) which the insert endpoint
 remaps to the newly created question ids.
 """
 
-CATEGORIES = ("feedback", "satisfaction", "events", "research")
+from .employee_templates import EMPLOYEE_TEMPLATES
 
 
 def _q(text, kind, *, required=False, options=None, rules=None, en="", fr="", html=""):
@@ -170,6 +170,33 @@ GALLERY = {
 }
 
 
+for key, spec in EMPLOYEE_TEMPLATES.items():
+    title, purpose, audience, report, action, first, second, follow_up = spec
+    questions = [
+        _q(fa, "rating", rules={"min": 1, "max": 5}, en=en, fr=fr)
+        for fa, en, fr in (first, second)
+    ]
+    questions.append(_q(
+        follow_up[0], "text", en=follow_up[1], fr=follow_up[2],
+        rules={"display_if": {"any": [
+            {"question": ref, "operator": "less_than", "value": 4} for ref in (1, 2)
+        ]}},
+    ))
+    GALLERY[key] = {
+        "id": f"gallery-{key}",
+        "title": title,
+        "description": (
+            f"هدف: {purpose}. مخاطب: {audience}. مقیاس از ۱ (خیلی کم) تا ۵ (خیلی زیاد). "
+            "اگر حداقل یکی از دو امتیاز کمتر از ۴ باشد، سؤال توضیحی نشان داده می‌شود. "
+            f"گزارش: {report}. اقدام: {action}."
+        ),
+        "category": "events" if key == "event-review" else "feedback",
+        "language": "fa",
+        "languages": ["fa", "en", "fr"],
+        "questions": questions,
+    }
+
+
 def _with_meta(key, item):
     result = dict(item)
     result["key"] = key
@@ -181,7 +208,7 @@ def _with_meta(key, item):
 
 def gallery_sets():
     """Return the built-in gallery as a list of serialisable dicts."""
-    return [_with_meta(key, GALLERY[key]) for key in CATEGORIES]
+    return [_with_meta(key, item) for key, item in GALLERY.items()]
 
 
 def get_gallery(key):
