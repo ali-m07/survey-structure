@@ -34,6 +34,7 @@ from app.surveys.models import (
     EvaluationResponse, Membership, ReportRelease, ScoreRun,
 )
 from app.surveys.services.evaluation_scoring import score_cycle
+from .assignment_states import blocked as _task_blocked, expire_pending, locked_task, transition
 from .access import has_permission, organization_member, permissions_for, require_org_permission, tenant
 
 API = '/api/v1/survey/'
@@ -484,7 +485,7 @@ def cycle_launch(request, pk):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def cycle_close(request, pk):
-    cycle = _cycle(request, pk)
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
     _member(request, True)
     _require(request, 'publish_surveys')
     if cycle.status != 'open':
@@ -492,6 +493,7 @@ def cycle_close(request, pk):
     cycle.status = 'closed'
     cycle.ends_at = timezone.now()
     cycle.save(update_fields=['status', 'ends_at', 'updated_at'])
+    expire_pending(cycle)
     _audit(request, 'evaluation.cycle.close', cycle, cycle_id=cycle.pk)
     return Response({'status': cycle.status})
 
@@ -643,28 +645,11 @@ def _task_payload(assignment):
     }
 
 
-def _task(request, token):
-    assignment = CycleAssignment.objects.filter(token=token, cycle__space__isnull=True).select_related(
-        'cycle', 'subject', 'group', 'cycle__framework'
-    ).first()
-    if assignment is None:
-        raise ValidationError('Invalid task token.')
-    return assignment
-
-
-def _task_blocked(assignment):
-    if assignment.status in ('revoked', 'expired'):
-        return Response({'detail': 'This task is no longer available.'}, status=410)
-    cycle = assignment.cycle
-    if cycle.status in ('closed', 'scoring', 'review', 'released', 'follow_up', 'archived'):
-        return Response({'detail': 'This cycle is closed.'}, status=410)
-    return None
-
-
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@transaction.atomic
 def task_detail(request, token):
-    assignment = _task(request, token)
+    assignment = locked_task(token)
     blocked = _task_blocked(assignment)
     if blocked:
         return blocked
@@ -672,12 +657,8 @@ def task_detail(request, token):
         return Response({'status': 'submitted'})
     if assignment.status == 'declined':
         return Response({'status': 'declined'})
-    now = timezone.now()
-    if assignment.opened_at is None:
-        assignment.opened_at = now
-    if assignment.status == 'invited':
-        assignment.status = 'seen'
-    assignment.save(update_fields=['opened_at', 'status', 'updated_at'])
+    if request.method == 'GET' and assignment.status == 'invited':
+        transition(assignment, 'seen')
     return Response(_task_payload(assignment))
 
 
@@ -691,7 +672,7 @@ def _valid_answer(value, cycle):
 @permission_classes([AllowAny])
 @transaction.atomic
 def task_submit(request, token):
-    assignment = _task(request, token)
+    assignment = locked_task(token)
     blocked = _task_blocked(assignment)
     if blocked:
         return blocked
@@ -732,9 +713,7 @@ def task_submit(request, token):
         assignment=assignment, subject=assignment.subject, group=assignment.group,
         answers=cleaned, ip_address=ip,
     )
-    assignment.status = 'submitted'
-    assignment.submitted_at = timezone.now()
-    assignment.save(update_fields=['status', 'submitted_at', 'updated_at'])
+    transition(assignment, 'submitted')
     return Response({'status': 'submitted'}, status=201)
 
 
@@ -742,7 +721,7 @@ def task_submit(request, token):
 @permission_classes([AllowAny])
 @transaction.atomic
 def task_decline(request, token):
-    assignment = _task(request, token)
+    assignment = locked_task(token)
     blocked = _task_blocked(assignment)
     if blocked:
         return blocked
@@ -752,10 +731,8 @@ def task_decline(request, token):
         return Response({'status': 'declined'})
     data = request.data if isinstance(request.data, dict) else {}
     reason = data.get('reason', '')
-    assignment.status = 'declined'
-    assignment.declined_at = timezone.now()
     assignment.decline_reason = reason.strip() if isinstance(reason, str) else ''
-    assignment.save(update_fields=['status', 'declined_at', 'decline_reason', 'updated_at'])
+    transition(assignment, 'declined')
     return Response({'status': 'declined'})
 
 

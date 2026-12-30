@@ -1,4 +1,5 @@
 from django.urls import path, include
+from . import assignment_states
 from rest_framework.routers import DefaultRouter
 from app.surveys.apis.views import (
     SpaceViewSet, SurveyViewSet, SectionViewSet, QuestionViewSet,
@@ -50,6 +51,7 @@ urlpatterns = [
     path('evaluation/cycles/<int:pk>/', evaluation.cycle_detail),
     path('evaluation/cycles/<int:pk>/subjects/', evaluation.cycle_subjects),
     path('evaluation/cycles/<int:pk>/assignments/', evaluation.cycle_assignments),
+    path('evaluation/cycles/<int:pk>/assignments/<int:assignment_id>/revoke/', assignment_states.assignment_revoke),
     path('evaluation/cycles/<int:pk>/launch/', evaluation.cycle_launch),
     path('evaluation/cycles/<int:pk>/close/', evaluation.cycle_close),
     path('evaluation/cycles/<int:pk>/score/', evaluation.cycle_score),
@@ -59,6 +61,7 @@ urlpatterns = [
     path('evaluation/cycles/<int:pk>/subjects/<int:subject_id>/release/', evaluation.subject_release),
     path('evaluation/cycles/<int:pk>/subjects/<int:subject_id>/revoke/', evaluation.subject_revoke),
     path('evaluation/tasks/<str:token>/', evaluation.task_detail),
+    path('evaluation/tasks/<str:token>/start/', assignment_states.task_start),
     path('evaluation/tasks/<str:token>/submit/', evaluation.task_submit),
     path('evaluation/tasks/<str:token>/decline/', evaluation.task_decline),
     path('evaluation/my-tasks/', evaluation.my_tasks),
