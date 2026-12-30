@@ -4,6 +4,7 @@ import { Survey, Question, QUESTION_CAPABILITIES, SurveyLocale } from "../types/
 import { apiClient, ApiError, SURVEY_API } from "../services/api";
 import QuestionContent from "./QuestionContent";
 import { activeQuestions, present } from "../lib/logic";
+import { displaySections, shuffled as shuffleOptions } from "../lib/displayOrder";
 import { useLocale } from "../i18n/LocaleProvider";
 import { optionLabelForLocale, pairedLabel, surveyDisplay } from "../lib/surveyLocalization";
 import styles from "./SurveyRunner.module.css";
@@ -269,7 +270,10 @@ export function SurveyRunner({
 
   const visible = useMemo(() => activeQuestions(survey, answers), [survey, answers]);
   const visibleAnswers: Answers = Object.fromEntries(visible.map((q) => [q.id, answers[q.id]]));
-  const sections = survey.sections
+  const ordered = useMemo(() => survey.settings?.randomize_questions
+    ? displaySections(survey.sections, preview ? "preview" : responseId)
+    : survey.sections, [survey, preview, responseId]);
+  const sections = ordered
     .map((s) => ({
       ...s,
       questions: s.questions.filter((q) => visible.some((v) => v.id === q.id)),
@@ -1031,18 +1035,6 @@ export function QuestionAnswerInput({
       {t("unsupported")}
     </p>
   );
-}
-function shuffleOptions(options: string[], seed: string) {
-  let state = 2166136261;
-  for (let i = 0; i < seed.length; i++)
-    state = Math.imul(state ^ seed.charCodeAt(i), 16777619) >>> 0;
-  const shuffled = [...options];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    const j = state % (i + 1);
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
-  return shuffled;
 }
 
 function choiceLabel(q: Question, option: string, locale: "fa" | "en" | "fr") {

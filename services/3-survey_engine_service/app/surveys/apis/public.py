@@ -11,7 +11,8 @@ from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from app.surveys.models import Survey, Participant, Submission, Answer, Question, ResponseSession
 from .serializers import SurveySerializer
-from app.surveys.services.validation import active_questions, validate_value
+from app.surveys.services.validation import questions, path, validate_value
+from app.surveys.services.display_order import display_order
 from app.surveys.services.choices import CHOICE_TYPES, selected_ids
 from app.surveys.services.settings_validation import partial_settings
 
@@ -223,7 +224,8 @@ def submit(request, pk):
     for row in rows:
         if not isinstance(row,dict) or not isinstance(row.get('question'),int) or row['question'] in values: raise ValidationError('Invalid or duplicate question.')
         values[row['question']] = row.get('answer_value', row.get('value',row.get('answer_text')))
-    visible = active_questions(survey,values)
+    authored = questions(survey)
+    visible = list(path(authored, values))
     allowed = {q.id:q for q in visible}
     if set(values) - set(allowed): raise ValidationError('Answers contain unknown or hidden questions.')
     errors = {}
@@ -234,7 +236,10 @@ def submit(request, pk):
     language = request.data.get("language", survey.settings.get("language", "fa"))
     if language not in ("fa", "en", "fr"):
         raise ValidationError("Invalid response language.")
-    submission = Submission.objects.create(survey=survey, participant=participant, response_id=response_id, revision=survey.published_revision, metadata={'response_id':response_id, 'language':language}, ip_address=request.META.get('REMOTE_ADDR'))
+    metadata = {'response_id':response_id, 'language':language}
+    if survey.settings.get('randomize_options') or survey.settings.get('randomize_questions'):
+        metadata['display_order'] = display_order(visible, survey.settings, response_id, authored)
+    submission = Submission.objects.create(survey=survey, participant=participant, response_id=response_id, revision=survey.published_revision, metadata=metadata, ip_address=request.META.get('REMOTE_ADDR'))
     Answer.objects.bulk_create([
         Answer(
             submission=submission,

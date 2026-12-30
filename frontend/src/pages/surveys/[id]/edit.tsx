@@ -1329,6 +1329,16 @@ export default function Builder() {
                     {t("randomize")}
                   </label>{" "}
                   <label className="block">
+                    <input type="checkbox" checked={!!survey.settings?.randomize_questions}
+                      onChange={event => {
+                        const checked = event.target.checked;
+                        action(() => patch("surveys", survey.id, {
+                          settings: { ...survey.settings, randomize_questions: checked },
+                        }));
+                      }} />{" "}
+                    {t("shuffleQuestions")}
+                  </label>
+                  <label className="block">
                     {appT("review.title")}{" "}
                     <select
                       value={survey.settings?.review?.status || "draft"}

@@ -1,4 +1,5 @@
 {
+  "shuffleQuestions": "Shuffle questions within sections on forms without logic or piping",
   "directoryTitle": "Directory and HTML invitations",
   "mailProvider": "Service",
   "directoryFetch": "Review directory emails",
