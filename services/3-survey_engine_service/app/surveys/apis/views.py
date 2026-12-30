@@ -4,7 +4,7 @@ from app.surveys.services.choices import option_ids as create_option_ids, remap_
 import secrets
 import io
 from django.http import HttpResponse
-from django.conf import settings
+from app.surveys.services.distribution_service import web_origin
 from django.db import transaction, IntegrityError
 from django.contrib.auth import authenticate
 from django.utils import timezone
@@ -682,7 +682,7 @@ class SurveyViewSet(ScopedViewSet):
         import qrcode
         survey = self.get_object()
         buffer = io.BytesIO()
-        qrcode.make(f"{settings.SURVEY_WEB_URL.rstrip('/')}/survey/{survey.id}").save(buffer,format='PNG')
+        qrcode.make(f"{web_origin()}/survey/{survey.id}").save(buffer,format='PNG')
         return HttpResponse(buffer.getvalue(),content_type='image/png')
     @action(detail=True, methods=['get'])
     def analytics(self, request, pk=None):
@@ -1050,6 +1050,7 @@ class ParticipantViewSet(ScopedViewSet):
         participant = self.get_object()
         require_permission(request, 'view_invitations', participant.survey)
         if participant.survey.status != 'active': raise ValidationError('Publish the survey before inviting respondents.')
+        web_origin()
         claimed = Participant.objects.filter(
             pk=participant.pk, token__isnull=False, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
         ).update(delivery_status="sending")

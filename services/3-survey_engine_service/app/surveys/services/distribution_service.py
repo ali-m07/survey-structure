@@ -1,7 +1,11 @@
 from django.conf import settings
 from django.core.mail import send_mail
 from django.utils import timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+from ipaddress import ip_address
+from django.core.validators import URLValidator
+from django.core.exceptions import ValidationError as InvalidURL
+from rest_framework.exceptions import ValidationError
 from django.utils.html import escape, strip_tags
 from .directory import graph_send
 from .rich_content import sanitize_question_html
@@ -11,12 +15,39 @@ def invitation_html(survey, body, link):
     clean = sanitize_question_html(body)
     return f'<div dir="auto">{clean}<p><a href="{escape(link)}">{escape(survey.title)}</a></p></div>'
 
+def web_origin():
+    raw = settings.SURVEY_WEB_URL
+    try:
+        URLValidator(schemes=['http', 'https'])(raw)
+        url = urlsplit(raw)
+        host = url.hostname.rstrip('.').lower()
+        if (url.username is not None or url.query or url.fragment or url.path not in ('', '/')
+                or url.port == 0 or '\\' in raw):
+            raise ValueError
+        try:
+            address = ip_address(host)
+        except ValueError:
+            address = None
+        local = host == 'localhost' or (address and address.is_loopback)
+        if local and settings.DEBUG:
+            return raw.rstrip('/')
+        if (url.scheme != 'https' or local or host.endswith(('.localhost', '.local'))
+                or (address and (not address.is_global or address.is_multicast))):
+            raise ValueError
+        return raw.rstrip('/')
+    except (ValueError, InvalidURL, AttributeError, TypeError):
+        raise ValidationError('Configure SURVEY_WEB_URL as a public HTTPS origin before distribution.')
+
+
 class DistributionService:
     def generate_survey_link(self, participant):
-        return f"{settings.SURVEY_WEB_URL.rstrip('/')}/survey/{participant.survey_id}?{urlencode({'token':participant.token})}"
+        if not participant.token:
+            raise ValidationError('Generate links before distribution.')
+        return f"{web_origin()}/survey/{participant.survey_id}?{urlencode({'token':participant.token})}"
     def invite(self, participant, body=None, provider="ad"):
-        link = self.generate_survey_link(participant)
+        link = None
         try:
+            link = self.generate_survey_link(participant)
             survey = participant.survey
             html = invitation_html(survey, body, link) if body else None
             if provider == "entra":

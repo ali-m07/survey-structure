@@ -7,7 +7,7 @@ from .models import Participant
 from .test_authoring import AuthoringFixture
 
 
-@override_settings(DIRECTORY_ORG="a", ENTRA_TENANT_ID="tenant", ENTRA_CLIENT_ID="app",
+@override_settings(SURVEY_WEB_URL="https://survey.example.org", DIRECTORY_ORG="a", ENTRA_TENANT_ID="tenant", ENTRA_CLIENT_ID="app",
                    ENTRA_CLIENT_SECRET="fake", GRAPH_SENDER="sender@example.org")
 class DirectoryTests(AuthoringFixture, TestCase):
     def setUp(self):

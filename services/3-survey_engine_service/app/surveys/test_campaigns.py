@@ -1,12 +1,13 @@
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from .models import InvitationCampaign, Survey
 from .test_authoring import AuthoringFixture
 
 
+@override_settings(SURVEY_WEB_URL='https://survey.example.org')
 class CampaignTests(AuthoringFixture, TestCase):
     def setUp(self):
         super().setUp()

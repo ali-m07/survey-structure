@@ -132,7 +132,7 @@ class SurveySecurityTests(TestCase):
         self.assertEqual(copied.status_code,201)
         qs=copied.data['sections'][0]['questions']
         self.assertEqual(qs[1]['validation_rules']['display_if']['question'],qs[0]['id'])
-    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', SURVEY_WEB_URL='https://survey.example.org')
     def test_invitation_test_transport_is_explicit(self):
         self.publish();self.auth()
         response=self.client.post(self.base+'participants/',{'survey':self.survey.id,'email':'a@example.com'},format='json')

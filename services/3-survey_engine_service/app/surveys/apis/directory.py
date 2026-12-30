@@ -12,7 +12,7 @@ from rest_framework.response import Response
 
 from ..models import InvitationBatch, Participant
 from ..services.directory import capabilities, contacts
-from ..services.distribution_service import DistributionService, invitation_html
+from ..services.distribution_service import DistributionService, invitation_html, web_origin
 from ..services.rich_content import sanitize_question_html
 from .access import allowed_surveys, audit, organization_member, require_permission
 from .bulk import selected_campaign
@@ -78,6 +78,7 @@ def invitations(request, pk):
         return Response({"html": invitation_html(survey, body, "#")})
     if action != "send" or request.data.get("confirm") is not True or not options[provider]["mail"]:
         raise ValidationError("Confirm the provider and recipients")
+    web_origin()
     with transaction.atomic():
         survey = get_object_or_404(available.select_for_update(), pk=pk)
         recipients = eligible(survey, campaign)
