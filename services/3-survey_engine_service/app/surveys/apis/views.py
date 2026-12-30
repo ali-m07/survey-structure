@@ -541,6 +541,13 @@ class SurveyViewSet(ScopedViewSet):
             for row in survey.revisions.order_by('-number')
         ])
 
+    @action(detail=True, methods=['get'], url_path=r'revisions/(?P<number>[0-9]+)/diff')
+    def revision_diff(self, request, pk=None, number=None):
+        from app.surveys.services.revisions import compare_snapshots
+        survey = self.get_object()
+        revision = get_object_or_404(survey.revisions, number=number)
+        return Response(compare_snapshots(revision.snapshot, snapshot(survey)))
+
     def _restore(self, request, pk, number):
         import copy
         from django.shortcuts import get_object_or_404
@@ -584,6 +591,12 @@ class SurveyViewSet(ScopedViewSet):
                 for key in fields:
                     fields[key] = remap_question_piping(fields[key], remap)
             q.save()
+        # Draft revisions start at 1. Reserve 0 for the immutable copy after ID
+        # remapping, so an unchanged restore has no spurious logic/option changes.
+        SurveyRevision.objects.create(
+            survey=restored, number=0, snapshot=snapshot(restored),
+            published=False, created_by_id=str(request.user.pk),
+        )
         audit(request, 'restore.survey', restored)
         return Response(self.get_serializer(restored).data, status=201)
 

@@ -141,6 +141,25 @@ class RevisionTests(AuthoringFixture, TestCase):
         self.assertEqual(self.client.post(self.url + "revisions/1/restore/").status_code, 403)
         self.assertEqual(Survey.objects.count(), 1)
 
+    def test_draft_baseline_compares_local_ids_and_remains_immutable(self):
+        self.assertEqual(self.client.post(self.url + "publish/").status_code, 200)
+        draft = self.client.post(self.url + "revisions/1/draft/").data
+        url = f"/api/v1/survey/surveys/{draft['id']}/revisions/0/diff/"
+        self.assertEqual(self.client.get(url).data, [])
+        q = Question.objects.get(section__survey_id=draft["id"])
+        q.question_text = "Changed"
+        q.options = ["A", "B"]
+        q.order += 1
+        q.is_required = not q.is_required
+        q.save()
+        changes = self.client.get(url).data
+        self.assertEqual({row['field'] for row in changes}, {'text', 'options', 'order', 'logic'})
+        self.assertEqual(changes[0]['before']['question_text'], self.score.question_text)
+        self.assertEqual(self.client.get(self.url + "revisions/1/diff/").data, [])
+        self.assertEqual(self.client.get(self.url + "revisions/0/diff/").status_code, 404)
+        q.delete()
+        self.assertEqual(self.client.get(url).data[0]['field'], 'removed')
+
     def test_legacy_requests_without_revision_token_still_work(self):
         self.assertEqual(self.append({"question_text": "Legacy"}).status_code, 201)
         self.assertEqual(self.patch_survey({"title": "Legacy title"}).status_code, 200)

@@ -65,6 +65,7 @@ def snapshot(survey):
         'translations': survey.translations,
         'sections': [
             {
+                'id': section.id,
                 'title': section.title,
                 'description': section.description,
                 'translations': section.translations,
@@ -89,3 +90,45 @@ def snapshot(survey):
             for section in survey.sections.order_by('order', 'id')
         ],
     }
+
+
+def compare_snapshots(before, after):
+    """Compare draft-local ids. Do not expose private settings or response data."""
+    changes = []
+
+    def compare(kind, key, left, right, fields):
+        if left is None or right is None:
+            label = 'question_text' if kind == 'question' else 'title'
+            changes.append(dict(kind=kind, id=key, field='added' if left is None else 'removed',
+                                before=left and left.get(label), after=right and right.get(label)))
+            return
+        for field, names in fields.items():
+            old = {name: left.get(name) for name in names if left.get(name) != right.get(name)}
+            if old:
+                changes.append(dict(kind=kind, id=key, field=field, before=old,
+                                    after={name: right.get(name) for name in old}))
+
+    def index(data, legacy):
+        sections, questions = {}, {}
+        for i, section in enumerate(data.get('sections', []), 1):
+            key = i if legacy else section['id']
+            sections[key] = section
+            for question in section.get('questions', []):
+                questions[question['id']] = dict(question, section=key)
+        return sections, questions
+
+    text = ('title', 'description', 'translations')
+    compare('survey', None, before, after, {'text': text})
+    legacy = any('id' not in row for row in before.get('sections', []))
+    for kind, left, right, fields in zip(
+        ('section', 'question'), index(before, legacy), index(after, legacy),
+        ({'text': text, 'order': ('order',)}, {
+            'text': ('question_text', 'question_html', 'translations'),
+            'options': ('options', 'option_ids', 'option_translations', 'question_type'),
+            'order': ('section', 'order'),
+            'logic': ('validation_rules', 'is_required'),
+        }),
+    ):
+        for key in sorted(left.keys() | right.keys()):
+            compare(kind, key, left.get(key), right.get(key), fields)
+    return changes

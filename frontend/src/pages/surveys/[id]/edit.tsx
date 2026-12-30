@@ -1,5 +1,6 @@
 import LogicConditions from "../../../components/LogicConditions";
 import FlowInspector from "../../../components/FlowInspector";
+import RevisionDiff from "../../../components/RevisionDiff";
 import BulkQuestionImporter from "../../../components/BulkQuestionImporter";
 import QuestionBank from "../../../components/QuestionBank";
 import MetricSetting from "../../../components/MetricSetting";
@@ -1840,7 +1841,7 @@ export default function Builder() {
                     <li key={revision.number} className={styles.historyItem}>
                       <div>
                         <strong>
-                          {t("history.revision", { number: revision.number })}
+                          {revision.number === 0 ? t("history.baseline") : t("history.revision", { number: revision.number })}
                         </strong>
                         {revision.is_current && (
                           <span className={styles.badge}>
@@ -1865,6 +1866,7 @@ export default function Builder() {
                           ? t("history.restoring")
                           : t("history.restore")}
                       </button>
+                      <RevisionDiff key={survey.revision} surveyId={survey.id} number={revision.number} />
                     </li>
                   ))}
                 </ul>
