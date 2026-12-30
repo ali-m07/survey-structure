@@ -57,10 +57,14 @@ async function exercise(page, id, readSurvey) {
 
   step = "save rich text";
   await summary("Formatted question (HTML)").press("Enter");
+  await page.getByRole("tab", { name: "HTML", exact: true }).click();
   await page.getByLabel("HTML source", {exact:true}).fill(
     '<h3>What should <strong>improve?</strong></h3><script>window.__unsafe=1</script>'
   );
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector("fieldset[disabled]"));
   await button("Save all changes").click();
+  await page.waitForFunction(() => !document.querySelector("fieldset[disabled]"));
   await page.locator("[data-question-preview=text] h3 strong").waitFor();
   assert.doesNotMatch((await second()).question_html, /<script/i);
   assert(!await page.evaluate(() => window.__unsafe));
