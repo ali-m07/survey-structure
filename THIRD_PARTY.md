@@ -13,3 +13,6 @@ The application permits formatting tags, lists, tables, links and limited inline
 ## Bulk authoring
 
 A numbered plain-text list becomes one text question per nonempty line. Typed JSON can specify the application's twelve question types, options, validation rules and optional question HTML. Authors review the parsed list before applying it. The Django endpoint appends between one and one hundred questions in a single transaction, validates the complete draft and retains existing questions.
+## API conventions reference
+
+The SurveyMonkey public API documentation repository (`https://github.com/SurveyMonkey/public_api_docs`, `v3.md` and `includes/`) was consulted for API conventions only: response status values (`completed`, `partial`, `overquota`, `disqualified`), translation completeness counters (`string_count`, `translated_string_count`), HTTP 409 conflict semantics, pagination fields, and webhook/collector patterns. No code from that repository is included; the repository has no license file and its documentation is not redistributed here. The platform's own React/Django contracts remain the implementation.

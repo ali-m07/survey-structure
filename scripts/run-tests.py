@@ -16,7 +16,7 @@ WEB = ROOT / "frontend"
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("all", "backend", "frontend", "browser", "locales"), default="all")
+    parser.add_argument("--suite", choices=("all", "backend", "frontend", "browser", "locales", "accessibility", "capacity"), default="all")
     parser.add_argument("--postgres", action="store_true", help="Use DATABASE_* for Django's separate test database")
     parser.add_argument("--install", action="store_true", help="Install locked dependencies before checks")
     args = parser.parse_args()
@@ -66,6 +66,16 @@ def main():
     if args.suite == "browser":
         npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm"
         run("browser", [npm, "run", "test:browser"], WEB)
+
+    if args.suite == "accessibility":
+        # Requires a running web server (E2E_BASE_URL) and Playwright Chromium.
+        node = shutil.which("node") or "node"
+        run("accessibility", [node, "../scripts/accessibility-check.cjs"], WEB)
+
+    if args.suite == "capacity":
+        # Requires a running local API (default http://127.0.0.1:8003). Run only
+        # when explicitly selected; see docs/release-gates.md for flags and budgets.
+        run("capacity", [sys.executable, "scripts/capacity-check.py"], ROOT)
     (output / "summary.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print("\nSummary:")
     for result in results:

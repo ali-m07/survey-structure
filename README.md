@@ -72,3 +72,25 @@ Porsnama uses i18next and react-i18next with separate `public`, `app`, `survey`,
 Public examples: `/fa`, `/en`, `/fr`. The shared language selector is available in public navigation, login, the workspace, and public survey chrome. The survey list supports text search and eight-item pagination; reports use real survey report destinations and eight-item pagination.
 
 The questionnaire sheets automatically move through a continuous seven-second depth cycle; the orbit rotates continuously. Pause/play is available, and reduced-motion preferences pause the default scene. Pointer tilt composes with the automatic animation. All language variants share adaptive layouts; fixed UI strings live in `frontend/src/i18n/locales/`.
+
+## Roadmap delivery (2026-12-30)
+
+The roadmap issues are tracked on GitHub (#1–#21). See [ROADMAP.md](ROADMAP.md) for the current delivery status of each issue, the API contracts added, and the remaining open items.
+
+Key additions in this delivery:
+
+- **Revisions and optimistic writes (#4):** `Survey.revision` / `published_revision`, immutable `SurveyRevision` snapshots on publish, `If-Match` or `expected_revision` token checks returning 409 `revision_conflict`, revision history and restore-as-new-draft endpoints, builder conflict panel and history panel.
+- **Atomic ordering (#5):** `POST surveys/{id}/reorder/` plus outline drag handles, keyboard moves, bounded undo/redo and searchable navigation in the builder.
+- **Option identity (#2):** `Answer.selected_option_ids` keeps stable UUIDs for choice answers; analytics and exports stay stable across option renames.
+- **Rich text (#6) and CSV import (#7):** `RichQuestionEditor` (Visual/HTML tabs, toolbar, piping picker, preview) and a CSV import wizard with column mapping and editable review.
+- **Question bank and starter gallery (#8):** `QuestionBankItem`, per-user favorites, `insert-bank/` with reference remapping, and four curated starter sets in fa/en/fr.
+- **Authored translations (#9):** `settings.required_languages` publish check, per-locale completeness and localized export via `?locale=`.
+- **Theme studio and partial responses (#10, #11):** validated `settings.theme` with CSS-variable theming and page modes; `ResponseSession` server-side partial saves with resume tokens, consent, retention purge and a completion funnel endpoint/card.
+- **Integration console (#15):** masked secrets, secret rotation, delivery timeline, signed headers with event IDs, exponential backoff with jitter, replay and test endpoints; see [docs/webhooks.md](docs/webhooks.md).
+- **Response explorer and cross-tabs (#16):** server-side paginated responses, shared filter contract, saved report views, cross-tab with suppression threshold, CSV export.
+- **Metric dashboards (#17):** explicit `validation_rules.metric` (nps/csat/ces), analytics metric/trend/segment fields, metrics CSV export and a dashboard page.
+- **Goal generation diagnostics (#18):** validated brief, proposal diagnostics, editable review with alternatives, cooperative cancel.
+- **Review comments and activity (#14):** question comment threads, draft review status, activity timeline.
+- **Release gates (#20, offline parts):** accessibility check (`scripts/accessibility-check.cjs`), capacity measurement script (`scripts/capacity-check.py`), CI accessibility job and [docs/release-gates.md](docs/release-gates.md). External staging, domain, SMTP and measured capacity remain pending.
+
+Remaining open issues: #12 (distribution workspace/campaigns) and #19 (file uploads) are not implemented in this delivery.
