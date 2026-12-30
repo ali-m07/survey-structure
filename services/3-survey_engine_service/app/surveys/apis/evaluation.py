@@ -357,6 +357,7 @@ def _validate_cycle(request, data):
 def cycles(request):
     org = tenant(request)
     if request.method == 'GET':
+        _require(request, 'publish_surveys')
         rows = _tenant_cycles(request).prefetch_related('groups', 'subjects', 'assignments')
         return Response({'count': rows.count(), 'results': [_cycle_payload(row) for row in rows]})
     _member(request, True)

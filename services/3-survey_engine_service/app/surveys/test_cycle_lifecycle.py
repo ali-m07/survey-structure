@@ -22,6 +22,13 @@ class CycleLifecycleTests(AuthoringFixture, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['status'], status)
 
+    def test_cycle_administration_list_requires_publish_permission(self):
+        endpoint = '/api/v1/survey/evaluation/cycles/'
+        self.assertEqual(self.client.get(endpoint).status_code, 200)
+        self.member.role = 'viewer'
+        self.member.save(update_fields=['role'])
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+
     def test_schedule_pause_resume_and_cancel(self):
         self.transition('nominate', 'nomination')
         self.transition('accept_nominations', 'approval')
