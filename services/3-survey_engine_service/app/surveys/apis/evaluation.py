@@ -31,7 +31,7 @@ from rest_framework.response import Response
 from app.surveys.models import (
     AuditEvent, Behavior, Competency, CompetencyFramework, CycleAssignment,
     CycleGroup, CycleSubject, DevelopmentAction, EvaluationCycle,
-    EvaluationResponse, ReportRelease, ScoreRun,
+    EvaluationResponse, Membership, ReportRelease, ScoreRun,
 )
 from app.surveys.services.evaluation_scoring import score_cycle
 from .access import has_permission, organization_member, permissions_for, require_org_permission, tenant
@@ -841,14 +841,22 @@ def subject_release(request, pk, subject_id):
     audience = data.get('audience', 'subject')
     if audience not in dict(ReportRelease.AUDIENCE_CHOICES):
         raise ValidationError({'audience': 'Use subject, manager or coach.'})
+    recipient = None
+    if audience != 'subject':
+        recipient = get_object_or_404(
+            Membership.objects.filter(tenant_id=cycle.tenant_id, user__is_active=True)
+            .exclude(user_id=subject.user_id),
+            user_id=_int(data.get('recipient_user_id'), 'recipient_user_id'),
+        )
     release, _ = ReportRelease.objects.update_or_create(
         cycle=cycle, subject=subject, audience=audience,
         defaults={'released_by_id': str(request.user.pk), 'released_at': timezone.now(),
-                  'revoked_at': None, 'revoke_reason': ''},
+                  'recipient': recipient, 'revoked_at': None, 'revoke_reason': ''},
     )
     cycle.status = 'released'
     cycle.save(update_fields=['status', 'updated_at'])
-    _audit(request, 'evaluation.report.release', release, cycle_id=cycle.pk, audience=audience)
+    _audit(request, 'evaluation.report.release', release, cycle_id=cycle.pk, audience=audience,
+           recipient=release.recipient_id, subject=subject.pk)
     return Response({'id': release.pk, 'audience': audience, 'active': release.active,
                      'released_at': release.released_at.isoformat()}, status=201)
 
@@ -890,25 +898,31 @@ def subject_report(request, subject_id):
         return Response({'detail': 'No score run yet.'}, status=404)
     is_subject = subject.user_id == request.user.pk
     releases = cycle.releases.filter(subject=subject, released_at__isnull=False, revoked_at__isnull=True)
-    if preview and has_permission(request, 'view_analytics'):
+    if preview and not is_subject and has_permission(request, 'view_analytics') and (
+        cycle.reviewer_id == request.user.pk or (
+            cycle.reviewer_id is None and cycle.created_by_id == str(request.user.pk)
+        )
+    ):
         body = _report_body(cycle, subject, run)
         body['preview'] = True
         body['released'] = False
-        return Response(body)
+        _audit(request, 'evaluation.report.preview', subject, cycle_id=cycle.pk, version=run.version)
+        return Response(body, headers={'Cache-Control': 'private, no-store'})
     if is_subject:
         if not releases.filter(audience='subject').exists():
             return Response({'detail': 'This report has not been released.'}, status=403)
-    elif releases.filter(audience__in=('manager', 'coach')).exists() and has_permission(request, 'view_analytics'):
-        pass
-    elif has_permission(request, 'view_analytics') and member.role == 'admin' and not is_subject:
-        pass
-    else:
+    elif not releases.filter(audience__in=('manager', 'coach'), recipient=member).exists():
         return Response({'detail': 'This report has not been released.'}, status=403)
     body = _report_body(cycle, subject, run)
     body['preview'] = False
     body['released'] = True
-    _audit(request, 'evaluation.report.view', subject, cycle_id=cycle.pk)
-    return Response(body, headers={'Cache-Control': 'private, no-store'})
+    headers = {'Cache-Control': 'private, no-store'}
+    download = request.query_params.get('download') == '1'
+    if download:
+        headers['Content-Disposition'] = f'attachment; filename="report-{subject.pk}-v{run.version}.json"'
+    _audit(request, 'evaluation.report.download' if download else 'evaluation.report.view',
+           subject, cycle_id=cycle.pk, version=run.version)
+    return Response(body, headers=headers)
 
 
 # --- Development actions (D-4) ----------------------------------------------
@@ -960,9 +974,7 @@ def _clean_action(data, partial=False):
 
 
 def _can_manage_actions(request, subject):
-    if subject.user_id == request.user.pk:
-        return True
-    return has_permission(request, 'view_analytics') and _member(request).role in ('admin', 'editor')
+    return subject.user_id == request.user.pk
 
 
 @api_view(['GET', 'POST'])
@@ -971,10 +983,19 @@ def _can_manage_actions(request, subject):
 def subject_actions(request, subject_id):
     subject = _subject_in_tenant(request, subject_id)
     if request.method == 'GET':
-        return Response({'count': subject.actions.count(),
-                         'results': [_action_payload(a) for a in subject.actions.all()]})
+        owner = _can_manage_actions(request, subject)
+        if not owner and not subject.releases.filter(
+            cycle=subject.cycle, audience='coach', recipient=_member(request),
+            revoked_at__isnull=True, released_at__isnull=False,
+        ).exists():
+            raise PermissionDenied('No access to this plan.')
+        rows = [_action_payload(a) for a in subject.actions.all()]
+        if not owner:
+            for row in rows:
+                row.pop('private_note', None)
+        return Response({'count': len(rows), 'results': rows}, headers={'Cache-Control': 'private, no-store'})
     if not _can_manage_actions(request, subject):
-        raise PermissionDenied('Only the subject or an authorized coach can manage actions.')
+        raise PermissionDenied('Only the subject can edit this plan.')
     data = request.data if isinstance(request.data, dict) else {}
     cleaned = _clean_action(data)
     action = DevelopmentAction.objects.create(
@@ -995,7 +1016,7 @@ def action_detail(request, pk):
     )
     subject = action.subject
     if not _can_manage_actions(request, subject):
-        raise PermissionDenied('Only the subject or an authorized coach can manage actions.')
+        raise PermissionDenied('Only the subject can edit this plan.')
     if request.method == 'DELETE':
         _audit(request, 'evaluation.action.delete', action, cycle_id=subject.cycle_id)
         action.delete()

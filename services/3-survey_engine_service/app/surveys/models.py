@@ -677,6 +677,8 @@ class ScoreRun(models.Model):
 
 
 class ReportRelease(models.Model):
+    recipient = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name='report_grants')
     AUDIENCE_CHOICES = [('subject', 'Subject'), ('manager', 'Manager'), ('coach', 'Coach')]
 
     cycle = models.ForeignKey(EvaluationCycle, on_delete=models.CASCADE, related_name='releases')
