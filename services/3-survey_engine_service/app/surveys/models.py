@@ -129,6 +129,9 @@ class InvitationCampaign(models.Model):
 
 
 class Participant(models.Model):
+    received_at = models.DateTimeField(null=True, blank=True)
+    first_saved_at = models.DateTimeField(null=True, blank=True)
+    declined_at = models.DateTimeField(null=True, blank=True)
     campaign = models.ForeignKey(InvitationCampaign, null=True, blank=True,
                                  on_delete=models.CASCADE, related_name="participants")
     revision = models.PositiveIntegerField(null=True, blank=True)

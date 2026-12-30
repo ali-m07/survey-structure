@@ -212,10 +212,11 @@ def export_participants(request, pk):
     if people.filter(token=None).exists():
         raise ValidationError("Generate links before exporting this campaign.")
     for person in people.exclude(token=None).iterator():
-        status = "completed" if person.completed_at else "started" if person.started_at else "pending"
+        status = ("declined" if person.declined_at else "revoked" if person.delivery_status == "revoked"
+                  else "completed" if person.completed_at else "started" if person.started_at else "pending")
         writer.writerow([
             _safe_cell(person.email),
-            _safe_cell(distribution.generate_survey_link(person)),
+            "" if status in ("declined", "revoked") else _safe_cell(distribution.generate_survey_link(person)),
             status,
             person.started_at.isoformat() if person.started_at else "",
             person.completed_at.isoformat() if person.completed_at else "",

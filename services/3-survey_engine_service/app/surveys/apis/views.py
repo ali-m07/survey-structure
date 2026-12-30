@@ -253,7 +253,8 @@ class SurveyViewSet(ScopedViewSet):
         if search:
             participants = participants.filter(email__icontains=search)
         start = (page - 1) * 50
-        fields = ['id', 'email', 'started_at', 'completed_at', 'delivery_status', 'sent_at', 'state']
+        fields = ['id', 'email', 'received_at', 'started_at', 'first_saved_at', 'completed_at',
+                  'declined_at', 'delivery_status', 'sent_at', 'state']
         if 'view_invitations' in permissions_for(organization_member(request), survey.space):
             fields.append('token')
         rows = list(participants.order_by('-pk').values(*fields)[start:start + 50])
@@ -1052,7 +1053,7 @@ class ParticipantViewSet(ScopedViewSet):
         if participant.survey.status != 'active': raise ValidationError('Publish the survey before inviting respondents.')
         web_origin()
         claimed = Participant.objects.filter(
-            pk=participant.pk, token__isnull=False, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
+            pk=participant.pk, token__isnull=False, declined_at=None, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
         ).update(delivery_status="sending")
         if not claimed:
             raise ValidationError("This invitation is already queued, sent or unavailable.")

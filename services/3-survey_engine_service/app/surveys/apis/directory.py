@@ -20,7 +20,7 @@ from .bulk import selected_campaign
 
 def eligible(survey, campaign):
     return survey.participants.filter(campaign=campaign, token__isnull=False,
-                                      completed_at=None, sent_at=None, delivery_status="pending")
+                                      declined_at=None, completed_at=None, sent_at=None, delivery_status="pending")
 
 
 def accepting(survey):
@@ -108,7 +108,7 @@ def deliver_pending():
                 permitted = allowed_surveys(scope, True).filter(pk=survey.pk).exists()
             except PermissionDenied:
                 pass
-        if (not permitted or participant.completed_at or not accepting(participant.survey)
+        if (not permitted or participant.completed_at or participant.declined_at or not accepting(participant.survey)
                 or not capabilities(survey.tenant_id)[batch.provider]["mail"]):
             participant.delivery_status = "skipped"
             participant.save(update_fields=["delivery_status"])

@@ -28,6 +28,8 @@ def available(survey, token=None):
     if token:
         participant = survey.participants.filter(token=token).first()
         if not participant: raise ValidationError('Invalid invitation token.')
+        if participant.declined_at or participant.delivery_status == 'revoked':
+            raise ValidationError('This invitation is no longer available.')
         if participant.revision is not None and participant.revision != survey.published_revision:
             raise ValidationError('This invitation belongs to another published revision.')
         if participant.completed_at and not survey.settings.get('allow_multiple',False): raise ValidationError('This invitation has already been completed.')
@@ -39,6 +41,8 @@ def available(survey, token=None):
 def public_survey(request, pk):
     survey = get_object_or_404(Survey, pk=pk)
     participant = available(survey, request.query_params.get('token'))
+    if participant and not anonymous(survey, participant):
+        Participant.objects.filter(pk=participant.pk, received_at=None).update(received_at=timezone.now())
     data = SurveySerializer(survey).data
     for key in ('can_edit','space','tenant_id','created_by_id','participant_count','submission_count','blockchain_hash'): data.pop(key,None)
     data['settings'] = {k:v for k,v in survey.settings.items() if k in ('language','secondary_language','welcome','allow_multiple','invitation_only','randomize_questions','randomize_options','partial_responses','theme')}
@@ -58,6 +62,23 @@ def record_open(request, pk):
     if anonymous(survey, participant):
         return Response(status=204)
     Participant.objects.filter(pk=participant.pk, started_at__isnull=True).update(started_at=timezone.now())
+    return Response(status=204)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@transaction.atomic
+def decline_invitation(request, pk):
+    survey = get_object_or_404(Survey.objects.select_for_update(), pk=pk)
+    token = request.data.get('token') if isinstance(request.data, dict) else None
+    if not isinstance(token, str) or not token or request.data.get('confirm') is not True:
+        raise ValidationError('Confirm the invitation decline.')
+    participant = available(survey, token)
+    if anonymous(survey, participant) or participant.completed_at:
+        raise ValidationError('This invitation cannot be declined.')
+    participant.response_sessions.filter(status='partial').update(status='abandoned', answers={})
+    participant.declined_at = timezone.now()
+    participant.save(update_fields=['declined_at'])
     return Response(status=204)
 
 
@@ -148,6 +169,8 @@ def response_session_detail(request, pk, response_id):
     session = ResponseSession.objects.select_for_update().filter(survey=survey, response_id=response_id).first()
     if session is None or anonymous(survey, session.participant):
         return Response({'detail': 'Response session not found.'}, status=404)
+    if session.participant and (session.participant.declined_at or session.participant.delivery_status == 'revoked'):
+        return Response(status=410)
     supplied = request.headers.get('X-Resume-Token') or request.query_params.get('resume_token')
     if not isinstance(supplied, str) or not supplied or not secrets.compare_digest(supplied, session.resume_token):
         return Response({'detail': 'Invalid resume token.'}, status=403)
@@ -207,6 +230,8 @@ def response_session_detail(request, pk, response_id):
         session.language = language
     session.updated_at = now
     session.save(update_fields=['answers', 'page', 'language', 'updated_at'])
+    if session.answers and session.participant_id and not session.is_test:
+        Participant.objects.filter(pk=session.participant_id, first_saved_at=None).update(first_saved_at=now)
     return Response({
         'status': session.status, 'saved_at': session.updated_at.isoformat(),
         'expires_at': session.expires_at.isoformat(),

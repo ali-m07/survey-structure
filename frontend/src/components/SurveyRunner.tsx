@@ -125,6 +125,7 @@ export function SurveyRunner({
   const [error, setError] = useState("");
   const [started, setStarted] = useState(false);
   const [done, setDone] = useState(false);
+  const [declined, setDeclined] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [responseId, setResponseId] = useState("");
@@ -543,6 +544,7 @@ export function SurveyRunner({
       </section>
     );
   }
+  if (declined) return <p role="status">{t("invite_declined")}</p>;
   if (done)
     return (
       <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
@@ -612,6 +614,23 @@ export function SurveyRunner({
             })}
           </p>
         </div>
+      )}
+      {invite && !preview && !survey.settings?.anonymous && (
+        <button type="button" disabled={busy} className="text-sm underline"
+          onClick={async () => {
+            if (!window.confirm(t("declineConfirm"))) return;
+            setBusy(true);
+            try {
+              await apiClient.request(`${SURVEY_API}/public/surveys/${survey.id}/decline/`, "POST", {token:invite, confirm:true}, true);
+              if (saveTimer.current) clearTimeout(saveTimer.current);
+              sessionRef.current = null;
+              setReady(false);
+              setDone(true);
+              setDeclined(true);
+              try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+            } catch { setError(t("declineFailed")); }
+            finally { setBusy(false); }
+          }}>{t("declineInvite")}</button>
       )}
       {error && (
         <p role="alert" className={styles.errorText}>

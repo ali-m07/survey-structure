@@ -1,4 +1,12 @@
 {
+  "invite_declined": "Invitation refusée",
+  "inviteReceived": "Lien demandé",
+  "inviteSaved": "Premier enregistrement",
+  "deliveryLabel": "Envoi",
+  "declineInvite": "Refuser l’invitation",
+  "declineConfirm": "Refuser cette invitation et supprimer le brouillon ? Cette action est irréversible.",
+  "declineFailed": "Impossible de refuser cette invitation.",
+  "deliveryStatus": {"pending":"En attente","queued":"En file","sending":"En cours","sent":"Envoyé","delivered":"Distribué","failed":"Échec","skipped":"Ignoré","revoked":"Révoqué","test_transport":"Test","reminding":"Rappel en cours"},
   "inviteCampaign": "Campagne",
   "defaultCampaign": "Liste principale",
   "campaignName": "Nom de la campagne",

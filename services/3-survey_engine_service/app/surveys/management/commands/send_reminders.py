@@ -13,7 +13,7 @@ class Command(BaseCommand):
     def handle(self,*args,**options):
         cutoff=timezone.now()-timedelta(days=max(1,options['days']))
         participants=Participant.objects.filter(invitation_batch=None, survey_id=options['survey'],survey__tenant_id=options['tenant'],survey__status='active',completed_at__isnull=True,sent_at__lte=cutoff,delivery_status="sent")
-        participants = participants.filter(is_anonymous=False)
+        participants = participants.filter(is_anonymous=False, declined_at=None)
         for item in participants.select_related('survey').iterator():
             if item.survey.settings.get('anonymous') is True:
                 continue

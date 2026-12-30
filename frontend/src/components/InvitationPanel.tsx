@@ -5,7 +5,7 @@ import { apiClient, SURVEY_API } from "../services/api";
 import css from "./InvitationPanel.module.css";
 import OrganizationInvites from "./OrganizationInvites";
 
-const filters = ["all", "invited", "opened", "in_progress", "completed", "not_delivered", "expired", "revoked"] as const;
+const filters = ["all", "invited", "opened", "in_progress", "completed", "declined", "not_delivered", "expired", "revoked"] as const;
 type Status = Exclude<typeof filters[number], "all">;
 type Person = {
   id: number;
@@ -14,6 +14,9 @@ type Person = {
   state: Status;
   delivery_status: string;
   started_at: string | null;
+  received_at: string | null;
+  first_saved_at: string | null;
+  declined_at: string | null;
   completed_at: string | null;
 };
 type Campaign = { id: number; name: string };
@@ -286,14 +289,18 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
               <bdi dir="ltr">{person.email}</bdi>
               <span className={key === "completed" ? css.completed : ["opened", "in_progress"].includes(key) ? css.started : css.pending}>{t("invite_" + key)}</span>
               <div className={css.times}>
+                <span>{t("deliveryLabel")} · {t("deliveryStatus." + person.delivery_status, {defaultValue:person.delivery_status})}</span>
+                {person.received_at && <time dateTime={person.received_at}>{t("inviteReceived")} {date.format(new Date(person.received_at))}</time>}
                 {person.started_at && <time dateTime={person.started_at}>{t("inviteOpenedAt")} {date.format(new Date(person.started_at))}</time>}
+                {person.first_saved_at && <time dateTime={person.first_saved_at}>{t("inviteSaved")} {date.format(new Date(person.first_saved_at))}</time>}
+                {person.declined_at && <time dateTime={person.declined_at}>{t("invite_declined")} {date.format(new Date(person.declined_at))}</time>}
                 {person.completed_at && <time dateTime={person.completed_at}>{t("inviteCompletedAt")} {date.format(new Date(person.completed_at))}</time>}
               </div>
               <div className={css.controls}>
-              {active && person.token && !["expired", "revoked"].includes(key) && !person.completed_at && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
+              {active && person.token && !["expired", "revoked", "declined"].includes(key) && !person.completed_at && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
                 {t(sending === person.id ? "loading" : "inviteSend")}
               </button>}
-              {person.token && <button type="button" onClick={() => void copy(person.id, link)}>
+              {person.token && !["expired","revoked","declined"].includes(key) && <button type="button" onClick={() => void copy(person.id, link)}>
                 {t(copied === person.id ? "urlCopied" : "inviteCopy")}
               </button>}
               </div>

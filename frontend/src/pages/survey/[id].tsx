@@ -46,7 +46,7 @@ export default function PublicSurvey() {
       .then((data) => {
         if (!live) return;
         setSurvey(data);
-        if (token) {
+        if (token && !data.settings?.anonymous) {
           document.addEventListener("visibilitychange", record);
           record();
         }

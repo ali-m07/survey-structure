@@ -51,6 +51,7 @@ class TrackingStatesFixtureTests(AuthoringFixture, TestCase):
         report = self.client.get(self.track).data
         self.assertEqual(report["states"], {
             "revoked": 0,
+            "declined": 0,
             "completed": 2000,
             "expired": 0,
             "in_progress": 500,

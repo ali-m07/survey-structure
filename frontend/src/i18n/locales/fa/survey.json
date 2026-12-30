@@ -1,4 +1,12 @@
 {
+  "invite_declined": "دعوت رد شد",
+  "inviteReceived": "درخواست لینک",
+  "inviteSaved": "اولین ذخیره",
+  "deliveryLabel": "ارسال",
+  "declineInvite": "رد دعوت‌نامه",
+  "declineConfirm": "دعوت را رد می‌کنید؟ پاسخ ناتمام حذف می‌شود و امکان بازگشت وجود ندارد.",
+  "declineFailed": "رد دعوت‌نامه انجام نشد.",
+  "deliveryStatus": {"pending":"در انتظار","queued":"در صف","sending":"در حال ارسال","sent":"ارسال شد","delivered":"تحویل شد","failed":"ناموفق","skipped":"ارسال نشد","revoked":"لغو شد","test_transport":"آزمایشی","reminding":"یادآوری در حال ارسال"},
   "inviteCampaign": "کمپین",
   "defaultCampaign": "فهرست اصلی",
   "campaignName": "نام کمپین جدید",

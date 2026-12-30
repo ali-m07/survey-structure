@@ -1,4 +1,12 @@
 {
+  "invite_declined": "Declined",
+  "inviteReceived": "Link requested",
+  "inviteSaved": "First save",
+  "deliveryLabel": "Delivery",
+  "declineInvite": "Decline invitation",
+  "declineConfirm": "Decline this invitation and discard your unfinished response? This cannot be undone.",
+  "declineFailed": "Could not decline this invitation.",
+  "deliveryStatus": {"pending":"Pending","queued":"Queued","sending":"Sending","sent":"Sent","delivered":"Delivered","failed":"Failed","skipped":"Skipped","revoked":"Revoked","test_transport":"Test","reminding":"Reminder in progress"},
   "inviteCampaign": "Campaign",
   "defaultCampaign": "Default list",
   "campaignName": "New campaign name",

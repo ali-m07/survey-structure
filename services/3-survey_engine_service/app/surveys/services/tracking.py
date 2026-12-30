@@ -42,7 +42,7 @@ from django.utils import timezone
 from ..models import ResponseSession
 
 INVITED_DELIVERY = ("sent", "delivered", "accepted", "queued", "sending")
-STATES = ("revoked", "completed", "expired", "in_progress", "opened", "invited", "not_delivered")
+STATES = ("revoked", "declined", "completed", "expired", "in_progress", "opened", "invited", "not_delivered")
 
 
 def partial_participant_ids(survey, now=None):
@@ -66,6 +66,7 @@ def state_conditions(survey, partial_ids, now=None):
     reached = Q(sent_at__isnull=False) | Q(delivery_status__in=INVITED_DELIVERY)
     conditions = [
         ("revoked", Q(delivery_status="revoked")),
+        ("declined", Q(declined_at__isnull=False)),
         ("completed", Q(completed_at__isnull=False)),
         ("not_delivered", Q(started_at__isnull=True) & ~reached & ~Q(pk__in=partial_ids)),
     ]

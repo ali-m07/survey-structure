@@ -26,7 +26,7 @@ from .question_bank import (
     question_bank, question_bank_detail, question_bank_favorite,
     templates_gallery, insert_bank,
 )
-from .public import public_survey, submit, record_open, create_response_session, response_session_detail
+from .public import public_survey, submit, record_open, create_response_session, response_session_detail, decline_invitation
 
 from .bulk import preview_participants, import_participants, export_participants
 from .directory import invitations
@@ -96,6 +96,7 @@ urlpatterns = [
     path('webhooks/<int:pk>/test/', test_webhook),
     path('public/surveys/<int:pk>/', public_survey),
     path('public/surveys/<int:pk>/open/', record_open),
+    path('public/surveys/<int:pk>/decline/', decline_invitation),
     path('public/surveys/<int:pk>/submit/', submit),
     path('public/surveys/<int:pk>/sessions/', create_response_session),
     path('public/surveys/<int:pk>/sessions/<uuid:response_id>/', response_session_detail),
