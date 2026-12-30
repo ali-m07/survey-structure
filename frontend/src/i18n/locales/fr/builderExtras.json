@@ -1,4 +1,6 @@
 {
+  "anonymousMode": "Réponses anonymes",
+  "anonymousHint": "Aucun lien avec le contact ni adresse IP. Brouillons serveur, suivi individuel et limite par invitation désactivés.",
   "jsonSyntax": "JSON invalide. Vérifiez les guillemets, virgules et crochets.",
   "badLabels": "Saisissez des choix distincts et non vides.",
   "invalidOptions": "Vérifiez les choix et le type de la question {{number}}.",

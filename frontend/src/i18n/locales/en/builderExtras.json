@@ -1,4 +1,6 @@
 {
+  "anonymousMode": "Anonymous responses",
+  "anonymousHint": "Responses omit contact and IP. Server drafts, individual tracking and one-response enforcement per invitation are disabled.",
   "jsonSyntax": "Invalid JSON. Check quotes, commas and brackets.",
   "badLabels": "Enter unique, nonempty options.",
   "invalidOptions": "Check the options and type for question {{number}}.",

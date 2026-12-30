@@ -288,7 +288,7 @@ def _apply_filters(survey, qs, filters):
     if filters.get('revision') is not None:
         qs = qs.filter(revision=filters['revision'])
     if filters['participant'] is not None:
-        qs = qs.filter(participant_id=filters['participant'])
+        qs = qs.filter(participant_id=filters['participant'], participant__is_anonymous=False)
     predicates = filters['predicates']
     if not predicates:
         return qs
@@ -377,7 +377,7 @@ def _response_payload(survey, submission, qs, answers, can_see_participants):
     for answer in answers:
         by_question[answer.question_id] = answer
     participant = None
-    if can_see_participants and submission.participant_id:
+    if can_see_participants and submission.participant_id and not submission.participant.is_anonymous:
         person = submission.participant
         participant = {
             'id': person.id,

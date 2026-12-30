@@ -16,6 +16,10 @@ from app.surveys.services.display_order import display_order
 from app.surveys.services.choices import CHOICE_TYPES, selected_ids
 from app.surveys.services.settings_validation import partial_settings
 
+def anonymous(survey, participant):
+    return survey.settings.get('anonymous') is True or bool(participant and participant.is_anonymous)
+
+
 def available(survey, token=None):
     now = timezone.now()
     if survey.status != 'active' or survey.starts_at and now < survey.starts_at or survey.ends_at and now >= survey.ends_at:
@@ -34,10 +38,13 @@ def available(survey, token=None):
 @permission_classes([AllowAny])
 def public_survey(request, pk):
     survey = get_object_or_404(Survey, pk=pk)
-    available(survey, request.query_params.get('token'))
+    participant = available(survey, request.query_params.get('token'))
     data = SurveySerializer(survey).data
     for key in ('can_edit','space','tenant_id','created_by_id','participant_count','submission_count','blockchain_hash'): data.pop(key,None)
     data['settings'] = {k:v for k,v in survey.settings.items() if k in ('language','secondary_language','welcome','allow_multiple','invitation_only','randomize_questions','randomize_options','partial_responses','theme')}
+    if anonymous(survey, participant):
+        data['settings']['partial_responses'] = {'enabled': False}
+        data['settings']['anonymous'] = True
     return Response(data)
 
 @api_view(['POST'])
@@ -46,7 +53,10 @@ def record_open(request, pk):
     token = request.data.get('token') if isinstance(request.data, dict) else None
     if not isinstance(token, str) or not token or len(token) > 255:
         raise ValidationError('Invalid invitation token.')
-    participant = available(get_object_or_404(Survey, pk=pk), token)
+    survey = get_object_or_404(Survey, pk=pk)
+    participant = available(survey, token)
+    if anonymous(survey, participant):
+        return Response(status=204)
     Participant.objects.filter(pk=participant.pk, started_at__isnull=True).update(started_at=timezone.now())
     return Response(status=204)
 
@@ -94,6 +104,8 @@ def create_response_session(request, pk):
     except (ValueError, TypeError, AttributeError): raise ValidationError({'response_id': 'A UUID response ID is required.'})
     token = request.data.get('token') or request.query_params.get('token')
     participant = available(survey, token)
+    if anonymous(survey, participant):
+        raise ValidationError('Anonymous responses cannot start a linked session.')
     config = partial_settings(survey.settings)
     if not config['enabled']: raise ValidationError('Partial responses are disabled for this survey.')
     consent = request.data.get('consent', False)
@@ -130,9 +142,11 @@ def create_response_session(request, pk):
 @transaction.atomic
 def response_session_detail(request, pk, response_id):
     survey = get_object_or_404(Survey, pk=pk)
+    if anonymous(survey, None):
+        return Response(status=404)
     survey_open(survey)
     session = ResponseSession.objects.select_for_update().filter(survey=survey, response_id=response_id).first()
-    if session is None:
+    if session is None or anonymous(survey, session.participant):
         return Response({'detail': 'Response session not found.'}, status=404)
     supplied = request.headers.get('X-Resume-Token') or request.query_params.get('resume_token')
     if not isinstance(supplied, str) or not supplied or not secrets.compare_digest(supplied, session.resume_token):
@@ -247,7 +261,14 @@ def submit(request, pk):
     metadata = {'response_id':response_id, 'language':language}
     if survey.settings.get('randomize_options') or survey.settings.get('randomize_questions'):
         metadata['display_order'] = display_order(visible, survey.settings, response_id, authored)
-    submission = Submission.objects.create(survey=survey, participant=participant, response_id=response_id, revision=survey.published_revision, metadata=metadata, ip_address=request.META.get('REMOTE_ADDR'))
+    private = anonymous(survey, participant)
+    if private and session:
+        raise ValidationError('Anonymous submissions cannot use saved sessions.')
+    submission = Submission.objects.create(
+        survey=survey, participant=None if private else participant, response_id=response_id,
+        revision=survey.published_revision, metadata=metadata,
+        ip_address=None if private else request.META.get('REMOTE_ADDR'),
+    )
     Answer.objects.bulk_create([
         Answer(
             submission=submission,
@@ -261,7 +282,7 @@ def submit(request, pk):
         )
         for key, value in values.items()
     ])
-    if participant:
+    if participant and not private:
         from django.db.models.functions import Coalesce
         from django.db.models import Value
         now = timezone.now()

@@ -1291,6 +1291,17 @@ export default function Builder() {
                     />{" "}
                     {t("invitationOnly")}
                   </label>
+                  <label className="block">
+                    <input type="checkbox" checked={survey.settings?.anonymous === true}
+                      onChange={event => {
+                        const checked = event.target.checked;
+                        action(() => patch("surveys", survey.id, {
+                          settings: { ...survey.settings, anonymous: checked },
+                        }));
+                      }} />{" "}
+                    {extra("anonymousMode")}
+                    <small className="block text-slate-600">{extra("anonymousHint")}</small>
+                  </label>
                   {(["starts_at", "ends_at"] as const).map((key) => (
                     <label key={key} className="block">
                       {key === "starts_at" ? t("starts") : t("ends")}

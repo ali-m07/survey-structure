@@ -128,7 +128,7 @@ class SurveySerializer(serializers.ModelSerializer):
         secondary = settings.get('secondary_language')
         if primary not in ('fa', 'en', 'fr') or secondary not in (None, 'fa', 'en', 'fr') or primary == secondary:
             raise serializers.ValidationError({'settings': 'Select distinct supported survey languages.'})
-        for key in ('welcome','allow_multiple','invitation_only','randomize_questions','randomize_options'):
+        for key in ('welcome','allow_multiple','invitation_only','randomize_questions','randomize_options','anonymous'):
             if key in settings and not isinstance(settings[key],bool): raise serializers.ValidationError('Boolean settings must be true or false.')
         from app.surveys.services.settings_validation import validate_partial_responses, validate_theme
         for key, validator in (('partial_responses', validate_partial_responses), ('theme', validate_theme)):
