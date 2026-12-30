@@ -18,12 +18,19 @@ type Cycle = {
   status: string; submitted: number; total: number;
   can_manage: boolean; can_approve: boolean; can_report: boolean;
 };
-type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[] };
+const goalFields = ["behavior_code","baseline","target","owner_name","resources","evidence","private_note"] as const;
+const dates = ["check_in_30","check_in_60","check_in_90"] as const;
+type Goal = {id:number; title:string; status:string; coach:number|null; feedback:string}
+  & Record<typeof goalFields[number],string> & Record<typeof dates[number],string|null>;
+type RequestItem = Pick<Goal,"id"|"title"|"behavior_code"|"baseline"|"target"|"evidence"> &
+  {subject__cycle_id:number; subject__name:string; feedback_requested_at:string};
+type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[]; feedback: RequestItem[] };
 type Scores = { self_100:number|null; others_100:number|null; gap_100:number|null; self: number | null; others: number | null; gap: number | null };
 type Report = Scores & {
   competencies: (Scores & { name: string; groups: Record<string, number | null> })[];
   can_plan: boolean;
-  actions: { id: number; title: string; status: string }[];
+  actions: Goal[];
+  coaches: {user_id:number; user__username:string}[];
 };
 type Mutate = (path: string, data: unknown, notice: string) => Promise<boolean>;
 const endpoint = SURVEY_API + "/evaluations/";
@@ -164,13 +171,39 @@ function AnswerForm({task, submit}: {task: Task; submit: Mutate}) {
   </details>;
 }
 
+function GoalForm({goal, path, submit}: {goal?:Goal; path:string; submit:Mutate}) {
+  const label = useLabels();
+  return <form onSubmit={async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    for (const field of dates) if (!values.get(field)) values.delete(field);
+    if (await submit(path, {id:goal?.id, ...Object.fromEntries(values)}, "saved") && !goal) form.reset();
+  }}>
+    <div className={css.grid}>
+      <label>{label("goal")}<input name="title" required pattern=".*\S.*" maxLength={200} dir="auto" defaultValue={goal?.title}/></label>
+      {goalFields.map(key => <label key={key}>{label(key)}
+        <input name={key} dir="auto" maxLength={key==="behavior_code"?64:key==="owner_name"?255:4000}
+          defaultValue={goal?.[key]}/>
+      </label>)}
+    </div>
+    <p>{label("checkIns")}</p>
+    <div className={css.grid}>
+      {dates.map(key => <label key={key}>{label(key)}
+        <input type="date" name={key} defaultValue={goal?.[key] || ""}/>
+      </label>)}
+    </div>
+    <button>{label(goal ? "updateGoal" : "add")}</button>
+  </form>;
+}
+
 function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit: Mutate}) {
   const label = useLabels();
   const {locale} = useLocale();
   const numbers = new Intl.NumberFormat(locale,{maximumFractionDigits:2});
   const display = (score: number | null) => score == null ? label("hidden") : numbers.format(score);
   const fields = ["self","others","gap"] as const;
-  const [title,setTitle] = useState("");
+  const path = cycle.id + "/plan/";
   return <section className={css.results}>
     <div className={css.row}>
       <h3>{label("report")} · <bdi>{cycle.subject}</bdi></h3>
@@ -197,19 +230,35 @@ function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit:
     </article>)}
     {report.can_plan && <>
       <h3>{label("plan")}</h3>
-      {report.actions.map(action => <div key={action.id} className={css.row}>
-        <bdi>{action.title}</bdi>
-        {action.status === "closed" ? <span>{label("done")}</span> :
-          <button type="button" onClick={() => void submit(cycle.id + "/plan/", {id:action.id,status:"completed"}, "saved")}>{label("complete")}</button>}
-      </div>)}
-      {report.actions.filter(action => action.status === "open").length < 3 && <form className={css.row} onSubmit={async event => {
-        event.preventDefault();
-        if (title.trim() && await submit(cycle.id + "/plan/", {title:title.trim()}, "saved")) setTitle("");
-      }}>
-        <input required value={title} onChange={e => setTitle(e.target.value)} dir="auto" maxLength={200}
-          aria-label={label("goal")} placeholder={label("goal")} />
-        <button disabled={!title.trim()}>{label("add")}</button>
-      </form>}
+      {report.actions.map(goal => <details className={css.card} key={goal.id}>
+        <summary><bdi>{goal.title}</bdi> · {goal.status === "closed" ? label("done") :
+          goal.feedback ? label("feedback") : goal.coach ? label("awaiting") : label("updateGoal")}</summary>
+        {goal.feedback && <p className={css.note} dir="auto">{goal.feedback}</p>}
+        {goal.status === "closed" ? <dl>{[...goalFields,...dates].map(field => goal[field] &&
+          <div className={field==="private_note" ? css.private : undefined} key={field}>
+            <dt>{label(field)}</dt><dd dir="auto">{goal[field]}</dd></div>)}</dl> : <>
+          <GoalForm goal={goal} path={path} submit={submit}/>
+          <p>{label("coachScope")}</p>
+          <form className={css.row} onSubmit={event => {
+            event.preventDefault();
+            const coach = Number(new FormData(event.currentTarget).get("coach"));
+            if (coach && window.confirm(label("requestConfirm"))) void submit(path,{id:goal.id,coach},"saved");
+          }}>
+            <label>{label("coach")} <select name="coach" defaultValue={goal.coach || ""} required>
+              <option value="">{label("choose")}</option>
+              {report.coaches.map(c => <option key={c.user_id} value={c.user_id}>{c.user__username}</option>)}
+            </select></label>
+            <button>{label("request")}</button>
+            {!!goal.coach && !goal.feedback && <button type="button"
+              onClick={() => void submit(path,{id:goal.id,coach:null},"saved")}>{label("cancelRequest")}</button>}
+          </form>
+          <button type="button" onClick={() => void submit(path,{id:goal.id,status:"completed"},"saved")}>{label("complete")}</button>
+        </>}
+      </details>)}
+      {report.actions.filter(action => action.status === "open").length < 3 &&
+        <details className={css.card}><summary>＋ {label("add")}</summary>
+          <GoalForm path={path} submit={submit}/>
+        </details>}
     </>}
   </section>;
 }
@@ -309,6 +358,19 @@ export default function Evaluations() {
         </div>
         {data && !data.tasks.length && <p>{label("noTasks")}</p>}
         {data?.tasks.map(task => <AnswerForm key={task.id} task={task} submit={submit}/>)}
+        {data?.feedback?.map(item => <form key={item.id} className={css.card} onSubmit={event => {
+          event.preventDefault();
+          void submit(item.subject__cycle_id+"/feedback/", {
+            id:item.id, feedback_requested_at:item.feedback_requested_at,
+            feedback:new FormData(event.currentTarget).get("feedback")
+          }, "saved");
+        }}>
+          <h3>{label("feedback")} · <bdi>{item.subject__name}</bdi> · <bdi>{item.title}</bdi></h3>
+          {(["behavior_code","baseline","target","evidence"] as const).map(field => item[field] &&
+            <p key={field}>{label(field)} · <bdi>{item[field]}</bdi></p>)}
+          <label>{label("feedback")} <input dir="auto" name="feedback" required maxLength={4000}/></label>
+          <button>{label("reply")}</button>
+        </form>)}
         <h2>{label("cycles")}</h2>
         {data && !data.cycles.length && <p>{label("empty")}</p>}
         {data?.cycles.map(cycle => {

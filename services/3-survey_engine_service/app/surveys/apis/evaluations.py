@@ -17,6 +17,7 @@ from ..models import (
     ReportRelease, ScoreRun,
 )
 from .access import allowed_spaces, organization_member, permissions_for
+from ..services import development
 
 
 class BehaviorInput(serializers.Serializer):
@@ -181,7 +182,13 @@ def index(request):
             questions.append({'code': behavior.code, 'text': text})
         tasks.append(dict(id=task.pk, subject=task.subject.name, role=task.group.kind,
                           cycle_name=task.cycle.name, questions=questions))
-    return Response({'spaces': spaces, 'cycles': rows, 'tasks': tasks}, headers={'Cache-Control': 'no-store'})
+    feedback = list(development.pending(request.user, visible).values(
+        'id', 'subject__cycle_id', 'subject__name', 'title', 'behavior_code', 'baseline', 'target',
+        'feedback_requested_at', 'evidence'))
+    for item in feedback:
+        item['feedback_requested_at'] = item['feedback_requested_at'].isoformat()
+    return Response({'spaces': spaces, 'cycles': rows, 'tasks': tasks, 'feedback': feedback},
+                    headers={'Cache-Control': 'no-store'})
 
 
 @api_view(['POST'])
@@ -217,13 +224,14 @@ def report(request, pk):
         raise PermissionDenied()
     run = get_object_or_404(ScoreRun, cycle=cycle, version=cycle.revision)
     event(request, cycle, 'view')
-    actions = list(subject.actions.values('id', 'title', 'status')) if released else []
+    actions = development.Goal(subject.actions.all(), many=True).data if released else []
+    coaches = list(development.coaches(cycle, subject).values('user_id', 'user__username')) if released else []
     language = request.query_params.get('lang')
     if language in ('en', 'fr'):
         for item in run.results.get('competencies', []):
             if item['code'] == 'clarity':
                 item['name'] = 'Clarity' if language == 'en' else 'Clarté'
-    return Response({**run.results, 'can_plan': released, 'actions': actions},
+    return Response({**run.results, 'can_plan': released, 'actions': actions, 'coaches': coaches},
                     headers={'Cache-Control': 'private, no-store'})
 
 
@@ -235,21 +243,15 @@ def transition(request, pk, operation):
     manage, reviewer, released = rights(request, cycle, subject)
     if not isinstance(request.data, dict):
         raise ValidationError('Invalid input.')
+    if operation == 'feedback':
+        goal = development.reply(request.user, cycles(request), subject, request.data)
+        event(request, cycle, 'feedback', goal=goal.pk)
+        return Response(status=204)
     if operation == 'plan':
         if not released:
             raise PermissionDenied()
-        if 'id' in request.data:
-            if type(request.data['id']) is not int or request.data.get('status') != 'completed':
-                raise ValidationError('Invalid action.')
-            action = get_object_or_404(subject.actions, pk=request.data['id'])
-            action.status = 'closed'
-            action.save(update_fields=['status'])
-        else:
-            title = request.data.get('title')
-            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200 or subject.actions.filter(status='open').count() >= 3:
-                raise ValidationError('Provide a goal or close an existing one.')
-            subject.actions.create(title=title.strip(), created_by_id=str(request.user.pk))
-        event(request, cycle, 'plan')
+        goal = development.update(cycle, subject, request.data)
+        event(request, cycle, 'plan', goal=goal.pk, status=goal.status, coach=goal.coach_id)
         return Response(status=204)
     if not (reviewer if operation == 'approve' else manage):
         raise PermissionDenied()
@@ -279,6 +281,8 @@ def transition(request, pk, operation):
             raise ValidationError('Reason required.')
         detail['reason'] = reason.strip()
         cycle.releases.filter(revoked_at=None).update(revoked_at=now, revoke_reason=reason.strip())
+        subject.actions.filter(feedback='', feedback_requested_at__isnull=False).update(
+            coach=None, feedback_requested_at=None, updated_at=now)
         cycle.status = 'revoked'
         if operation == 'reopen':
             cycle.revision += 1

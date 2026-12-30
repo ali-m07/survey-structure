@@ -716,7 +716,7 @@ class ReportRelease(models.Model):
 
 
 class DevelopmentAction(models.Model):
-    """Minimal development plan action (D-4)."""
+    """A subject-owned goal; only explicitly requested feedback is shared."""
 
     STATUS_CHOICES = [('open', 'Open'), ('closed', 'Closed')]
 
@@ -731,6 +731,11 @@ class DevelopmentAction(models.Model):
     check_in_60 = models.DateField(null=True, blank=True)
     check_in_90 = models.DateField(null=True, blank=True)
     private_note = models.TextField(blank=True)
+    evidence = models.TextField(blank=True)
+    coach = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name='development_feedback_requests')
+    feedback_requested_at = models.DateTimeField(null=True, blank=True)
+    feedback = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
     created_by_id = models.CharField(max_length=255, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

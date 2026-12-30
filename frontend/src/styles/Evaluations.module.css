@@ -62,6 +62,7 @@
   .controls button {flex-grow:1}
 }
 @media print {
+  .private {display:none!important}
   .page {background:#fff;color:#111;min-height:0}
   .container {width:100%;padding:0}
   .container > :not(.body),.body > :not(.selected),.selected button,.selected form,.controls {display:none!important}
