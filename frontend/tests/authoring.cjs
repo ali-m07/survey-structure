@@ -128,10 +128,9 @@ async function exercise(page, id, readSurvey) {
   assert.equal(destination.questions[0].id, choice.id);
   step = "translate question and option";
   await page.getByRole("link", {name:"Translations", exact:true}).click();
-  await Promise.all([
-    page.waitForResponse(r => r.url().endsWith("/translations/fr/")),
-    page.getByLabel("Translate into").selectOption("fr"),
-  ]);
+  // Counts prefetch all locales. Wait for the editable sheet, not a network event.
+  await page.getByLabel("Translate into").selectOption("fr");
+  await page.locator('textarea[lang="fr"]').first().waitFor();
   const translation = original => page.locator("label").filter({
     has:page.locator("bdi").filter({hasText:original}),
   }).locator("textarea");

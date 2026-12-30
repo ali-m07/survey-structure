@@ -790,6 +790,7 @@ export default function Builder() {
           </Link>
           <Link
             href={`/surveys/${id}/translations`}
+            aria-disabled={busy}
             onClick={event => {
               event.preventDefault();
               action(() => router.push(`/surveys/${id}/translations`));

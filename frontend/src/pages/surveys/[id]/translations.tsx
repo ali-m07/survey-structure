@@ -154,7 +154,12 @@ function Workspace({ id }: { id: string }) {
       <fieldset disabled={busy} className="min-w-0">
         <div className="sticky top-0 z-10 bg-[#faf7f1] flex flex-wrap items-center gap-3 py-3 border-b">
           <label>{t("target")} <select value={target} className="border rounded-xl bg-white py-2 px-4"
-            onChange={event => { if (discard()) setTarget(event.target.value as Locale); }}>
+            onChange={event => {
+              if (discard()) {
+                setSheet(undefined);
+                setTarget(event.target.value as Locale);
+              }
+            }}>
             {languages.map(lang => <option key={lang.code} value={lang.code}>{lang.label}</option>)}
           </select></label>
           <span dir="ltr">{completed} / {rows.length}</span>
@@ -220,7 +225,7 @@ function Workspace({ id }: { id: string }) {
                 <small className="block text-[#775782]">{t(row.kind === "title" ? "titleField" : row.kind)}</small>
                 <bdi className="whitespace-pre-wrap break-words">{row.original}</bdi>
               </span>
-              <textarea rows={row.kind === "option" ? 1 : 2}
+              <textarea lang={target} rows={row.kind === "option" ? 1 : 2}
                 dir={row.kind === "secondary_text" ? "auto" : target === "fa" ? "rtl" : "ltr"}
                 className="min-w-0 w-full border p-3 rounded-lg focus:ring-2 focus:ring-purple-500"
                 value={values[row.key] ?? ""} onChange={event=>{
