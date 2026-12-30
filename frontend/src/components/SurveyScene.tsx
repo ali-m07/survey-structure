@@ -9,10 +9,9 @@ export default function SurveyScene({
   const secondLanguage = i18n.language.startsWith("en") ? "fa" : "en";
   const choices = t("scene.choices", { returnObjects: true }) as string[];
   const questionId = useId();
-  const [paused, setPaused] = useState(() =>
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  // Start unpaused on the server and first client render so hydration matches;
+  // the effect below applies the reduced-motion preference immediately after mount.
+  const [paused, setPaused] = useState(false);
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setPaused(media.matches);

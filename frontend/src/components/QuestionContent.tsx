@@ -105,7 +105,7 @@ export function sanitizeQuestionHtml(html: string): string {
           accepted.push(`${property}:${value}`);
         if (
           property === "text-align" &&
-          /^(start|end|left|right|center)$/.test(value)
+          /^(start|end|left|right|center|justify)$/.test(value)
         )
           accepted.push(`${property}:${value}`);
         if (property === "font-weight" && /^(normal|bold|[1-9]00)$/.test(value))

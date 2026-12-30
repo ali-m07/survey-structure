@@ -4,9 +4,22 @@ import { useRouter } from "next/router";
 import Link from "next/link";
 import { languages, useLocale, Locale } from "../../../i18n/LocaleProvider";
 import { apiClient, SURVEY_API } from "../../../services/api";
+import type { Survey } from "../../../types/survey";
 
 type Row = { key: string; kind: string; original: string; value: string };
 type Sheet = { title: string; version: string; rows: Row[] };
+type Count = { done: number; total: number };
+
+function countSheet(data: Sheet): Count {
+  const rows = data.rows.filter(row => row.kind !== "secondary_text");
+  return { done: rows.filter(row => row.value.trim()).length, total: rows.length };
+}
+
+function requiredFrom(survey: Survey | undefined): Locale[] {
+  const value = survey?.settings?.required_languages;
+  if (!Array.isArray(value)) return [];
+  return languages.map(lang => lang.code).filter(code => value.includes(code));
+}
 
 export default function Translations() {
   const { query } = useRouter();
@@ -19,19 +32,37 @@ function Workspace({ id }: { id: string }) {
   const [target, setTarget] = useState<Locale>(locale === "en" ? "fa" : "en");
   const [sheet, setSheet] = useState<Sheet>();
   const [values, setValues] = useState<Record<string, string>>({});
+  const [survey, setSurvey] = useState<Survey>();
+  const [required, setRequired] = useState<Locale[]>([]);
+  const [counts, setCounts] = useState<Partial<Record<Locale, Count>>>({});
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  const endpoint = SURVEY_API + "/surveys/" + id + "/translations/" + target + "/";
+  const surveyEndpoint = SURVEY_API + "/surveys/" + id + "/";
+  const endpoint = surveyEndpoint + "translations/" + target + "/";
   const dirty = sheet?.rows.some(row => values[row.key] !== row.value);
   const rows = sheet?.rows.filter(row => row.kind !== "secondary_text") || [];
   const completed = rows.filter(row => values[row.key]?.trim()).length;
+  const missingRows = rows.filter(row => !(values[row.key] ?? "").trim());
+  const targetRequired = required.includes(target);
 
   function load(data: Sheet) {
     setSheet(data);
     setValues(Object.fromEntries(data.rows.map(row => [row.key, row.value])));
   }
+
+  useEffect(() => {
+    let active = true;
+    apiClient.get<Survey>(surveyEndpoint)
+      .then(data => {
+        if (!active) return;
+        setSurvey(data);
+        setRequired(requiredFrom(data));
+      })
+      .catch(() => { if (active) setRequired([]); });
+    return () => { active = false; };
+  }, [surveyEndpoint]);
 
   useEffect(() => {
     let active = true;
@@ -43,6 +74,23 @@ function Workspace({ id }: { id: string }) {
       .catch(() => { if (active) setError("loadError"); });
     return () => { active = false; };
   }, [endpoint]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all(languages.filter(lang => lang.code !== target).map(lang =>
+      apiClient.get<Sheet>(surveyEndpoint + "translations/" + lang.code + "/")
+        .then(data => [lang.code, countSheet(data)] as const)
+        .catch(() => null)
+    )).then(entries => {
+      if (!active) return;
+      setCounts(current => {
+        const next = { ...current };
+        for (const entry of entries) if (entry) next[entry[0]] = entry[1];
+        return next;
+      });
+    });
+    return () => { active = false; };
+  }, [surveyEndpoint, target]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -78,6 +126,26 @@ function Workspace({ id }: { id: string }) {
     setSaved(true);
   }
 
+  function toggleRequired(code: Locale, checked: boolean) {
+    if (!survey) return;
+    const next = languages
+      .map(lang => lang.code)
+      .filter(item => (item === code ? checked : required.includes(item)));
+    void perform(async () => {
+      const updated = await apiClient.patch<Survey>(surveyEndpoint, {
+        settings: { ...survey.settings, required_languages: next },
+      });
+      setSurvey(updated);
+      setRequired(requiredFrom(updated));
+    });
+  }
+
+  const countFor = (code: Locale): string => {
+    if (code === target && sheet) return `${completed}/${rows.length}`;
+    const count = counts[code];
+    return count ? `${count.done}/${count.total}` : "…";
+  };
+
   return <main dir={direction} className="min-h-screen bg-[#faf7f1] text-[#432839] p-4 md:p-8">
     <div className="max-w-5xl mx-auto">
       <Link href={"/surveys/"+id+"/edit"} onClick={event => { if (!discard()) event.preventDefault(); }}
@@ -95,6 +163,23 @@ function Workspace({ id }: { id: string }) {
           <span role="status">{busy ? t("loading") : dirty ? t("pending") : saved ? t("saved") : ""}</span>
           {error && <p role="alert" className="w-full text-red-800">{t(error)}</p>}
         </div>
+        <div className="flex flex-wrap gap-4 items-center py-3 text-sm">
+          <span className="font-semibold">{t("completeness")}:</span>
+          {languages.map(lang => <span key={lang.code}>
+            {lang.label} <span dir="ltr">{countFor(lang.code)}</span>
+          </span>)}
+        </div>
+        <fieldset className="mb-3 rounded-xl border bg-white p-4 text-sm">
+          <legend className="px-2 font-semibold">{t("requiredLanguages")}</legend>
+          <div className="flex flex-wrap gap-4">
+            {languages.map(lang => <label key={lang.code} className="inline-flex items-center gap-2">
+              <input type="checkbox" checked={required.includes(lang.code)} disabled={!survey}
+                onChange={event => toggleRequired(lang.code, event.target.checked)}/>
+              {lang.label}
+            </label>)}
+          </div>
+          <p className="mt-2 text-[#775782]">{t("requiredHint")}</p>
+        </fieldset>
         {sheet && <>
           <div className="flex flex-wrap gap-3 my-4 items-center">
             <button type="button" className="border rounded-xl bg-white px-4 py-2 hover:bg-purple-50"
@@ -112,6 +197,22 @@ function Workspace({ id }: { id: string }) {
             <label className="ms-auto"><input type="checkbox" checked={missing} onChange={e=>setMissing(e.target.checked)}/> {t("missing")}</label>
           </div>
           <p className="mb-4 text-sm leading-7">{t("guide")} {t("fallback")}</p>
+          <div className="mb-4 rounded-xl border bg-white p-4 text-sm leading-7" aria-live="polite">
+            <strong>{t("publishCheck")}:</strong>{" "}
+            {required.length === 0
+              ? t("publishNoRequired")
+              : targetRequired
+                ? missingRows.length === 0
+                  ? t("publishReady", { locale: target })
+                  : t("publishMissing", { missing: missingRows.length, locale: target })
+                : t("publishOptional", { locale: target })}
+            {targetRequired && missingRows.length > 0 && <ul className="mt-2 list-disc ps-6">
+              {missingRows.slice(0, 10).map(row => <li key={row.key}>
+                {t(row.kind === "title" ? "titleField" : row.kind)}: <bdi>{row.original}</bdi>
+              </li>)}
+              {missingRows.length > 10 && <li>{t("publishMore", { more: missingRows.length - 10 })}</li>}
+            </ul>}
+          </div>
           <div className="divide-y rounded-xl border bg-white">
             {sheet.rows.map(row => missing && row.value ? null : <label key={row.key}
               className="grid gap-3 md:grid-cols-2 items-center p-4 focus-within:bg-purple-50">

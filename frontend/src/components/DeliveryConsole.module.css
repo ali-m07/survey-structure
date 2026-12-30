@@ -1,0 +1,36 @@
+.console {display:grid;gap:12px;border:1px solid #e4dbe3;border-radius:16px;padding:16px;background:#fbf9fc;min-width:0}
+.header {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.header h3 {font-size:1.05rem;font-weight:700}
+.controls {display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.controls label {display:grid;gap:4px;font-size:.9rem}
+.controls select {border:1px solid #cabbd0;border-radius:10px;padding:8px 10px;background:white;min-height:40px}
+.console button {border:1px solid #cabbd0;border-radius:10px;padding:8px 14px;background:white;min-height:40px;cursor:pointer}
+.console button:disabled {opacity:.55;cursor:not-allowed}
+.console button.action {background:#582f69;border-color:#582f69;color:white}
+.list {list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.item {display:grid;gap:8px;border:1px solid #e7dfe9;border-radius:12px;padding:12px;background:white;min-width:0}
+.top {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.badge {padding:3px 10px;border-radius:30px;font-size:.82rem;font-weight:600}
+.pending {color:#5d5061;background:#f0edf0}
+.sending {color:#1f4e79;background:#e3effa}
+.delivered {color:#0a654e;background:#def6eb}
+.failed {color:#89520d;background:#fff3dd}
+.dead {color:#963741;background:#fbe6e8}
+.event {font-family:ui-monospace,monospace;font-size:.86rem;background:#f4eef6;padding:2px 8px;border-radius:6px}
+.meta {font-size:.84rem;color:#61516b}
+.details {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
+.details div {display:grid;gap:2px}
+.details dt {font-size:.78rem;color:#6d5d72}
+.details dd {margin:0;font-size:.88rem}
+.error {font-size:.86rem;color:#963741;background:#fdf3f4;border-radius:8px;padding:8px 10px;overflow-wrap:anywhere;margin:0}
+.empty {color:#61516b}
+.ok {color:#165e4c;background:#eff8f5;border-radius:10px;padding:10px 12px}
+.bad {color:#963741}
+.pager {display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;font-size:.9rem}
+@container(max-width:720px) {
+  .details {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px) {
+  .details {grid-template-columns:minmax(0,1fr)}
+  .controls,.pager button {flex:1 1 auto}
+}

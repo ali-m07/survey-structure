@@ -72,7 +72,7 @@
 }
 .fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 130px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 16px;
   margin: 16px 0 20px;
 }
@@ -216,7 +216,7 @@
     border-radius: 17px;
   }
   .fields {
-    grid-template-columns: 1fr 95px;
+    grid-template-columns: 1fr;
     gap: 10px;
   }
   .heading h2 {
@@ -248,4 +248,51 @@
 }
 .body {
   padding-top: 20px;
+}
+.typeField {
+  border: 1px solid #e5dacf;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  background: #fffcf7;
+}
+.typeField legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0 4px;
+}
+.typeHint {
+  font-size: 0.78rem;
+  color: #82737b;
+  margin: 0 0 10px;
+  line-height: 1.6;
+}
+.typeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.typeGroup > span {
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #805e79;
+}
+.typeOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.typeOption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.typeOption input {
+  accent-color: #633e65;
+  width: 16px;
+  height: 16px;
 }

@@ -2,12 +2,25 @@ export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8003"
 ).replace(/\/$/, "");
 export const SURVEY_API = "/api/v1/survey";
+export class ApiError extends Error {
+  status: number;
+  data: unknown;
+  constructor(message: string, status: number, data: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.data = data;
+    Object.setPrototypeOf(this, ApiError.prototype);
+  }
+}
+export type RequestHeaders = Record<string, string>;
 class APIClient {
   async request<T>(
     endpoint: string,
     method = "GET",
     data?: unknown,
     publicRequest = false,
+    headers?: RequestHeaders,
   ): Promise<T> {
     const token =
       typeof window !== "undefined" ? localStorage.getItem("token") : null;
@@ -20,6 +33,7 @@ class APIClient {
         ...(!multipart && { "Content-Type": "application/json" }),
         ...(!publicRequest && token ? { Authorization: `Token ${token}` } : {}),
         ...(!publicRequest && tenant ? { "X-Tenant-ID": tenant } : {}),
+        ...headers,
       },
       ...(data !== undefined ? { body: multipart ? data : JSON.stringify(data) } : {}),
     });
@@ -30,28 +44,30 @@ class APIClient {
       } catch {
         details = response.statusText;
       }
-      throw new Error(
+      throw new ApiError(
         typeof details === "string" ? details : JSON.stringify(details),
+        response.status,
+        details,
       );
     }
     if (response.status === 204) return undefined as T;
     if (response.headers.get("content-type")?.includes("text/csv")) return await response.blob() as T;
     return response.json();
   }
-  get<T>(url: string) {
-    return this.request<T>(url);
+  get<T>(url: string, headers?: RequestHeaders) {
+    return this.request<T>(url, "GET", undefined, false, headers);
   }
-  post<T>(url: string, data: unknown) {
-    return this.request<T>(url, "POST", data);
+  post<T>(url: string, data: unknown, headers?: RequestHeaders) {
+    return this.request<T>(url, "POST", data, false, headers);
   }
-  put<T>(url: string, data: unknown) {
-    return this.request<T>(url, "PUT", data);
+  put<T>(url: string, data: unknown, headers?: RequestHeaders) {
+    return this.request<T>(url, "PUT", data, false, headers);
   }
-  patch<T>(url: string, data: unknown) {
-    return this.request<T>(url, "PATCH", data);
+  patch<T>(url: string, data: unknown, headers?: RequestHeaders) {
+    return this.request<T>(url, "PATCH", data, false, headers);
   }
-  delete<T>(url: string) {
-    return this.request<T>(url, "DELETE");
+  delete<T>(url: string, headers?: RequestHeaders) {
+    return this.request<T>(url, "DELETE", undefined, false, headers);
   }
   async download(url: string, filename: string) {
     const response = await fetch(`${API_BASE_URL}${url}`, {

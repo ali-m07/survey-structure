@@ -1,0 +1,133 @@
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #e5dacf;
+  border-radius: 14px;
+  background: #fffcf7;
+  color: #382638;
+  font-size: 0.88rem;
+}
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.heading {
+  margin: 0;
+  font-size: 1rem;
+  color: #633e65;
+}
+.count {
+  font-size: 0.78rem;
+  color: #755e74;
+}
+.status,
+.empty {
+  margin: 0;
+  color: #755e74;
+  line-height: 1.8;
+  font-size: 0.84rem;
+}
+.alert {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fae8e4;
+  color: #9b3e36;
+  font-size: 0.84rem;
+  line-height: 1.8;
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.item {
+  border: 1px solid #e9dfea;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #faf5eb;
+}
+.itemHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #755e74;
+}
+.action {
+  color: #382638;
+  font-size: 0.86rem;
+}
+.user {
+  color: #633e65;
+  font-weight: 600;
+}
+.time {
+  margin-inline-start: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #82737b;
+  font-size: 0.75rem;
+}
+.absolute {
+  color: #947c91;
+}
+.detail {
+  margin: 6px 0 0;
+  font-size: 0.76rem;
+  color: #755e74;
+  overflow-wrap: anywhere;
+}
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.pageInfo {
+  font-size: 0.78rem;
+  color: #755e74;
+}
+.button {
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border-radius: 10px;
+  padding: 7px 12px;
+  min-height: 36px;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid #d2c3cd;
+  color: #633e65;
+}
+.button:hover {
+  background: #f1e4f2;
+}
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.button:focus-visible {
+  outline: 3px solid #a37ca4;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .timeline {
+    padding: 10px;
+  }
+  .time {
+    margin-inline-start: 0;
+  }
+}

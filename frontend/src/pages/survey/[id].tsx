@@ -15,6 +15,17 @@ export default function PublicSurvey() {
   const [error, setError] = useState("");
   const token =
     typeof router.query.token === "string" ? router.query.token : undefined;
+  const resumeResponseId =
+    typeof router.query.resume === "string" ? router.query.resume : undefined;
+  const resumeToken =
+    typeof router.query.resume_token === "string" ? router.query.resume_token : undefined;
+  const resume = useMemo(
+    () =>
+      resumeResponseId && resumeToken
+        ? { responseId: resumeResponseId, token: resumeToken }
+        : undefined,
+    [resumeResponseId, resumeToken],
+  );
   const localizedSurvey = useMemo(
     () => survey && surveyForLocale(survey, locale),
     [survey, locale],
@@ -53,6 +64,13 @@ export default function PublicSurvey() {
       document.removeEventListener("visibilitychange", record);
     };
   }, [router.isReady, router.query.id, token]);
+  const stripResume = () => {
+    if (!resume || !router.isReady) return;
+    const query = { ...router.query };
+    delete query.resume;
+    delete query.resume_token;
+    void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+  };
   return (
     <main dir={direction} className="min-h-screen bg-blue-50 p-4 md:p-8">
       <div className="max-w-3xl mx-auto">
@@ -61,9 +79,12 @@ export default function PublicSurvey() {
         </div>
         {localizedSurvey ? (
           <SurveyRunner
-            key={`${localizedSurvey.id}:${token || ""}`}
+            key={`${localizedSurvey.id}:${token || ""}:${resume?.responseId || ""}`}
             survey={localizedSurvey}
             token={token}
+            invitationToken={token}
+            resume={resume}
+            onResumed={stripResume}
           />
         ) : (
           <p dir={direction} role="status" className="bg-white p-6 rounded">

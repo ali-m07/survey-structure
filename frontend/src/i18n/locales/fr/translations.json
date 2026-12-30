@@ -19,5 +19,14 @@
   "question_html": "HTML de la question",
   "secondary_text": "Deuxième ligne commune à toutes les langues",
   "missing": "Afficher les traductions manquantes",
-  "loading": "Chargement…"
+  "loading": "Chargement…",
+  "completeness": "Complétude",
+  "requiredLanguages": "Langues obligatoires avant publication",
+  "requiredHint": "Les langues sélectionnées doivent être traduites avant la publication du questionnaire.",
+  "publishCheck": "Vérification avant publication",
+  "publishNoRequired": "Aucune langue n’est obligatoire avant la publication.",
+  "publishReady": "Tous les champs obligatoires sont traduits pour {{locale}}.",
+  "publishMissing": "{{missing}} champs manquent pour {{locale}}.",
+  "publishOptional": "{{locale}} n’est pas obligatoire avant la publication.",
+  "publishMore": "et {{more}} de plus"
 }

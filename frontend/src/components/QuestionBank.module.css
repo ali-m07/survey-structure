@@ -1,0 +1,134 @@
+.bank {
+  border: 1px solid #ded1dc;
+  border-radius: 14px;
+  padding: 20px;
+  background: #fffdf8;
+  margin-top: 16px;
+}
+.bank summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 40px;
+}
+.bank p {
+  color: #67576b;
+  line-height: 1.7;
+}
+.bank button {
+  background: #633a69;
+  color: #fff;
+  border: 1px solid #633a69;
+  border-radius: 8px;
+  padding: 10px 16px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.bank button.secondary {
+  background: #fff;
+  color: #633a69;
+}
+.bank button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-block: 8px;
+}
+.filters input[type="search"],
+.filters select {
+  border: 1px solid #cbbecb;
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-height: 40px;
+  background: #fff;
+  font-weight: 400;
+}
+.filters input[type="search"] {
+  flex: 1 1 200px;
+}
+.error {
+  color: #9c2a2a;
+  background: #fdf1f1;
+  border: 1px solid #e3bcbc;
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.notice {
+  color: #2f5d3a;
+  background: #eef8f0;
+  border: 1px solid #bfe0c6;
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.item {
+  border: 1px solid #e3d6e5;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.itemHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.badge {
+  background: #f1edf2;
+  color: #633a69;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.meta {
+  color: #67576b;
+  font-size: 13px;
+  margin: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.preview {
+  border-top: 1px dashed #e3d6e5;
+  padding-top: 10px;
+  margin-top: 4px;
+}
+.previewList {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.previewText {
+  font-weight: 600;
+}
+.previewMeta {
+  display: block;
+  color: #67576b;
+  font-size: 12px;
+}
+.previewOptions {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+  color: #4b3d4e;
+  font-size: 13px;
+}

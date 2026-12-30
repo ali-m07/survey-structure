@@ -19,5 +19,14 @@
   "question_html": "کد HTML سؤال",
   "secondary_text": "سطر دوم مشترک بین همه زبان‌ها",
   "missing": "فقط موارد بدون ترجمه",
-  "loading": "در حال دریافت…"
+  "loading": "در حال دریافت…",
+  "completeness": "میزان تکمیل",
+  "requiredLanguages": "زبان‌های الزامی پیش از انتشار",
+  "requiredHint": "زبان‌های انتخاب‌شده باید پیش از انتشار پرسشنامه ترجمه شده باشند.",
+  "publishCheck": "بررسی انتشار",
+  "publishNoRequired": "هیچ زبانی پیش از انتشار الزامی نیست.",
+  "publishReady": "همه فیلدهای الزامی برای {{locale}} ترجمه شده‌اند.",
+  "publishMissing": "{{missing}} فیلد برای {{locale}} ترجمه نشده است.",
+  "publishOptional": "{{locale}} پیش از انتشار الزامی نیست.",
+  "publishMore": "و {{more}} مورد دیگر"
 }

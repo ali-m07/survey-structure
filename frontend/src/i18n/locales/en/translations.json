@@ -19,5 +19,14 @@
   "question_html": "Question HTML",
   "secondary_text": "Second line · all languages",
   "missing": "Show missing only",
-  "loading": "Loading…"
+  "loading": "Loading…",
+  "completeness": "Completeness",
+  "requiredLanguages": "Required languages before publishing",
+  "requiredHint": "Selected languages must be translated before the survey can be published.",
+  "publishCheck": "Publish check",
+  "publishNoRequired": "No languages are required before publishing.",
+  "publishReady": "All required fields are translated for {{locale}}.",
+  "publishMissing": "{{missing}} fields are missing for {{locale}}.",
+  "publishOptional": "{{locale}} is not required before publishing.",
+  "publishMore": "and {{more}} more"
 }

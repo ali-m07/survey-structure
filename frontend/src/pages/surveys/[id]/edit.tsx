@@ -1,26 +1,61 @@
 import LogicConditions from "../../../components/LogicConditions";
 import FlowInspector from "../../../components/FlowInspector";
 import BulkQuestionImporter from "../../../components/BulkQuestionImporter";
+import QuestionBank from "../../../components/QuestionBank";
+import MetricSetting from "../../../components/MetricSetting";
+import QuestionComments from "../../../components/QuestionComments";
+import RichQuestionEditor from "../../../components/RichQuestionEditor";
+import { saveQuestionToBank } from "../../../lib/questionBank";
 import { parseOptions } from "../../../lib/questionImport";
 import QuestionAnswerPreview from "../../../components/QuestionAnswerPreview";
 import GoalSurveyComposer from "../../../components/GoalSurveyComposer";
+import ThemeStudio from "../../../components/ThemeStudio";
 import Head from "next/head";
 import LanguageSwitcher from "../../../components/LanguageSwitcher";
 import styles from "../../../styles/Builder.module.css";
 import { useLocale } from "../../../i18n/LocaleProvider";
 import { useTranslation } from "react-i18next";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import {
+  ReactNode,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/router";
 import Link from "next/link";
-import { apiClient, SURVEY_API } from "../../../services/api";
-import { Survey, Question, QUESTION_TYPES, QUESTION_GROUPS, QUESTION_CAPABILITIES, COMMON_QUESTION_TYPES } from "../../../types/survey";
+import { ApiError, apiClient, SURVEY_API } from "../../../services/api";
+import { Survey, SurveyRevision, Section, Question, QUESTION_TYPES, QUESTION_GROUPS, QUESTION_CAPABILITIES, COMMON_QUESTION_TYPES } from "../../../types/survey";
 import { AutoField } from "../../../components/AutoField";
 import { SurveyRunner } from "../../../components/SurveyRunner";
 import { registerSave, savePendingFields } from "../../../services/autosave";
+import {
+  OrderSnapshot,
+  reconcileSnapshot,
+  sameOrder,
+  snapshotSurvey,
+  useBuilderHistory,
+} from "../../../hooks/useBuilderHistory";
+type RevisionConflict = {
+  expected: number;
+  current: number;
+  published_revision: number | null;
+};
+type DragPayload =
+  | { kind: "section"; sectionId: number }
+  | { kind: "question"; sectionId: number; questionId: number };
+type DropTarget = {
+  kind: "section" | "question";
+  id: number;
+  sectionId: number;
+  position: "before" | "after";
+};
 export default function Builder() {
   const { t } = useTranslation("survey");
   const { t: translate } = useTranslation("translations");
   const { t: extra } = useTranslation("builderExtras");
+  const { t: appT } = useTranslation("app");
   const { direction, locale } = useLocale();
   const router = useRouter();
   const { query } = router;
@@ -33,9 +68,46 @@ export default function Builder() {
   const [preview, setPreview] = useState(false);
   const [selectedSection, setSelectedSection] = useState<number>();
   const [selectedQuestion, setSelectedQuestion] = useState<number>();
-  const lastScrolledQuestion = useRef<number>();
+  const history = useBuilderHistory();
+  const revisionRef = useRef<number | undefined>(undefined);
+  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const undoRef = useRef<() => void>(() => {});
+  const redoRef = useRef<() => void>(() => {});
+  const dragRef = useRef<DragPayload | null>(null);
+  const [conflict, setConflict] = useState<RevisionConflict | null>(null);
+  const [reloadEpoch, setReloadEpoch] = useState(0);
+  const [revisions, setRevisions] = useState<SurveyRevision[]>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+  const [revisionsError, setRevisionsError] = useState("");
+  const [restoring, setRestoring] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const [dragging, setDragging] = useState<DragPayload | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const handleConflict = (e: unknown): boolean => {
+    if (!(e instanceof ApiError) || e.status !== 409) return false;
+    const data = e.data as Record<string, unknown> | null;
+    if (!data || typeof data !== "object" || data.code !== "revision_conflict")
+      return false;
+    setConflict({
+      expected:
+        typeof data.expected === "number"
+          ? data.expected
+          : revisionRef.current ?? 0,
+      current:
+        typeof data.current === "number"
+          ? data.current
+          : revisionRef.current ?? 0,
+      published_revision:
+        typeof data.published_revision === "number"
+          ? data.published_revision
+          : null,
+    });
+    setSaved(false);
+    history.clear();
+    return true;
+  };
   const load = async () => {
-    if (!id) return;
+    if (!id) return false;
     try {
       const current = await apiClient.get<Survey>(`${SURVEY_API}/surveys/${id}/`);
       if (!current.can_edit) {
@@ -43,7 +115,9 @@ export default function Builder() {
         await router.replace(`/surveys/${id}?view=report`);
         return false;
       }
+      revisionRef.current = current.revision;
       setSurvey(current);
+      setSaved(true);
       setError("");
       return true;
     } catch (e) {
@@ -55,18 +129,44 @@ export default function Builder() {
     load();
   }, [id]);
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undoRef.current();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redoRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+  const scrollRequest = useRef(0);
+  const lastScrolledQuestion = useRef<number>();
+  useEffect(() => {
     if (
       !selectedQuestion ||
       selectedQuestion === lastScrolledQuestion.current ||
+      (!scrollRequest.current &&
+        !window.matchMedia("(max-width: 650px)").matches) ||
       !survey?.sections.some((section) =>
         section.questions.some((question) => question.id === selectedQuestion),
-      ) ||
-      !window.matchMedia("(max-width: 650px)").matches
+      )
     )
       return;
     const frame = requestAnimationFrame(() => {
       const editor = document.getElementById(`question-${selectedQuestion}`);
       if (!editor) return;
+      scrollRequest.current = 0;
       lastScrolledQuestion.current = selectedQuestion;
       editor.scrollIntoView({
         block: "start",
@@ -77,8 +177,78 @@ export default function Builder() {
     });
     return () => cancelAnimationFrame(frame);
   }, [selectedQuestion, survey]);
-  const action = async (fn: () => Promise<unknown>, confirmSave = false) => {
-    if (busy) return;
+  const navigateToQuestion = (sectionId: number, questionId: number) => {
+    scrollRequest.current += 1;
+    lastScrolledQuestion.current = undefined;
+    setSelectedSection(sectionId);
+    setSelectedQuestion(questionId);
+  };
+  const enqueue = <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = queueRef.current.catch(() => {}).then(task);
+    queueRef.current = run.catch(() => {});
+    return run;
+  };
+  const refreshRevision = async () => {
+    if (!id) return;
+    try {
+      const latest = await apiClient.get<Survey>(`${SURVEY_API}/surveys/${id}/`);
+      revisionRef.current = latest.revision;
+      setSurvey((current) =>
+        current
+          ? {
+              ...current,
+              revision: latest.revision,
+              published_revision: latest.published_revision,
+            }
+          : current,
+      );
+    } catch {
+      // Keep the previous token; a stale write surfaces as a conflict.
+    }
+  };
+  const mutate = <T,>(
+    request: (headers: Record<string, string>) => Promise<T>,
+  ): Promise<T> =>
+    enqueue(async () => {
+      const revision = revisionRef.current;
+      const headers: Record<string, string> =
+        typeof revision === "number" ? { "If-Match": `"${revision}"` } : {};
+      try {
+        const result = await request(headers);
+        const response = result as unknown as Partial<Survey> | null;
+        if (
+          response &&
+          typeof response === "object" &&
+          typeof response.revision === "number"
+        ) {
+          const nextRevision = response.revision;
+          revisionRef.current = nextRevision;
+          setSurvey((current) =>
+            current
+              ? {
+                  ...current,
+                  revision: nextRevision,
+                  published_revision:
+                    response.published_revision !== undefined
+                      ? response.published_revision
+                      : current.published_revision,
+                }
+              : current,
+          );
+        } else {
+          await refreshRevision();
+        }
+        return result;
+      } catch (e) {
+        handleConflict(e);
+        throw e;
+      }
+    });
+  const action = async (
+    fn: () => Promise<unknown>,
+    confirmSave = false,
+  ): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     setSaved(false);
     setError("");
@@ -86,15 +256,20 @@ export default function Builder() {
       await savePendingFields();
       await fn();
       const loaded = await load();
-      if (confirmSave && loaded) setSaved(true);
+      if (loaded) setSaved(true);
+      else if (confirmSave) setSaved(false);
+      return loaded;
     } catch (e) {
-      setError(String(e));
+      if (!handleConflict(e)) setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
   };
   const patch = async (kind: string, key: number, data: unknown) => {
-    await apiClient.patch(`${SURVEY_API}/${kind}/${key}/`, data);
+    await mutate((headers) =>
+      apiClient.patch(`${SURVEY_API}/${kind}/${key}/`, data, headers),
+    );
   };
   if (!survey)
     return (
@@ -105,6 +280,99 @@ export default function Builder() {
   const matches = (question: Question) =>
     question.question_text.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale));
   const locked = survey.status !== "draft";
+  const canEdit = survey.can_edit === true;
+  const totalQuestions = survey.sections.reduce(
+    (total, section) => total + section.questions.length,
+    0,
+  );
+  const matchCount = survey.sections.reduce(
+    (total, section) => total + section.questions.filter(matches).length,
+    0,
+  );
+  const statusText = conflict
+    ? t("conflict.status")
+    : busy
+      ? t("saving")
+      : saved
+        ? t("saved")
+        : t("unsaved");
+  const formatDate = (value: string) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(date);
+    } catch {
+      return date.toLocaleString();
+    }
+  };
+  const loadRevisions = async () => {
+    try {
+      setRevisionsLoading(true);
+      setRevisionsError("");
+      const list = await apiClient.get<SurveyRevision[]>(
+        `${SURVEY_API}/surveys/${survey.id}/revisions/`,
+      );
+      setRevisions(Array.isArray(list) ? list : []);
+    } catch (e) {
+      setRevisionsError(String(e));
+    } finally {
+      setRevisionsLoading(false);
+    }
+  };
+  const restoreRevision = async (number: number) => {
+    if (busy) return;
+    setBusy(true);
+    setSaved(false);
+    setError("");
+    setRestoring(number);
+    try {
+      await savePendingFields();
+      const draft = await apiClient.post<Survey>(
+        `${SURVEY_API}/surveys/${survey.id}/revisions/${number}/restore/`,
+        {},
+      );
+      await router.push(`/surveys/${draft.id}/edit`);
+    } catch (e) {
+      if (!handleConflict(e)) setError(String(e));
+    } finally {
+      setRestoring(null);
+      setBusy(false);
+    }
+  };
+  const reloadLatest = async () => {
+    setConflict(null);
+    setError("");
+    setSaved(false);
+    history.clear();
+    setBusy(true);
+    try {
+      const loaded = await load();
+      if (loaded) setReloadEpoch((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const keepEditing = () => {
+    const next = conflict;
+    if (next) {
+      revisionRef.current = next.current;
+      setSurvey((current) =>
+        current
+          ? {
+              ...current,
+              revision: next.current,
+              published_revision:
+                next.published_revision ?? current.published_revision,
+            }
+          : current,
+      );
+    }
+    setConflict(null);
+    void refreshRevision();
+  };
   const questionUpdate = async (q: Question, data: Partial<Question>) => {
     await patch("questions", q.id, data);
     setSurvey((current) =>
@@ -121,28 +389,342 @@ export default function Builder() {
         : current,
     );
   };
-  const reorder = async (
-    kind: string,
-    items: { id: number; order: number }[],
-    index: number,
+  const applyOrder = async (next: OrderSnapshot) => {
+    const result = await mutate((headers) =>
+      apiClient.post<Survey>(
+        `${SURVEY_API}/surveys/${survey.id}/reorder/`,
+        { sections: next.sections, questions: next.questions },
+        headers,
+      ),
+    );
+    if (result && Array.isArray(result.sections)) {
+      revisionRef.current = result.revision;
+      setSurvey(result);
+    } else {
+      await load();
+    }
+  };
+  const focusOutline = (elementId: string) => {
+    if (typeof window === "undefined") return;
+    window.setTimeout(() => {
+      document.getElementById(elementId)?.focus();
+    }, 0);
+  };
+  const changeOrder = async (next: OrderSnapshot, message: string) => {
+    const before = snapshotSurvey(survey);
+    if (sameOrder(before, next)) return false;
+    const ok = await action(() => applyOrder(next));
+    if (ok) {
+      history.record(before);
+      if (selectedQuestion) {
+        lastScrolledQuestion.current = undefined;
+        scrollRequest.current += 1;
+      }
+      setAnnouncement(message);
+    }
+    return ok;
+  };
+  const moveSection = (sectionId: number, delta: number) => {
+    const next = snapshotSurvey(survey);
+    const index = next.sections.indexOf(sectionId);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= next.sections.length)
+      return Promise.resolve(false);
+    [next.sections[index], next.sections[target]] = [
+      next.sections[target],
+      next.sections[index],
+    ];
+    return changeOrder(
+      next,
+      delta < 0 ? t("studio.movedUp") : t("studio.movedDown"),
+    ).then((ok) => {
+      if (ok) focusOutline(`outline-section-${sectionId}`);
+      return ok;
+    });
+  };
+  const moveQuestion = (
+    sectionId: number,
+    questionId: number,
     delta: number,
+    focusId?: string,
   ) => {
-    const next = [...items];
-    [next[index], next[index + delta]] = [next[index + delta], next[index]];
-    for (let i = 0; i < next.length; i++)
-      await patch(kind, next[i].id, { order: i });
+    const next = snapshotSurvey(survey);
+    const list = next.questions[String(sectionId)];
+    if (!list) return Promise.resolve(false);
+    const index = list.indexOf(questionId);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= list.length)
+      return Promise.resolve(false);
+    [list[index], list[target]] = [list[target], list[index]];
+    return changeOrder(
+      next,
+      delta < 0 ? t("studio.movedUp") : t("studio.movedDown"),
+    ).then((ok) => {
+      if (ok && focusId) focusOutline(focusId);
+      return ok;
+    });
+  };
+  const moveQuestionToSection = (
+    fromSectionId: number,
+    questionId: number,
+    toSectionId: number,
+    focusId?: string,
+  ) => {
+    if (fromSectionId === toSectionId) return Promise.resolve(false);
+    const next = snapshotSurvey(survey);
+    const source = next.questions[String(fromSectionId)];
+    const target = next.questions[String(toSectionId)];
+    if (!source || !target) return Promise.resolve(false);
+    const index = source.indexOf(questionId);
+    if (index < 0) return Promise.resolve(false);
+    source.splice(index, 1);
+    target.push(questionId);
+    const sectionTitle =
+      survey.sections.find((section) => section.id === toSectionId)?.title ||
+      t("newSection");
+    if (selectedQuestion === questionId) setSelectedSection(toSectionId);
+    return changeOrder(
+      next,
+      t("studio.movedToSection", { section: sectionTitle }),
+    ).then((ok) => {
+      if (ok && focusId) focusOutline(focusId);
+      return ok;
+    });
+  };
+  const undo = async () => {
+    if (busy || !history.canUndo) return;
+    const target = history.peekUndo();
+    if (!target) return;
+    const current = snapshotSurvey(survey);
+    const ok = await action(() =>
+      applyOrder(reconcileSnapshot(survey, target)),
+    );
+    if (ok) {
+      history.commitUndo(current);
+      setAnnouncement(t("studio.undoDone"));
+    }
+  };
+  const redo = async () => {
+    if (busy || !history.canRedo) return;
+    const target = history.peekRedo();
+    if (!target) return;
+    const current = snapshotSurvey(survey);
+    const ok = await action(() =>
+      applyOrder(reconcileSnapshot(survey, target)),
+    );
+    if (ok) {
+      history.commitRedo(current);
+      setAnnouncement(t("studio.redoDone"));
+    }
+  };
+  undoRef.current = () => {
+    void undo();
+  };
+  redoRef.current = () => {
+    void redo();
+  };
+  const handleSectionKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    sectionId: number,
+  ) => {
+    if (!event.altKey) return;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      void moveSection(sectionId, event.key === "ArrowUp" ? -1 : 1);
+    }
+  };
+  const handleQuestionKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    sectionId: number,
+    questionId: number,
+  ) => {
+    if (!event.altKey) return;
+    const focusId = `outline-question-${questionId}`;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      void moveQuestion(
+        sectionId,
+        questionId,
+        event.key === "ArrowUp" ? -1 : 1,
+        focusId,
+      );
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const sectionIndex = survey.sections.findIndex(
+        (section) => section.id === sectionId,
+      );
+      const target =
+        survey.sections[sectionIndex + (event.key === "ArrowLeft" ? -1 : 1)];
+      if (!target) return;
+      void moveQuestionToSection(sectionId, questionId, target.id, focusId);
+    }
+  };
+  const startDrag = (event: DragEvent<HTMLElement>, payload: DragPayload) => {
+    if (busy || locked) return;
+    dragRef.current = payload;
+    setDragging(payload);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      try {
+        event.dataTransfer.setData("text/plain", JSON.stringify(payload));
+      } catch {
+        // Some browsers ignore custom drag data.
+      }
+    }
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(null);
+    setDropTarget(null);
+  };
+  const clearDropTarget = (event: DragEvent<HTMLElement>) => {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !event.currentTarget.contains(related))
+      setDropTarget(null);
+  };
+  const handleDragOver = (
+    event: DragEvent<HTMLElement>,
+    target: Omit<DropTarget, "position">,
+  ) => {
+    const payload = dragRef.current;
+    if (!payload) return;
+    if (payload.kind === "section" && target.kind !== "section") return;
+    if (payload.kind === "section" && payload.sectionId === target.id) return;
+    if (
+      payload.kind === "question" &&
+      target.kind === "question" &&
+      payload.questionId === target.id
+    )
+      return;
+    if (
+      payload.kind === "question" &&
+      target.kind === "section" &&
+      payload.sectionId === target.id
+    )
+      return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position =
+      event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    setDropTarget((previous) =>
+      previous &&
+      previous.kind === target.kind &&
+      previous.id === target.id &&
+      previous.sectionId === target.sectionId &&
+      previous.position === position
+        ? previous
+        : { ...target, position },
+    );
+  };
+  const handleDrop = (
+    event: DragEvent<HTMLElement>,
+    target: Omit<DropTarget, "position">,
+  ) => {
+    event.preventDefault();
+    const payload = dragRef.current;
+    const drop = dropTarget;
+    endDrag();
+    if (!payload) return;
+    const position: "before" | "after" =
+      drop && drop.kind === target.kind && drop.id === target.id
+        ? drop.position
+        : "after";
+    if (payload.kind === "section" && target.kind === "section") {
+      if (payload.sectionId === target.id) return;
+      const next = snapshotSurvey(survey);
+      const fromIndex = next.sections.indexOf(payload.sectionId);
+      if (fromIndex < 0) return;
+      next.sections.splice(fromIndex, 1);
+      const targetIndex = next.sections.indexOf(target.id);
+      if (targetIndex < 0) return;
+      next.sections.splice(
+        position === "before" ? targetIndex : targetIndex + 1,
+        0,
+        payload.sectionId,
+      );
+      void changeOrder(next, t("studio.movedSection"));
+      return;
+    }
+    if (payload.kind === "question" && target.kind === "question") {
+      if (payload.questionId === target.id) return;
+      const next = snapshotSurvey(survey);
+      const source = next.questions[String(payload.sectionId)];
+      if (!source) return;
+      const fromIndex = source.indexOf(payload.questionId);
+      if (fromIndex < 0) return;
+      source.splice(fromIndex, 1);
+      const destination = next.questions[String(target.sectionId)];
+      if (!destination) return;
+      const targetIndex = destination.indexOf(target.id);
+      if (targetIndex < 0) return;
+      destination.splice(
+        position === "before" ? targetIndex : targetIndex + 1,
+        0,
+        payload.questionId,
+      );
+      if (selectedQuestion === payload.questionId)
+        setSelectedSection(target.sectionId);
+      void changeOrder(next, t("studio.movedQuestion"));
+      return;
+    }
+    if (payload.kind === "question" && target.kind === "section") {
+      const next = snapshotSurvey(survey);
+      const source = next.questions[String(payload.sectionId)];
+      const destination = next.questions[String(target.id)];
+      if (!source || !destination) return;
+      const fromIndex = source.indexOf(payload.questionId);
+      if (fromIndex < 0) return;
+      source.splice(fromIndex, 1);
+      destination.push(payload.questionId);
+      if (selectedQuestion === payload.questionId)
+        setSelectedSection(target.id);
+      const sectionTitle =
+        survey.sections.find((section) => section.id === target.id)?.title ||
+        t("newSection");
+      void changeOrder(
+        next,
+        t("studio.movedToSection", { section: sectionTitle }),
+      );
+    }
+  };
+  const highlightMatch = (text: string) => {
+    const needle = search.trim().toLocaleLowerCase(locale);
+    if (!needle) return text;
+    const haystack = text.toLocaleLowerCase(locale);
+    const nodes: ReactNode[] = [];
+    let start = 0;
+    let index = haystack.indexOf(needle);
+    let key = 0;
+    while (index !== -1) {
+      if (index > start) nodes.push(text.slice(start, index));
+      nodes.push(
+        <mark key={key++}>{text.slice(index, index + needle.length)}</mark>,
+      );
+      start = index + needle.length;
+      index = haystack.indexOf(needle, start);
+    }
+    if (!nodes.length) return text;
+    if (start < text.length) nodes.push(text.slice(start));
+    return nodes;
   };
   const copy = async (q: Question, section: number, order: number) =>
-    apiClient.post(`${SURVEY_API}/questions/`, {
-      section,
-      question_text: q.question_text,
-      question_html: q.question_html || "",
-      question_type: q.question_type,
-      is_required: q.is_required,
-      options: q.options,
-      validation_rules: q.validation_rules,
-      order,
-    });
+    mutate((headers) =>
+      apiClient.post(
+        `${SURVEY_API}/questions/`,
+        {
+          section,
+          question_text: q.question_text,
+          question_html: q.question_html || "",
+          question_type: q.question_type,
+          is_required: q.is_required,
+          options: q.options,
+          validation_rules: q.validation_rules,
+          order,
+        },
+        headers,
+      ),
+    );
   const activeSection =
     survey.sections.find((s) => s.id === selectedSection) || survey.sections[0];
   const activeQuestion =
@@ -152,24 +734,33 @@ export default function Builder() {
     action(async () => {
       let section = activeSection;
       if (!section) {
-        section = await apiClient.post(`${SURVEY_API}/sections/`, {
-          survey: survey.id,
-          title: t("newSection"),
-          description: "",
-          order: 0,
-        });
+        section = await mutate((headers) =>
+          apiClient.post<Section>(
+            `${SURVEY_API}/sections/`,
+            {
+              survey: survey.id,
+              title: t("newSection"),
+              description: "",
+              order: 0,
+            },
+            headers,
+          ),
+        );
       }
       const defaults = questionDefaults(type, t);
-      const question = await apiClient.post<Question>(
-        `${SURVEY_API}/questions/`,
-        {
-          section: section!.id,
-          question_text: t("newQuestion"),
-          question_type: type,
-          is_required: false,
-          order: section!.questions?.length || 0,
-          ...defaults,
-        },
+      const question = await mutate((headers) =>
+        apiClient.post<Question>(
+          `${SURVEY_API}/questions/`,
+          {
+            section: section!.id,
+            question_text: t("newQuestion"),
+            question_type: type,
+            is_required: false,
+            order: section!.questions?.length || 0,
+            ...defaults,
+          },
+          headers,
+        ),
       );
       setSelectedSection(section!.id);
       setSelectedQuestion(question.id);
@@ -226,12 +817,26 @@ export default function Builder() {
             {t("saveAll")}
           </button>
           <LanguageSwitcher />
-          <span role="status">{busy ? t("loading") : saved ? t("saved") : ""}</span>
+          <span
+            role="status"
+            className={conflict ? styles.statusConflict : undefined}
+          >
+            {statusText}
+          </span>
         </nav>
         <header className={styles.heading}>
           <div>
             <h1>{survey.title || t("builder")}</h1>
-
+            <p className={styles.revisionLine}>
+              {t("revision.draft", { revision: survey.revision })}
+              {" · "}
+              {survey.published_revision !== null &&
+              survey.published_revision !== undefined
+                ? t("revision.published", {
+                    revision: survey.published_revision,
+                  })
+                : t("revision.unpublished")}
+            </p>
           </div>
           <span>
             {t("studio.questionCount", {
@@ -239,6 +844,38 @@ export default function Builder() {
             })}
           </span>
         </header>
+        {conflict && (
+          <div role="alert" className={styles.conflict}>
+            <div>
+              <p className={styles.conflictTitle}>{t("conflict.title")}</p>
+              <p>
+                {t("conflict.detail", {
+                  expected: conflict.expected,
+                  current: conflict.current,
+                })}
+              </p>
+              {conflict.published_revision !== null && (
+                <p>
+                  {t("conflict.published", {
+                    revision: conflict.published_revision,
+                  })}
+                </p>
+              )}
+            </div>
+            <div className={styles.conflictActions}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void reloadLatest()}
+              >
+                {t("conflict.reload")}
+              </button>
+              <button type="button" onClick={keepEditing}>
+                {t("conflict.keepEditing")}
+              </button>
+            </div>
+          </div>
+        )}
         {error && (
           <p role="alert" className="bg-red-50 text-red-800 p-4">
             {error}
@@ -266,14 +903,17 @@ export default function Builder() {
         {preview ? (
           <div className={styles.previewStage}><SurveyRunner survey={survey} preview /></div>
         ) : (
-          <fieldset disabled={busy || locked} className={styles.layout}>
+          <fieldset key={reloadEpoch} disabled={busy || locked} className={styles.layout}>
             <details className={styles.composer} open={query.ai === "1"}>
               <summary>{t("creationTools")}</summary>
               <GoalSurveyComposer
                 surveyId={survey.id}
                 language={survey.settings?.language || locale}
+                revision={survey.revision}
                 disabled={busy || locked}
+                onConflict={handleConflict}
                 onApplied={(next) => {
+                  revisionRef.current = next.revision;
                   setSurvey(next);
                   const section = next.sections[next.sections.length - 1];
                   setSelectedSection(section?.id);
@@ -283,13 +923,17 @@ export default function Builder() {
               <BulkQuestionImporter
                 surveyId={survey.id}
                 sectionId={activeSection?.id}
+                sections={survey.sections}
+                revision={survey.revision}
                 disabled={busy || locked}
+                onConflict={handleConflict}
                 onApplied={(next) => {
                   const previousIds = new Set(
                     survey.sections.flatMap((s) =>
                       s.questions.map((q) => q.id),
                     ),
                   );
+                  revisionRef.current = next.revision;
                   setSurvey(next);
                   const imported = next.sections
                     .flatMap((s) => s.questions)
@@ -301,9 +945,24 @@ export default function Builder() {
                 }}
               />
               <FlowInspector key={survey.id} survey={survey} select={q => action(async () => {
-                setSelectedSection(q.section);
-                setSelectedQuestion(q.id);
+                navigateToQuestion(q.section, q.id);
               })} />
+              <QuestionBank
+                surveyId={survey.id}
+                sectionId={activeSection?.id}
+                revision={survey.revision}
+                disabled={busy || locked}
+                onConflict={handleConflict}
+                onApplied={(next) => {
+                  revisionRef.current = next.revision;
+                  setSurvey(next);
+                  const lastSection = next.sections[next.sections.length - 1];
+                  setSelectedSection(lastSection?.id);
+                  setSelectedQuestion(
+                    lastSection?.questions[lastSection.questions.length - 1]?.id,
+                  );
+                }}
+              />
             </details>
             <aside className={styles.toolbox}>
               <h2>{t("studio.addType")}</h2>
@@ -340,42 +999,181 @@ export default function Builder() {
                 <h2>{t("studio.outline")}</h2>
                 <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
                   aria-label={t("questionSearch")} placeholder={t("questionSearch")} />
-                {search && !survey.sections.some(section => section.questions.some(matches)) &&
-                  <p role="status">{t("noResults")}</p>}
+                <div className={styles.outlineActions}>
+                  <button
+                    type="button"
+                    disabled={busy || locked || !history.canUndo}
+                    onClick={() => void undo()}
+                  >
+                    {t("studio.undo")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || locked || !history.canRedo}
+                    onClick={() => void redo()}
+                  >
+                    {t("studio.redo")}
+                  </button>
+                  <span role="status" className={styles.outlineStatus}>
+                    {statusText}
+                  </span>
+                </div>
+                <p role="status" aria-live="polite" className={styles.srOnly}>
+                  {announcement}
+                </p>
+                {search.trim() && (
+                  <p role="status" className={styles.searchCount}>
+                    {t("studio.searchCount", {
+                      shown: matchCount,
+                      total: totalQuestions,
+                    })}
+                  </p>
+                )}
+                {search && matchCount === 0 && (
+                  <p role="status">{t("noResults")}</p>
+                )}
                 {!survey.sections.length && <p>{t("studio.outlineEmpty")}</p>}
                 {survey.sections.map((section, index) => (!search || section.questions.some(matches)) && (
                   <div key={section.id} className={styles.outline}>
-                    <button
-                      className={
-                        activeSection?.id === section.id ? styles.active : ""
+                    <div
+                      className={`${styles.outlineItem} ${styles.outlineSection} ${
+                        dragging?.kind === "section" &&
+                        dragging.sectionId === section.id
+                          ? styles.dragging
+                          : ""
+                      } ${
+                        dropTarget?.kind === "section" && dropTarget.id === section.id
+                          ? dropTarget.position === "before"
+                            ? styles.dropBefore
+                            : styles.dropAfter
+                          : ""
+                      }`}
+                      draggable={!busy && !locked}
+                      onDragStart={(event) =>
+                        startDrag(event, { kind: "section", sectionId: section.id })
                       }
-                      onClick={() =>
-                        action(async () => {
-                          setSelectedSection(section.id);
-                          setSelectedQuestion(section.questions[0]?.id);
+                      onDragOver={(event) =>
+                        handleDragOver(event, {
+                          kind: "section",
+                          id: section.id,
+                          sectionId: section.id,
                         })
                       }
+                      onDragLeave={clearDropTarget}
+                      onDrop={(event) =>
+                        handleDrop(event, {
+                          kind: "section",
+                          id: section.id,
+                          sectionId: section.id,
+                        })
+                      }
+                      onDragEnd={endDrag}
                     >
-                      {index + 1}. {section.title || t("newSection")}
-                    </button>
-                    {section.questions.map((q, index) => matches(q) && (
+                      <span
+                        className={styles.dragHandle}
+                        aria-hidden="true"
+                        title={t("studio.dragHandle")}
+                      >
+                        ⋮⋮
+                      </span>
                       <button
-                        key={q.id}
-                        aria-current={activeQuestion?.id === q.id ? "step" : undefined}
+                        id={`outline-section-${section.id}`}
                         className={
-                          activeQuestion?.id === q.id ? styles.active : ""
+                          activeSection?.id === section.id ? styles.active : ""
+                        }
+                        aria-grabbed={
+                          dragging?.kind === "section" &&
+                          dragging.sectionId === section.id
+                        }
+                        onKeyDown={(event) =>
+                          handleSectionKeyDown(event, section.id)
                         }
                         onClick={() =>
                           action(async () => {
                             setSelectedSection(section.id);
-                            setSelectedQuestion(q.id);
+                            if (section.questions[0])
+                              navigateToQuestion(
+                                section.id,
+                                section.questions[0].id,
+                              );
+                            else setSelectedQuestion(undefined);
                           })
                         }
                       >
-                        <span>{index + 1}</span>
-                        {q.question_text || t("studio.untitledQuestion")}
-                        <small>{t(`type_${q.question_type}`)}</small>
+                        {index + 1}. {section.title || t("newSection")}
                       </button>
+                    </div>
+                    {section.questions.map((q, questionIndex) => matches(q) && (
+                      <div
+                        key={q.id}
+                        className={`${styles.outlineItem} ${
+                          dragging?.kind === "question" &&
+                          dragging.questionId === q.id
+                            ? styles.dragging
+                            : ""
+                        } ${
+                          dropTarget?.kind === "question" && dropTarget.id === q.id
+                            ? dropTarget.position === "before"
+                              ? styles.dropBefore
+                              : styles.dropAfter
+                            : ""
+                        }`}
+                        draggable={!busy && !locked}
+                        onDragStart={(event) =>
+                          startDrag(event, {
+                            kind: "question",
+                            sectionId: section.id,
+                            questionId: q.id,
+                          })
+                        }
+                        onDragOver={(event) =>
+                          handleDragOver(event, {
+                            kind: "question",
+                            id: q.id,
+                            sectionId: section.id,
+                          })
+                        }
+                        onDragLeave={clearDropTarget}
+                        onDrop={(event) =>
+                          handleDrop(event, {
+                            kind: "question",
+                            id: q.id,
+                            sectionId: section.id,
+                          })
+                        }
+                        onDragEnd={endDrag}
+                      >
+                        <span
+                          className={styles.dragHandle}
+                          aria-hidden="true"
+                          title={t("studio.dragHandle")}
+                        >
+                          ⋮⋮
+                        </span>
+                        <button
+                          id={`outline-question-${q.id}`}
+                          aria-current={activeQuestion?.id === q.id ? "step" : undefined}
+                          aria-grabbed={
+                            dragging?.kind === "question" &&
+                            dragging.questionId === q.id
+                          }
+                          className={
+                            activeQuestion?.id === q.id ? styles.active : ""
+                          }
+                          onKeyDown={(event) =>
+                            handleQuestionKeyDown(event, section.id, q.id)
+                          }
+                          onClick={() =>
+                            action(async () => {
+                              navigateToQuestion(section.id, q.id);
+                            })
+                          }
+                        >
+                          <span>{questionIndex + 1}</span>
+                          {highlightMatch(q.question_text || t("studio.untitledQuestion"))}
+                          <small>{t(`type_${q.question_type}`)}</small>
+                        </button>
+                      </div>
                     ))}
                   </div>
                 ))}
@@ -414,6 +1212,7 @@ export default function Builder() {
                       }} />
                     {t("showWelcome")}
                   </label>
+                  <ThemeStudio survey={survey} onSurvey={(next) => { revisionRef.current = next.revision; setSurvey(next); }} disabled={busy || locked} />
                   <label>
                     {t("language")}{" "}
                     <select
@@ -509,6 +1308,69 @@ export default function Builder() {
                     />{" "}
                     {t("randomize")}
                   </label>{" "}
+                  <label className="block">
+                    {appT("review.title")}{" "}
+                    <select
+                      value={survey.settings?.review?.status || "draft"}
+                      disabled={busy || locked}
+                      onChange={(event) => {
+                        const status = event.target.value;
+                        action(async () => {
+                          await apiClient.post(
+                            `${SURVEY_API}/surveys/${survey.id}/review/`,
+                            {
+                              status,
+                              note: survey.settings?.review?.note || "",
+                            },
+                          );
+                        });
+                      }}
+                    >
+                      {(
+                        [
+                          "draft",
+                          "in_review",
+                          "approved",
+                          "changes_requested",
+                        ] as const
+                      ).map((status) => (
+                        <option key={status} value={status}>
+                          {appT(`review.status.${status}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <AutoField
+                    label={appT("review.note")}
+                    value={survey.settings?.review?.note || ""}
+                    multiline
+                    disabled={busy || locked}
+                    onSave={async (note) => {
+                      await apiClient.post(
+                        `${SURVEY_API}/surveys/${survey.id}/review/`,
+                        {
+                          status: survey.settings?.review?.status || "draft",
+                          note,
+                        },
+                      );
+                    }}
+                  />
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={survey.settings?.allow_viewer_comments === true}
+                      disabled={busy || locked}
+                      onChange={(event) => {
+                        const allow_viewer_comments = event.target.checked;
+                        action(() =>
+                          patch("surveys", survey.id, {
+                            settings: { ...survey.settings, allow_viewer_comments },
+                          }),
+                        );
+                      }}
+                    />
+                    {appT("review.allowViewerComments")}
+                  </label>
                 </section>
               </details>
               <div className={styles.pageBar}>
@@ -517,7 +1379,9 @@ export default function Builder() {
                     const target = survey.sections.find(item => item.id === Number(event.target.value));
                     if (target) action(async () => {
                       setSelectedSection(target.id);
-                      setSelectedQuestion(target.questions[0]?.id);
+                      if (target.questions[0])
+                        navigateToQuestion(target.id, target.questions[0].id);
+                      else setSelectedQuestion(undefined);
                     });
                   }}>
                   {survey.sections.map((item, index) => <option key={item.id} value={item.id}>{index+1}. {item.title}</option>)}
@@ -526,14 +1390,17 @@ export default function Builder() {
                 className={styles.addSection}
                 onClick={() =>
                   action(async () => {
-                    const section = await apiClient.post<{ id: number }>(
-                      `${SURVEY_API}/sections/`,
-                      {
-                        survey: survey.id,
-                        title: t("sectionNumber", {number: survey.sections.length + 1}),
-                        description: "",
-                        order: Math.max(-1, ...survey.sections.map(s => s.order)) + 1,
-                      },
+                    const section = await mutate((headers) =>
+                      apiClient.post<{ id: number }>(
+                        `${SURVEY_API}/sections/`,
+                        {
+                          survey: survey.id,
+                          title: t("sectionNumber", {number: survey.sections.length + 1}),
+                          description: "",
+                          order: Math.max(-1, ...survey.sections.map(s => s.order)) + 1,
+                        },
+                        headers,
+                      ),
                     );
                     setSelectedSection(section.id);
                     setSearch("");
@@ -568,11 +1435,7 @@ export default function Builder() {
                         <button
                           aria-label={t("moveUp")}
                           disabled={si === 0}
-                          onClick={() =>
-                            action(() =>
-                              reorder("sections", survey.sections, si, -1),
-                            )
-                          }
+                          onClick={() => void moveSection(section.id, -1)}
                         >
                           <svg
                             width="18"
@@ -589,11 +1452,7 @@ export default function Builder() {
                         <button
                           aria-label={t("moveDown")}
                           disabled={si === survey.sections.length - 1}
-                          onClick={() =>
-                            action(() =>
-                              reorder("sections", survey.sections, si, 1),
-                            )
-                          }
+                          onClick={() => void moveSection(section.id, 1)}
                         >
                           <svg
                             width="18"
@@ -610,9 +1469,12 @@ export default function Builder() {
                         <button
                           onClick={() =>
                             action(() =>
-                              apiClient.post(
-                                `${SURVEY_API}/sections/${section.id}/duplicate/`,
-                                {},
+                              mutate((headers) =>
+                                apiClient.post(
+                                  `${SURVEY_API}/sections/${section.id}/duplicate/`,
+                                  {},
+                                  headers,
+                                ),
                               ),
                             )
                           }
@@ -624,8 +1486,11 @@ export default function Builder() {
                           onClick={() => {
                             if (confirm(t("confirmSection")))
                               action(() =>
-                                apiClient.delete(
-                                  `${SURVEY_API}/sections/${section.id}/`,
+                                mutate((headers) =>
+                                  apiClient.delete(
+                                    `${SURVEY_API}/sections/${section.id}/`,
+                                    headers,
+                                  ),
                                 ),
                               );
                           }}
@@ -683,14 +1548,7 @@ export default function Builder() {
                                   aria-label={t("moveUp")}
                                   disabled={qi === 0}
                                   onClick={() =>
-                                    action(() =>
-                                      reorder(
-                                        "questions",
-                                        section.questions,
-                                        qi,
-                                        -1,
-                                      ),
-                                    )
+                                    void moveQuestion(section.id, q.id, -1)
                                   }
                                 >
                                   <svg
@@ -709,14 +1567,7 @@ export default function Builder() {
                                   aria-label={t("moveDown")}
                                   disabled={qi === section.questions.length - 1}
                                   onClick={() =>
-                                    action(() =>
-                                      reorder(
-                                        "questions",
-                                        section.questions,
-                                        qi,
-                                        1,
-                                      ),
-                                    )
+                                    void moveQuestion(section.id, q.id, 1)
                                   }
                                 >
                                   <svg
@@ -749,8 +1600,11 @@ export default function Builder() {
                                   onClick={() => {
                                     if (confirm(t("confirmQuestion")))
                                       action(async () => {
-                                        await apiClient.delete(
-                                          `${SURVEY_API}/questions/${q.id}/`,
+                                        await mutate((headers) =>
+                                          apiClient.delete(
+                                            `${SURVEY_API}/questions/${q.id}/`,
+                                            headers,
+                                          ),
                                         );
                                         setSelectedQuestion(undefined);
                                       });
@@ -764,18 +1618,34 @@ export default function Builder() {
                                     value={section.id}
                                     onChange={(e) => {
                                       const value = e.target.value;
+                                      const destination =
+                                        value === "new" ? "new" : Number(value);
+                                      const before = snapshotSurvey(survey);
                                       action(async () => {
-                                        const result = await apiClient.post<{section:number}>(
-                                          `${SURVEY_API}/questions/${q.id}/move-section/`,
-                                          {
-                                            section: value === "new" ? value : Number(value),
-                                            from_section: section.id,
-                                            title: t("sectionNumber", {number: survey.sections.length + 1}),
-                                          },
+                                        const result = await mutate((headers) =>
+                                          apiClient.post<{ section: number }>(
+                                            `${SURVEY_API}/questions/${q.id}/move-section/`,
+                                            {
+                                              section: destination,
+                                              from_section: section.id,
+                                              title: t("sectionNumber", { number: survey.sections.length + 1 }),
+                                            },
+                                            headers,
+                                          ),
                                         );
                                         setSearch("");
                                         setSelectedSection(result.section);
                                         setSelectedQuestion(q.id);
+                                        const latest = await apiClient
+                                          .get<Survey>(`${SURVEY_API}/surveys/${survey.id}/`)
+                                          .catch(() => null);
+                                        if (latest) {
+                                          revisionRef.current = latest.revision;
+                                          setSurvey(latest);
+                                          history.record(
+                                            reconcileSnapshot(latest, before),
+                                          );
+                                        }
                                       });
                                     }}
                                   >
@@ -799,11 +1669,25 @@ export default function Builder() {
                               <details className={styles.richEditor}>
                                 <summary>{extra("htmlTitle")}</summary>
                                 <p>{extra("htmlHint")}</p>
-                                <HtmlQuestionEditor
+                                <RichQuestionEditor
                                   question={q}
                                   save={(question_html) =>
                                     questionUpdate(q, { question_html })
                                   }
+                                  pipingQuestions={(() => {
+                                    const all = survey.sections.flatMap(
+                                      (s) => s.questions,
+                                    );
+                                    const at = all.findIndex(
+                                      (item) => item.id === q.id,
+                                    );
+                                    return all
+                                      .slice(0, at < 0 ? 0 : at)
+                                      .map((item) => ({
+                                        id: item.id,
+                                        label: `${item.id}. ${item.question_text}`,
+                                      }));
+                                  })()}
                                 />
                               </details>
                               <label>
@@ -861,6 +1745,36 @@ export default function Builder() {
                                   question={q}
                                 />
                               </section>
+                              <details className={styles.richEditor}>
+                                <summary>{appT("comments.title")}</summary>
+                                <QuestionComments
+                                  surveyId={survey.id}
+                                  questionId={q.id}
+                                  questionText={q.question_text}
+                                  revision={survey.revision}
+                                  canWrite={survey.can_edit !== false && !locked}
+                                  allowViewerComment={
+                                    !!survey.settings?.allow_viewer_comments
+                                  }
+                                />
+                              </details>
+                              <button
+                                type="button"
+                                disabled={busy || locked}
+                                onClick={() =>
+                                  action(async () => {
+                                    await saveQuestionToBank(
+                                      q,
+                                      (survey.settings?.language as
+                                        | "fa"
+                                        | "en"
+                                        | "fr") || locale,
+                                    );
+                                  })
+                                }
+                              >
+                                {appT("bank.saveToBank")}
+                              </button>
                               <details className={styles.logicEditor}>
                                 <summary>
                                   {q.question_type === "matrix"
@@ -880,6 +1794,13 @@ export default function Builder() {
                                   }
                                 />
                               </details>
+                              <MetricSetting
+                                key={`metric-${q.id}-${q.question_type}`}
+                                question={q}
+                                save={(rules) =>
+                                  questionUpdate(q, { validation_rules: rules })
+                                }
+                              />
                             </article>
                           ),
                       )}
@@ -894,6 +1815,62 @@ export default function Builder() {
               )}
             </div>
           </fieldset>
+        )}
+        {!preview && (
+          <details
+            className={styles.settings}
+            onToggle={(event) => {
+              if (event.currentTarget.open) void loadRevisions();
+            }}
+          >
+            <summary>{t("history.title")}</summary>
+            <section className={styles.historyBody}>
+              {revisionsLoading && (
+                <p role="status">{t("history.loading")}</p>
+              )}
+              {revisionsError && (
+                <p role="alert">{t("history.loadFailed")}</p>
+              )}
+              {!revisionsLoading && !revisionsError && !revisions.length && (
+                <p>{t("history.empty")}</p>
+              )}
+              {!!revisions.length && (
+                <ul className={styles.historyList}>
+                  {revisions.map((revision) => (
+                    <li key={revision.number} className={styles.historyItem}>
+                      <div>
+                        <strong>
+                          {t("history.revision", { number: revision.number })}
+                        </strong>
+                        {revision.is_current && (
+                          <span className={styles.badge}>
+                            {t("history.current")}
+                          </span>
+                        )}
+                        {revision.published && (
+                          <span className={styles.badge}>
+                            {t("history.published")}
+                          </span>
+                        )}
+                        <small>{formatDate(revision.created_at)}</small>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={
+                          busy || !canEdit || restoring !== null
+                        }
+                        onClick={() => void restoreRevision(revision.number)}
+                      >
+                        {restoring === revision.number
+                          ? t("history.restoring")
+                          : t("history.restore")}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </details>
         )}
       </div>
     </main>
@@ -1474,61 +2451,6 @@ function RuleEditor({
         {t("saveLogic")}
       </button>
       <p role="status">{status}</p>
-    </div>
-  );
-}
-
-function HtmlQuestionEditor({
-  question,
-  save,
-}: {
-  question: Question;
-  save: (html: string) => Promise<void>;
-}) {
-  const { t } = useTranslation("builderExtras");
-  const [version, setVersion] = useState(0);
-  const [preset, setPreset] = useState<string>();
-  const [error, setError] = useState("");
-  const current = useRef(question);
-  current.current = question;
-  const apply = async (tag: string) => {
-    await savePendingFields();
-    const savedQuestion = await apiClient.get<Question>(
-      `${SURVEY_API}/questions/${question.id}/`,
-    );
-    const escaped = savedQuestion.question_text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-    const html = `<${tag}>${savedQuestion.question_html || escaped}</${tag}>`;
-    await save(html);
-    setPreset(html);
-    setVersion((v) => v + 1);
-  };
-  return (
-    <div>
-      <div className={styles.formatButtons}>
-        {["strong", "em", "h3", "p"].map((tag) => (
-          <button
-            type="button"
-            key={tag}
-            onClick={() => {
-              setError("");
-              apply(tag).catch((e) => setError(String(e)));
-            }}
-          >
-            {t(`format_${tag}`)}
-          </button>
-        ))}
-      </div>
-      <AutoField
-        key={`${question.id}-${version}`}
-        label={t("htmlSource")}
-        multiline
-        value={question.question_html ?? preset ?? ""}
-        onSave={save}
-      />
-      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

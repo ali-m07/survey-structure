@@ -1,15 +1,27 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Survey, Question, QUESTION_CAPABILITIES } from "../types/survey";
-import { apiClient, SURVEY_API } from "../services/api";
+import { apiClient, ApiError, SURVEY_API } from "../services/api";
 import QuestionContent from "./QuestionContent";
 import { activeQuestions, present } from "../lib/logic";
 import { useLocale } from "../i18n/LocaleProvider";
 import { optionLabelForLocale } from "../lib/surveyLocalization";
+import styles from "./SurveyRunner.module.css";
+import {
+  Theme,
+  themeCssVars,
+  themeFromSettings,
+  themeText,
+  isValidLogoUrl,
+} from "../lib/theme";
 export { activeQuestions, isVisible } from "../lib/logic";
 type Answers = Record<string, any>;
 const OTHER_PREFIX = "__porsnama_other__:";
 const NONE_VALUE = "__porsnama_none__";
+const SAVE_DELAY = 1200;
+type SaveState = "idle" | "saving" | "saved" | "error";
+type Session = { responseId: string; resumeToken: string };
+
 function validate(
   q: Question,
   value: any,
@@ -70,14 +82,33 @@ export function SurveyRunner({
   survey,
   preview = false,
   token,
+  invitationToken,
+  resume,
+  onResumed,
 }: {
   survey: Survey;
   preview?: boolean;
   token?: string;
+  invitationToken?: string;
+  resume?: { responseId: string; token: string };
+  onResumed?: () => void;
 }) {
   const { t } = useTranslation("survey");
+  const { locale } = useLocale();
+  const invite = invitationToken ?? token;
+  const theme: Theme = useMemo(() => themeFromSettings(survey.settings), [survey.settings]);
+  const vars = useMemo(() => themeCssVars(theme), [theme]);
+  const partial = survey.settings?.partial_responses;
+  const partialEnabled = partial?.enabled !== false;
+  const consentText = useMemo(() => {
+    const raw = partial?.consent_text;
+    if (typeof raw === "string") return raw.trim();
+    if (raw && typeof raw === "object") return themeText(raw, locale);
+    return "";
+  }, [partial, locale]);
   const [answers, setAnswers] = useState<Answers>({});
   const [page, setPage] = useState(0);
+  const [questionIndex, setQuestionIndex] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [started, setStarted] = useState(false);
@@ -85,51 +116,148 @@ export function SurveyRunner({
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [responseId, setResponseId] = useState("");
-  const key = `survey-draft:${survey.id}:${survey.published_version || 0}:${token || "public"}`;
-  useEffect(() => {
-    if (preview) {
-      setReady(true);
-      return;
-    }
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved) {
-        const draft = JSON.parse(saved);
-        setStarted(Object.keys(draft.answers || {}).length > 0 || draft.page > 0);
-        setAnswers(draft.answers || {});
-        setPage(draft.page || 0);
-        setResponseId(draft.responseId || crypto.randomUUID());
-        setDone(!!draft.completed);
-      } else setResponseId(crypto.randomUUID());
-    } catch {
-      setResponseId(crypto.randomUUID());
-    }
-    setReady(true);
-  }, [key, preview]);
-  useEffect(() => {
-    if (ready && !preview) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [consentError, setConsentError] = useState(false);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [savedAt, setSavedAt] = useState("");
+  const [resumeNotice, setResumeNotice] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const [copyLink, setCopyLink] = useState("");
+  const [resuming, setResuming] = useState(!!resume && !preview);
+  const sessionRef = useRef<Session | null>(null);
+  const answersRef = useRef<Answers>({});
+  const pageRef = useRef(0);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dirtyRef = useRef(false);
+  const key = `survey-draft:${survey.id}:${survey.published_version || 0}:${invite || "public"}`;
+  const contentLanguage = survey.settings?.language || "fa";
+  const rtl = contentLanguage === "fa";
+
+  useEffect(() => { sessionRef.current = session; }, [session]);
+  useEffect(() => { answersRef.current = answers; }, [answers]);
+  useEffect(() => { pageRef.current = page; }, [page]);
+
+  const sessionUrl = (id: string) =>
+    `${SURVEY_API}/public/surveys/${survey.id}/sessions/${id}/`;
+
+  const persistLocal = useCallback(
+    (next: { answers?: Answers; page?: number; responseId?: string; completed?: boolean; session?: Session | null; consent?: boolean }) => {
       try {
+        const existing = localStorage.getItem(key);
+        const previous = existing ? JSON.parse(existing) : {};
         localStorage.setItem(
           key,
           JSON.stringify({
-            answers: done ? {} : answers,
-            page,
-            responseId,
-            completed: done,
+            answers: next.completed ? {} : next.answers ?? previous.answers ?? {},
+            page: next.page ?? previous.page ?? 0,
+            responseId: next.responseId ?? previous.responseId ?? responseId,
+            completed: next.completed ?? previous.completed ?? false,
+            session: next.session !== undefined ? next.session : previous.session ?? null,
+            consent: next.consent ?? previous.consent ?? false,
           }),
         );
       } catch {
         setError(t("storage"));
       }
+    },
+    [key, responseId, t],
+  );
+
+  // Initial load: local draft first, then server resume when ?resume=... is present.
+  useEffect(() => {
+    if (preview) {
+      setReady(true);
+      setResuming(false);
+      return;
     }
-  }, [answers, page, ready, done, responseId, key, preview]);
-  const visible = useMemo(
-    () => activeQuestions(survey, answers),
-    [survey, answers],
-  );
-  const visibleAnswers: Answers = Object.fromEntries(
-    visible.map((q) => [q.id, answers[q.id]]),
-  );
+    let live = true;
+    let initialId = "";
+    let draft: any = null;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        draft = JSON.parse(saved);
+        initialId = draft.responseId || crypto.randomUUID();
+        setStarted(Object.keys(draft.answers || {}).length > 0 || draft.page > 0);
+        setAnswers(draft.answers || {});
+        setPage(draft.page || 0);
+        setResponseId(initialId);
+        setDone(!!draft.completed);
+        setConsent(!!draft.consent);
+        if (draft.session?.responseId && draft.session?.resumeToken) {
+          setSession(draft.session);
+        }
+      } else {
+        initialId = crypto.randomUUID();
+        setResponseId(initialId);
+      }
+    } catch {
+      initialId = crypto.randomUUID();
+      setResponseId(initialId);
+    }
+    if (resume) {
+      setResuming(true);
+      apiClient
+        .request<any>(
+          `${sessionUrl(resume.responseId)}?resume_token=${encodeURIComponent(resume.token)}`,
+          "GET",
+          undefined,
+          true,
+        )
+        .then((data) => {
+          if (!live) return;
+          onResumed?.();
+          if (data?.status === "completed") {
+            setDone(true);
+            setStarted(true);
+            setSession(null);
+            setResponseId(resume.responseId);
+            persistLocal({ responseId: resume.responseId, completed: true, session: null, answers: {} });
+            setResumeNotice(t("resumeCompleted"));
+            return;
+          }
+          const restored = data?.answers && typeof data.answers === "object" ? data.answers : {};
+          const nextSession = { responseId: resume.responseId, resumeToken: resume.token };
+          setAnswers(restored);
+          setPage(typeof data?.page === "number" && data.page >= 0 ? data.page : 0);
+          setResponseId(resume.responseId);
+          setSession(nextSession);
+          setStarted(Object.keys(restored).length > 0 || (data?.page || 0) > 0);
+          setConsent(true);
+          setDone(false);
+          persistLocal({
+            answers: restored,
+            page: typeof data?.page === "number" ? data.page : 0,
+            responseId: resume.responseId,
+            session: nextSession,
+            consent: true,
+            completed: false,
+          });
+        })
+        .catch((e) => {
+          if (!live) return;
+          onResumed?.();
+          setResumeNotice(t("resumeInvalid"));
+        })
+        .finally(() => {
+          if (live) setResuming(false);
+        });
+    }
+    setReady(true);
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, preview, resume?.responseId, resume?.token]);
+
+  useEffect(() => {
+    if (ready && !preview && !resuming) {
+      persistLocal({ answers: done ? {} : answers, page, responseId, completed: done });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answers, page, ready, done, responseId, session, consent, preview, resuming, key]);
+
+  const visible = useMemo(() => activeQuestions(survey, answers), [survey, answers]);
+  const visibleAnswers: Answers = Object.fromEntries(visible.map((q) => [q.id, answers[q.id]]));
   const sections = survey.sections
     .map((s) => ({
       ...s,
@@ -138,51 +266,159 @@ export function SurveyRunner({
     .filter((s) => s.questions.length);
   const currentPage = Math.min(page, Math.max(0, sections.length - 1));
   const current = sections[currentPage];
+  const oneQuestion = theme.mode === "one_question";
+  const safeIndex = current ? Math.min(questionIndex, Math.max(0, current.questions.length - 1)) : 0;
+  const shownQuestions = oneQuestion && current ? [current.questions[safeIndex]] : current?.questions || [];
   const heading = useRef<HTMLHeadingElement>(null);
   const firstInvalid = useRef<HTMLDivElement>(null);
-  const invalidId = current?.questions.find((q) => errors[q.id])?.id;
-  const previousPage = useRef(currentPage);
+  const invalidId = shownQuestions.find((q) => errors[q.id])?.id;
+  const previousStep = useRef(`${currentPage}:${safeIndex}`);
   useEffect(() => {
-    if (previousPage.current !== currentPage || done) {
-      previousPage.current = currentPage;
+    const step = `${currentPage}:${safeIndex}`;
+    if (previousStep.current !== step || done) {
+      previousStep.current = step;
       heading.current?.focus();
     }
-  }, [currentPage, done]);
+  }, [currentPage, safeIndex, done]);
   const [validationAttempt, setValidationAttempt] = useState(0);
   useEffect(() => {
     firstInvalid.current?.focus();
   }, [validationAttempt]);
-  const contentLanguage = survey.settings?.language || "fa";
-  const rtl = contentLanguage === "fa";
+
   const check = (questions: Question[]) => {
     const found: Record<string, string> = {};
     questions.forEach((q) => {
-      const message = validate(q, answers[q.id], t);
+      const message = validate(q, answersRef.current[q.id] ?? answers[q.id], t);
       if (message) found[q.id] = message;
     });
     setErrors(found);
     if (Object.keys(found).length) setValidationAttempt((attempt) => attempt + 1);
     return !Object.keys(found).length;
   };
+
+  const syncAnswers = (): Answers =>
+    Object.fromEntries(
+      Object.entries(answersRef.current).filter(([qid]) => visible.some((q) => String(q.id) === qid)),
+    );
+
+  const pushSession = useCallback(async (): Promise<boolean> => {
+    const active = sessionRef.current;
+    if (!active || preview) return false;
+    setSaveState("saving");
+    try {
+      const body = {
+        answers: syncAnswers(),
+        page: pageRef.current,
+        language: contentLanguage,
+      };
+      const data = await apiClient.request<{ saved_at?: string }>(
+        sessionUrl(active.responseId),
+        "PUT",
+        body,
+        true,
+        { "X-Resume-Token": active.resumeToken },
+      );
+      const time = data?.saved_at ? new Date(data.saved_at) : new Date();
+      setSavedAt(
+        time.toLocaleTimeString(
+          locale === "fa" ? "fa-IR" : locale === "fr" ? "fr-FR" : "en-GB",
+          { hour: "2-digit", minute: "2-digit" },
+        ),
+      );
+      setSaveState("saved");
+      dirtyRef.current = false;
+      return true;
+    } catch {
+      setSaveState("error");
+      return false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [survey.id, preview, contentLanguage, locale, visible]);
+
+  const ensureSession = useCallback(async (): Promise<Session | null> => {
+    if (preview || !partialEnabled) return null;
+    if (sessionRef.current) return sessionRef.current;
+    if (consentText && !consent) return null;
+    try {
+      const data = await apiClient.request<any>(
+        `${SURVEY_API}/public/surveys/${survey.id}/sessions/`,
+        "POST",
+        {
+          response_id: responseId,
+          ...(invite ? { token: invite } : {}),
+          language: contentLanguage,
+          consent: consentText ? true : consent,
+        },
+        true,
+      );
+      if (!data?.resume_token) return null;
+      const next = { responseId: data.response_id || responseId, resumeToken: data.resume_token };
+      setSession(next);
+      sessionRef.current = next;
+      if (data.status === "completed") setDone(true);
+      return next;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 410) setSaveState("error");
+      return null;
+    }
+  }, [preview, partialEnabled, consentText, consent, survey.id, responseId, invite, contentLanguage]);
+
+  const scheduleSave = useCallback(() => {
+    if (preview || !partialEnabled || !sessionRef.current) return;
+    dirtyRef.current = true;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      void pushSession();
+    }, SAVE_DELAY);
+  }, [preview, partialEnabled, pushSession]);
+
+  useEffect(() => {
+    if (done || preview || !partialEnabled) return;
+    if (!started && Object.keys(answers).length === 0) return;
+    if (!sessionRef.current && !resuming) {
+      if (!consentText || consent) void ensureSession();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started, done, consent, consentText, preview, partialEnabled, answers]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    };
+  }, []);
+
+  const pageChange = (next: number) => {
+    setPage(next);
+    pageRef.current = next;
+    persistLocal({ page: next, answers: answersRef.current, responseId });
+    setQuestionIndex(0);
+    if (sessionRef.current && !preview && partialEnabled) {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      void pushSession();
+    }
+  };
+
   const submit = async () => {
     if (!check(visible)) {
-      const invalid = sections.findIndex((s) =>
-        s.questions.some((q) => validate(q, answers[q.id], t)),
-      );
-      if (invalid >= 0) setPage(invalid);
+      const invalid = sections.findIndex((s) => s.questions.some((q) => validate(q, answers[q.id], t)));
+      if (invalid >= 0) pageChange(invalid);
       return;
     }
     setBusy(true);
     setError("");
+    if (saveTimer.current) clearTimeout(saveTimer.current);
     try {
       if (!preview)
         await apiClient.request(
           `${SURVEY_API}/public/surveys/${survey.id}/submit/`,
           "POST",
           {
-            token,
+            token: invite,
             response_id: responseId,
             language: contentLanguage,
+            ...(sessionRef.current ? { resume_token: sessionRef.current.resumeToken } : {}),
             answers: visible
               .filter((q) => present(answers[q.id]))
               .map((q) => ({ question: q.id, answer_value: answers[q.id] })),
@@ -190,45 +426,122 @@ export function SurveyRunner({
           true,
         );
       setDone(true);
+      setSession(null);
+      sessionRef.current = null;
+      try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
     }
   };
+
+  const start = async () => {
+    if (consentText && !consent && partialEnabled && !preview) {
+      setConsentError(true);
+      return;
+    }
+    setConsentError(false);
+    setStarted(true);
+    requestAnimationFrame(() => heading.current?.focus());
+    if (!preview && partialEnabled && !sessionRef.current) void ensureSession();
+  };
+
+  const clearDraft = async () => {
+    if (!confirm(t("clearConfirm"))) return;
+    if (sessionRef.current && !preview) {
+      try {
+        await apiClient.request(sessionUrl(sessionRef.current.responseId), "DELETE", undefined, true, {
+          "X-Resume-Token": sessionRef.current.resumeToken,
+        });
+      } catch {
+        // Best effort: expired or unknown sessions still clear local state.
+      }
+    }
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    setErrors({});
+    setError("");
+    setAnswers({});
+    answersRef.current = {};
+    setPage(0);
+    setQuestionIndex(0);
+    setDone(false);
+    setSession(null);
+    sessionRef.current = null;
+    setSaveState("idle");
+    setSavedAt("");
+    setResponseId(crypto.randomUUID());
+    try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+  };
+
+  const resumeLink = () => {
+    if (typeof window === "undefined" || !sessionRef.current) return "";
+    const url = new URL(window.location.href);
+    url.searchParams.delete("resume");
+    url.searchParams.delete("resume_token");
+    url.searchParams.set("resume", sessionRef.current.responseId);
+    url.searchParams.set("resume_token", sessionRef.current.resumeToken);
+    if (invite) url.searchParams.set("token", invite);
+    return url.toString();
+  };
+
+  const copyResume = async () => {
+    const link = resumeLink();
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopyStatus(t("resumeLinkCopied"));
+    } catch {
+      setCopyStatus(t("resumeLinkManual"));
+    }
+    setCopyLink(link);
+  };
+
+  const logo = isValidLogoUrl(theme.logo_url) ? theme.logo_url : "";
+  const welcomeTitle = themeText(theme.welcome_title, locale) || survey.title;
+  const welcomeText = themeText(theme.welcome_text, locale) || survey.description;
+  const completionTitle = themeText(theme.completion_title, locale) || (preview ? t("previewDone") : t("submitted"));
+  const completionText = themeText(theme.completion_text, locale) || t("thanks");
+
   if (survey.settings?.welcome === true && !started && !done) {
-    if (!ready) return <p role="status">{t("loading")}</p>;
+    if (!ready || resuming) return <p role="status">{t("loading")}</p>;
     return (
-      <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage}
-        className="mx-auto max-w-3xl rounded-3xl border border-[#ded2de] bg-white px-6 py-20 text-center shadow-sm break-words">
-        <h1 className="text-3xl font-bold text-[#3d2547]" dir="auto">{survey.title}</h1>
-        <p dir="auto" className="mx-auto my-6 max-w-lg whitespace-pre-wrap leading-8 text-[#65586b]">{survey.description}</p>
-        <button className="rounded-full bg-[#623371] px-10 py-3 font-semibold text-white hover:bg-[#452052]"
-          onClick={() => {
-            setStarted(true);
-            requestAnimationFrame(() => heading.current?.focus());
-          }}>{t("startSurvey")}</button>
+      <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
+        className={`mx-auto max-w-3xl px-6 py-16 text-center shadow-sm break-words ${styles.root} ${styles.card}`}>
+        {logo && <img src={logo} alt="" className={styles.logo} />}
+        <h1 className="text-3xl font-bold" dir="auto">{welcomeTitle}</h1>
+        {welcomeText && <p dir="auto" className={`mx-auto my-6 max-w-lg whitespace-pre-wrap leading-8 ${styles.muted}`}>{welcomeText}</p>}
+        {resumeNotice && <p role="status" className={styles.accent}>{resumeNotice}</p>}
+        {consentText && !preview && partialEnabled && (
+          <label className={`mx-auto my-4 flex max-w-lg items-start gap-2 text-start ${styles.muted}`}>
+            <input type="checkbox" checked={consent} onChange={(e) => { setConsent(e.target.checked); setConsentError(false); }} />
+            <span>{consentText}</span>
+          </label>
+        )}
+        {consentError && <p role="alert" className={styles.errorText}>{t("consentRequired")}</p>}
+        <button className={`px-10 py-3 font-semibold ${styles.primary}`} onClick={() => void start()}>{t("startSurvey")}</button>
       </section>
     );
   }
   if (done)
     return (
-      <section
-        dir={rtl ? "rtl" : "ltr"}
-        className="bg-white p-8 rounded shadow text-center space-y-4"
-      >
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">
-          {preview ? t("previewDone") : t("submitted")}
-        </h1>
-        <p>{t("thanks")}</p>
+      <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
+        className={`p-8 text-center space-y-4 shadow-sm ${styles.root} ${styles.card}`}>
+        {logo && <img src={logo} alt="" className={styles.logo} />}
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">{completionTitle}</h1>
+        <p>{completionText}</p>
         {(preview || survey.settings?.allow_multiple) && (
           <button
-            className="border p-3 rounded"
+            className={`px-5 py-3 ${styles.secondary}`}
             onClick={() => {
               setDone(false);
               setAnswers({});
               setPage(0);
+              setQuestionIndex(0);
               setResponseId(crypto.randomUUID());
+              setSession(null);
+              sessionRef.current = null;
+              try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
             }}
           >
             {t("restart")}
@@ -236,53 +549,104 @@ export function SurveyRunner({
         )}
       </section>
     );
+  if (!ready || resuming) return <p role="status">{t("loading")}</p>;
+  const isLastQuestion = !oneQuestion || safeIndex >= (current?.questions.length || 1) - 1;
+  const isLastPage = currentPage >= sections.length - 1;
+  const atEnd = isLastQuestion && isLastPage;
   return (
     <section
       dir={rtl ? "rtl" : "ltr"}
       lang={contentLanguage}
-      className="bg-white p-4 md:p-8 rounded-2xl shadow-sm space-y-6 text-slate-900 break-words"
+      style={vars}
+      className={`p-4 md:p-8 shadow-sm break-words ${styles.root} ${styles.card}`}
     >
+      {logo && <img src={logo} alt="" className={styles.logo} />}
       <h1 className="text-2xl font-bold">{survey.title}</h1>
-      {survey.description && <p className="whitespace-pre-wrap leading-7 text-slate-700">{survey.description}</p>}
+      {survey.description && <p className={`whitespace-pre-wrap leading-7 ${styles.muted}`}>{survey.description}</p>}
       {preview ? (
         <p className="bg-yellow-50 p-3">{t("previewNotice")}</p>
       ) : (
-        <p className="text-sm text-gray-600">{t("draftNotice")}</p>
+        <p className={`text-sm ${styles.muted}`}>{t("draftNotice")}</p>
       )}
-      <div className="space-y-2 text-sm text-slate-600">
-        <progress
-          aria-labelledby="survey-progress"
-          className="block h-2 w-full overflow-hidden rounded-full accent-purple-700"
-          max={Math.max(1, sections.length)}
-          value={current ? currentPage + 1 : 0}
-        />
-        <p id="survey-progress">
-          {t("progress", {
-            current: Math.min(currentPage + 1, sections.length),
-            total: sections.length,
-          })}
-        </p>
-      </div>
+      {resumeNotice && <p role="status" className={styles.accent}>{resumeNotice}</p>}
+      {consentText && !preview && partialEnabled && !session && (
+        <div className={`mt-3 text-sm ${styles.bar}`}>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <span>{consentText}</span>
+          </label>
+        </div>
+      )}
+      {theme.show_progress && (
+        <div className={`mt-4 space-y-2 text-sm ${styles.muted}`}>
+          <progress
+            aria-labelledby="survey-progress"
+            className={`block h-2 w-full overflow-hidden rounded-full ${styles.progress}`}
+            max={Math.max(1, sections.length)}
+            value={current ? currentPage + 1 : 0}
+          />
+          <p id="survey-progress">
+            {t("progress", {
+              current: Math.min(currentPage + 1, sections.length),
+              total: sections.length,
+            })}
+          </p>
+        </div>
+      )}
       {error && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className={styles.errorText}>
           {error}
         </p>
       )}
+      {!preview && partialEnabled && session && (
+        <div className={`mt-3 text-sm ${styles.bar}`}>
+          {saveState === "saving" && <span role="status" className={styles.muted}>{t("saveSaving")}</span>}
+          {saveState === "saved" && <span role="status" className={styles.muted}>{t("saveSaved", { time: savedAt })}</span>}
+          {saveState === "error" && (
+            <span role="alert" className={styles.errorText}>
+              {t("saveFailed")}{" "}
+              <button type="button" className="underline" onClick={() => void pushSession()}>{t("retry")}</button>
+            </span>
+          )}
+          {Object.keys(syncAnswers()).length > 0 && (
+            <button type="button" className="underline" onClick={() => void copyResume()}>{t("resumeLink")}</button>
+          )}
+          {copyStatus && <span role="status" className={styles.accent}>{copyStatus}</span>}
+          {copyLink && (
+            <input
+              readOnly
+              dir="ltr"
+              aria-label={t("resumeLink")}
+              className={`w-full text-xs ${styles.input}`}
+              value={copyLink}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          )}
+        </div>
+      )}
       <form
+        className={`mt-6 ${styles.gap}`}
         onSubmit={(e) => {
           e.preventDefault();
-          if (currentPage < sections.length - 1) {
-            if (current && check(current.questions)) setPage(currentPage + 1);
+          if (!atEnd) {
+            const questions = oneQuestion && current ? [current.questions[safeIndex]] : current?.questions || [];
+            if (current && check(questions)) {
+              if (oneQuestion && safeIndex < current.questions.length - 1) {
+                setQuestionIndex(safeIndex + 1);
+              } else {
+                pageChange(currentPage + 1);
+              }
+            }
           } else submit();
         }}
       >
-        <fieldset disabled={busy} className="space-y-6">
+        <fieldset disabled={busy} className={styles.gap}>
           {!current && <p role="status">{t("noVisibleQuestions")}</p>}
           {current && (
             <>
               <h2 ref={heading} tabIndex={-1} className="text-xl font-bold">{current.title}</h2>
-              {current.description && <p className="text-slate-600">{current.description}</p>}
-              {current.questions.map((q) => (
+              {current.description && <p className={styles.muted}>{current.description}</p>}
+              {shownQuestions.map((q) => (
                 <div
                   key={q.id}
                   ref={q.id === invalidId ? firstInvalid : undefined}
@@ -290,7 +654,7 @@ export function SurveyRunner({
                   role="group"
                   aria-labelledby={`label-${q.id}`}
                   aria-describedby={errors[q.id] ? `error-${q.id}` : undefined}
-                  className="space-y-3 border-t border-slate-200 pt-5 scroll-mt-6"
+                  className={`space-y-3 pt-5 scroll-mt-6 ${styles.field}`}
                 >
                   <div className="font-semibold block" id={`label-${q.id}`}>
                     <QuestionContent
@@ -299,11 +663,11 @@ export function SurveyRunner({
                       answers={visibleAnswers}
                     />
                     {q.validation_rules?.secondary_text && (
-                      <div dir='auto' className='mt-2 whitespace-pre-wrap break-words font-medium text-[#663877]'>
+                      <div dir='auto' className={`mt-2 whitespace-pre-wrap break-words font-medium ${styles.accent}`}>
                         {q.validation_rules.secondary_text}
                       </div>
                     )}
-                    {q.is_required && <span className="text-red-700"> *</span>}
+                    {q.is_required && <span className={styles.danger}> *</span>}
                   </div>
                   <QuestionAnswerInput
                     q={q}
@@ -316,14 +680,15 @@ export function SurveyRunner({
                     }
                     value={answers[q.id]}
                     onChange={(value) => {
-                      setAnswers({ ...answers, [q.id]: value });
+                      setAnswers((previous) => ({ ...previous, [q.id]: value }));
                       if (errors[q.id]) {
                         setErrors({ ...errors, [q.id]: validate(q, value, t) });
                       }
+                      scheduleSave();
                     }}
                   />
                   {errors[q.id] && (
-                    <p id={`error-${q.id}`} role="alert" className="text-red-700">
+                    <p id={`error-${q.id}`} role="alert" className={styles.errorText}>
                       {errors[q.id]}
                     </p>
                   )}
@@ -331,40 +696,36 @@ export function SurveyRunner({
               ))}
             </>
           )}
-          <div className="flex flex-wrap gap-3 border-t border-slate-200 pt-5">
-            <button
-              type="button"
-              disabled={currentPage === 0}
-              className="border border-slate-300 px-5 py-3 rounded-lg hover:bg-slate-50"
-              onClick={() => setPage(Math.max(0, currentPage - 1))}
-            >
-              {t("previous")}
-            </button>
+          <div className={`flex flex-wrap gap-3 pt-5 ${styles.field}`}>
+            {theme.show_back && (
+              <button
+                type="button"
+                disabled={currentPage === 0 && safeIndex === 0}
+                className={`px-5 py-3 ${styles.secondary}`}
+                onClick={() => {
+                  if (oneQuestion && safeIndex > 0) setQuestionIndex(safeIndex - 1);
+                  else if (currentPage > 0) pageChange(Math.max(0, currentPage - 1));
+                }}
+              >
+                {t("previous")}
+              </button>
+            )}
             <button
               type="submit"
               disabled={!visible.length}
-              className="bg-purple-700 hover:bg-purple-800 text-white px-6 py-3 rounded-lg font-semibold"
+              className={`px-6 py-3 font-semibold ${styles.primary}`}
             >
               {busy
                 ? t("submitting")
-                : currentPage < sections.length - 1
-                  ? t("next")
-                  : t("submit")}
+                : atEnd
+                  ? t("submit")
+                  : t("next")}
             </button>
             {!preview && (
               <button
                 type="button"
-                className="ms-auto px-3 py-3 text-slate-600 hover:underline"
-                onClick={() => {
-                  if (confirm(t("clearConfirm"))) {
-                    setErrors({});
-                    setError("");
-                    setAnswers({});
-                    setPage(0);
-                    setResponseId(crypto.randomUUID());
-                    localStorage.removeItem(key);
-                  }
-                }}
+                className={`ms-auto px-3 py-3 hover:underline ${styles.muted}`}
+                onClick={() => void clearDraft()}
               >
                 {t("clearDraft")}
               </button>
@@ -395,7 +756,7 @@ export function QuestionAnswerInput({
   const identity = inputId || String(q.id);
   const common = {
     "aria-labelledby": `label-${identity}`,
-    className: "border border-slate-300 p-3 rounded-lg w-full focus:border-purple-700",
+    className: styles.input,
   };
   if (q.question_type === "text")
     return (
@@ -435,7 +796,7 @@ export function QuestionAnswerInput({
           [true, t("yes")],
           [false, t("no")],
         ].map(([v, label]) => (
-          <label key={String(v)} className="cursor-pointer rounded-lg border p-3 has-[:checked]:border-purple-700 has-[:checked]:bg-purple-50">
+          <label key={String(v)} className={styles.option}>
             <input
               type="radio"
               name={`q-${identity}`}
@@ -484,7 +845,7 @@ export function QuestionAnswerInput({
         {options.map((option) => (
           <label
             key={option}
-            className={`border border-slate-300 rounded-lg p-3 cursor-pointer transition-colors hover:bg-slate-50 has-[:checked]:bg-purple-50 has-[:checked]:border-purple-700 focus-within:ring-2 focus-within:ring-purple-600 ${numeric ? "min-w-11 text-center" : "max-w-full"}`}
+            className={`${styles.option} ${numeric ? "min-w-11 text-center" : "max-w-full"}`}
           >
             <input
               type={
@@ -513,7 +874,7 @@ export function QuestionAnswerInput({
           </label>
         ))}
         {r.allow_other && ["single_choice", "multiple_choice"].includes(q.question_type) && (
-          <label className="w-full max-w-xl rounded-lg border border-slate-300 p-3 has-[:checked]:border-purple-700 has-[:checked]:bg-purple-50">
+          <label className={`w-full max-w-xl ${styles.option}`}>
             <span className="flex items-center gap-2">
               <input
                 type={q.question_type === "multiple_choice" ? "checkbox" : "radio"}
@@ -542,7 +903,7 @@ export function QuestionAnswerInput({
                 maxLength={500}
                 aria-label={t("otherOptionPlaceholder")}
                 placeholder={t("otherOptionPlaceholder")}
-                className="mt-3 w-full rounded-md border border-slate-300 px-3 py-2"
+                className={`mt-3 ${styles.input}`}
                 value={q.question_type === "multiple_choice"
                   ? (Array.isArray(value) ? value.find((item: string) => item.startsWith(OTHER_PREFIX))?.slice(OTHER_PREFIX.length) : "") || ""
                   : typeof value === "string" ? value.slice(OTHER_PREFIX.length) : ""}
@@ -558,7 +919,7 @@ export function QuestionAnswerInput({
           </label>
         )}
         {r.allow_none && q.question_type === "multiple_choice" && (
-          <label className="w-full rounded-lg border border-slate-300 p-3 has-[:checked]:border-purple-700 has-[:checked]:bg-purple-50">
+          <label className={`w-full ${styles.option}`}>
             <input
               type="checkbox"
               checked={Array.isArray(value) && value.includes(NONE_VALUE)}
@@ -627,7 +988,7 @@ export function QuestionAnswerInput({
     );
   }
   return (
-    <p role="alert" className="text-red-700">
+    <p role="alert" className={styles.errorText}>
       {t("unsupported")}
     </p>
   );
@@ -671,9 +1032,9 @@ function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowO
   const otherSelected = !!value?.startsWith(OTHER_PREFIX);
   return (
     <div className="space-y-2" role="group" aria-labelledby={labelId}>
-      <input type="search" className="border p-3 rounded w-full" aria-label={t("filterChoices")}
+      <input type="search" className={styles.input} aria-label={t("filterChoices")}
         placeholder={t("filterChoices")} value={query} onChange={event => setQuery(event.target.value)} />
-      <select className="border p-3 rounded w-full" aria-labelledby={labelId} value={otherSelected ? OTHER_PREFIX : value ?? ""}
+      <select className={styles.input} aria-labelledby={labelId} value={otherSelected ? OTHER_PREFIX : value ?? ""}
         onChange={event => { onChange(event.target.value === OTHER_PREFIX ? OTHER_PREFIX : event.target.value); setQuery(""); }}>
         <option value="">{t("chooseAnswer")}</option>
         {value && !otherSelected && !matches.includes(value) && options.includes(value) && <option value={value}>{labels[value] || value}</option>}
@@ -682,7 +1043,7 @@ function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowO
       </select>
       {allowOther && otherSelected && <input type="text" dir="auto" maxLength={500}
         aria-label={otherPlaceholder} placeholder={otherPlaceholder}
-        className="border p-3 rounded w-full" value={value?.slice(OTHER_PREFIX.length) || ""}
+        className={styles.input} value={value?.slice(OTHER_PREFIX.length) || ""}
         onChange={event => onChange(`${OTHER_PREFIX}${event.target.value}`)} />}
       <p role="status">{term && t("matchingOptions", { count: matches.length })}</p>
     </div>

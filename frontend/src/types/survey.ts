@@ -25,6 +25,10 @@ export interface Rules {
   page_if?: Condition;
   routes?: { when: Condition; target: number | "end" }[];
   jump_to?: Record<string, number>;
+  metric?: {
+    kind: "nps" | "csat" | "ces";
+    direction?: "higher_better" | "lower_better";
+  };
 }
 export interface Question {
   id: number;
@@ -63,8 +67,17 @@ export interface Survey {
   participant_count?: number;
   submission_count?: number;
   published_version?: number;
+  revision: number;
+  published_revision: number | null;
   starts_at?: string | null;
   ends_at?: string | null;
+}
+export interface SurveyRevision {
+  number: number;
+  published: boolean;
+  created_at: string;
+  created_by_id?: string | null;
+  is_current: boolean;
 }
 interface Capability {
   group: "input" | "choice" | "scale" | "structured";

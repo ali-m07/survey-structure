@@ -1,0 +1,255 @@
+.dashboard {
+  display: grid;
+  gap: 20px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.select {
+  border: 1px solid #d8ccd9;
+  border-radius: 12px;
+  padding: 8px 12px;
+  background: #fff;
+  min-width: 220px;
+}
+
+.button {
+  border: 1px solid #663877;
+  color: #663877;
+  border-radius: 12px;
+  padding: 8px 14px;
+  font-weight: 600;
+  background: #fff;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: #f4ecf5;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+
+.card {
+  background: #fff;
+  border: 1px solid #e4dae5;
+  border-radius: 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.cardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.kind {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #efe4f0;
+  color: #5b2f5f;
+  white-space: nowrap;
+}
+
+.valueRow {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.value {
+  font-size: 2.1rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.sample {
+  font-size: 0.85rem;
+  color: #6d5f70;
+}
+
+.note {
+  font-size: 0.78rem;
+  color: #6d5f70;
+  line-height: 1.6;
+}
+
+.insufficient {
+  border: 1px dashed #c48b2f;
+  background: #fff8e8;
+  color: #7a5312;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.bars {
+  display: grid;
+  gap: 8px;
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: 110px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.84rem;
+}
+
+.barTrack {
+  height: 10px;
+  border-radius: 999px;
+  background: #f0e9f1;
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.promoter {
+  background: #2f8f5b;
+}
+
+.passive {
+  background: #b59a3b;
+}
+
+.detractor {
+  background: #c14b4b;
+}
+
+.topBox {
+  background: #663877;
+}
+
+.trend {
+  width: 100%;
+  height: 110px;
+  overflow: visible;
+}
+
+.trendAxis {
+  font-size: 10px;
+  fill: #7c6d80;
+}
+
+.trendLine {
+  fill: none;
+  stroke: #663877;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.trendDot {
+  fill: #663877;
+}
+
+.trendDotLow {
+  fill: #fff;
+  stroke: #663877;
+  stroke-width: 1.5;
+}
+
+.segments {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.segment {
+  border: 1px solid #e4dae5;
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.segmentLabel {
+  font-size: 0.82rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.segmentValue {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.segmentSample {
+  font-size: 0.75rem;
+  color: #6d5f70;
+}
+
+.segmentInsufficient {
+  font-size: 0.75rem;
+  color: #7a5312;
+  font-weight: 600;
+}
+
+.segmentOverall {
+  border-color: #663877;
+  background: #faf5fb;
+}
+
+.empty {
+  background: #fff;
+  border: 1px dashed #d8ccd9;
+  border-radius: 18px;
+  padding: 26px;
+  text-align: center;
+  color: #6d5f70;
+}
+
+.status {
+  font-size: 0.9rem;
+  color: #6d5f70;
+}
+
+.alert {
+  color: #a32a2a;
+  font-weight: 600;
+}

@@ -1,4 +1,6 @@
 import InvitationPanel from "../../components/InvitationPanel";
+import ResponseExplorer from "../../components/ResponseExplorer";
+import ActivityTimeline from "../../components/ActivityTimeline";
 import Head from "next/head";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../../i18n/LocaleProvider";
@@ -10,6 +12,16 @@ import { Survey } from "../../types/survey";
 import { useAuth } from "../../hooks/useAuth";
 import { Webhooks } from "../../components/Webhooks";
 import styles from "../../styles/Publish.module.css";
+
+type Funnel = {
+  started: number;
+  partial: number;
+  completed: number;
+  abandoned: number;
+  expired: number;
+  conversion_rate: number;
+  questions: { id: number; text: string; drop_off: number }[];
+};
 
 type Report = {
   survey_id: number;
@@ -35,6 +47,8 @@ export default function ManageSurvey() {
   const [survey, setSurvey] = useState<Survey>();
   const canEdit = auth.canEdit && survey?.can_edit === true;
   const [analytics, setAnalytics] = useState<Report>();
+  const [funnel, setFunnel] = useState<Funnel>();
+  const [funnelError, setFunnelError] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [reportError, setReportError] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
@@ -74,7 +88,12 @@ export default function ManageSurvey() {
       setBusy(false);
     }
   };
+  const revisionHeader = () =>
+    typeof survey?.revision === "number"
+      ? { "If-Match": `"${survey.revision}"` }
+      : undefined;
   const section = router.query.view === "history" ? "history"
+    : router.query.view === "responses" ? "responses"
     : router.query.view === "report" || !canEdit ? "report" : "publish";
   const base = `${SURVEY_API}/surveys/${id}`;
   const invalidRange = Boolean(start && end && start > end);
@@ -92,6 +111,16 @@ export default function ManageSurvey() {
       .catch(() => { if (active) setReportError(true); });
     return () => { active = false; };
   }, [base, section, survey?.id, id, filters, invalidRange, refresh]);
+
+  useEffect(() => {
+    if (section !== "report" || !survey || String(survey.id) !== id) return;
+    let active = true;
+    setFunnelError(false);
+    apiClient.get<Funnel>(`${base}/funnel/`)
+      .then(data => { if (active) setFunnel(data); })
+      .catch(() => { if (active) setFunnelError(true); });
+    return () => { active = false; };
+  }, [base, section, survey?.id, id, refresh]);
 
   if (!survey || String(survey.id) !== id)
     return (
@@ -127,6 +156,7 @@ export default function ManageSurvey() {
           {[
             ...(canEdit ? [["publish", t("manage.publish")]] : []),
             ["report", t("manage.analytics")],
+            ["responses", t("explorer.tabs.responses")],
             ["history", t("manage.history")],
           ].map(([key, title]) => (
             <Link key={key} href={`/surveys/${id}?view=${key}`} shallow
@@ -165,7 +195,13 @@ export default function ManageSurvey() {
                   <button
                     className="bg-[#43264f] hover:bg-[#684079] text-white p-3 rounded-lg"
                     onClick={() =>
-                      action(() => apiClient.post(`${base}/publish/`, {}))
+                      action(() =>
+                        apiClient.post(
+                          `${base}/publish/`,
+                          {},
+                          revisionHeader(),
+                        ),
+                      )
                     }
                   >
                     {t("manage.publishFixed")}
@@ -176,7 +212,13 @@ export default function ManageSurvey() {
                     className="border p-3 rounded"
                     onClick={() => {
                       if (confirm(t("manage.closeConfirm")))
-                        action(() => apiClient.post(`${base}/close/`, {}));
+                        action(() =>
+                          apiClient.post(
+                            `${base}/close/`,
+                            {},
+                            revisionHeader(),
+                          ),
+                        );
                     }}
                   >
                     {t("manage.close")}
@@ -342,6 +384,39 @@ export default function ManageSurvey() {
                 </button>
               ))}
             </div>
+            {section === "report" && (
+              <section className="border border-[#ded3df] rounded-xl p-4 space-y-3" aria-labelledby="funnel-title">
+                <h3 id="funnel-title" className="font-bold">{t("funnel.title")}</h3>
+                {funnelError && <p role="alert">{t("funnel.loadFailed")}</p>}
+                {!funnelError && !funnel && <p role="status">{t("common.loading")}</p>}
+                {funnel && (
+                  <>
+                    <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      <div><dt>{t("funnel.started")}</dt><dd className="font-bold">{number.format(funnel.started)}</dd></div>
+                      <div><dt>{t("funnel.partial")}</dt><dd className="font-bold">{number.format(funnel.partial)}</dd></div>
+                      <div><dt>{t("funnel.completed")}</dt><dd className="font-bold">{number.format(funnel.completed)}</dd></div>
+                      <div><dt>{t("funnel.abandoned")}</dt><dd className="font-bold">{number.format(funnel.abandoned)}</dd></div>
+                      <div><dt>{t("funnel.expired")}</dt><dd className="font-bold">{number.format(funnel.expired)}</dd></div>
+                      <div><dt>{t("funnel.conversion")}</dt><dd className="font-bold">{number.format(Math.round(funnel.conversion_rate * 1000) / 10)}%</dd></div>
+                    </dl>
+                    {funnel.started === 0 && <p>{t("funnel.empty")}</p>}
+                    {funnel.questions.length > 0 && (
+                      <div>
+                        <h4 className="font-semibold">{t("funnel.dropOff")}</h4>
+                        <ul className="space-y-1">
+                          {funnel.questions.map((q) => (
+                            <li key={q.id} className="flex justify-between gap-3">
+                              <span className="break-words">{q.text}</span>
+                              <span>{t("funnel.dropOffValue", { count: q.drop_off })}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
             {!invalidRange && reportError && <p role="alert">{t("common.error")}</p>}
             {!invalidRange && !reportError && !analytics && <p role="status">{t("common.loading")}</p>}
             {analytics && analytics.survey_id === survey.id && (
@@ -395,6 +470,9 @@ export default function ManageSurvey() {
               </>
             )}
           </section>}
+          {section === "responses" && (
+            <ResponseExplorer surveyId={survey.id} refreshKey={refresh} />
+          )}
           {section === "history" && <section className="bg-white p-4 sm:p-6 rounded-2xl border border-[#ded3df] space-y-3">
             <h2 className="text-xl font-bold">{t("manage.history")}</h2>
             <button
@@ -418,6 +496,7 @@ export default function ManageSurvey() {
                 )}
               </p>
             ))}
+            <ActivityTimeline surveyId={survey.id} />
           </section>}
           {section === "publish" && canEdit && <Webhooks surveyId={survey.id} />}
         </fieldset>

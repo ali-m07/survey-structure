@@ -1,79 +1,136 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../i18n/LocaleProvider";
-import { API_BASE_URL, SURVEY_API } from "../services/api";
+import { ApiError, API_BASE_URL, SURVEY_API } from "../services/api";
 import { savePendingFields } from "../services/autosave";
-import type { Question, Survey } from "../types/survey";
+import {
+  diagnoseProposal,
+  normalizeProposal,
+  type Proposal,
+  type ProposalQuestion,
+} from "../lib/proposalDiagnostics";
+import { QUESTION_GROUPS, type Survey } from "../types/survey";
+import ProposalReview, { type AlternativesResult } from "./ProposalReview";
 import styles from "./GoalSurveyComposer.module.css";
 
-type ProposedQuestion = Pick<
-  Question,
-  | "question_text"
-  | "question_type"
-  | "is_required"
-  | "options"
-  | "validation_rules"
->;
-type Proposal = {
-  title: string;
-  description: string;
-  sections: { title: string; questions: ProposedQuestion[] }[];
+type LanguageCode = "fa" | "en" | "fr";
+const LANGUAGES: LanguageCode[] = ["fa", "en", "fr"];
+
+type GenerateResponse = {
+  status: "ok" | "unavailable" | "timeout" | "invalid";
+  proposal?: unknown;
+  brief?: Record<string, unknown>;
+  error?: string;
+  diagnostics?: unknown;
 };
+
 type Props = {
   surveyId: number;
   language: string;
+  revision?: number;
   disabled?: boolean;
   onApplied: (survey: Survey) => void;
+  onConflict?: (error: unknown) => boolean;
 };
+
+function briefLanguage(language: string): LanguageCode {
+  return (LANGUAGES as string[]).includes(language) ? (language as LanguageCode) : "fa";
+}
+
+function splitTopics(value: string): string[] {
+  const seen = new Set<string>();
+  const topics: string[] = [];
+  for (const part of value.split(/[,\n]/)) {
+    const topic = part.trim();
+    if (topic && !seen.has(topic) && topics.length < 10) {
+      seen.add(topic);
+      topics.push(topic);
+    }
+  }
+  return topics;
+}
+
+function errorDetail(data: unknown): string {
+  if (typeof data === "string") return data;
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    if (typeof record.detail === "string") return record.detail;
+    if (typeof record.error === "string") return record.error;
+    if (typeof record.detail === "object") return JSON.stringify(record.detail);
+  }
+  return "";
+}
 
 export default function GoalSurveyComposer({
   surveyId,
   language,
+  revision,
   disabled = false,
   onApplied,
+  onConflict,
 }: Props) {
   const { t } = useTranslation("generator");
   const router = useRouter();
-  const composerId = useId();
   const { direction } = useLocale();
-  const [goal, setGoal] = useState("");
+  const [objective, setObjective] = useState("");
   const [audience, setAudience] = useState("");
+  const [languageCode, setLanguageCode] = useState<LanguageCode>(briefLanguage(language));
   const [count, setCount] = useState(6);
+  const [types, setTypes] = useState<string[]>([]);
+  const [tone, setTone] = useState("");
+  const [topics, setTopics] = useState("");
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"generate" | "apply" | null>(null);
   const [error, setError] = useState("");
+  const [failureStatus, setFailureStatus] = useState("");
   const [success, setSuccess] = useState(false);
-  const [generation, setGeneration] = useState(0);
-  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const generateButton = useRef<HTMLButtonElement>(null);
   const active = useRef<AbortController | null>(null);
   const requestId = useRef(0);
+
   useEffect(() => {
     requestId.current += 1;
     active.current?.abort();
     setProposal(null);
-    setExcluded(new Set());
     setBusy(null);
     setError("");
+    setFailureStatus("");
     setSuccess(false);
+    setLanguageCode(briefLanguage(language));
     return () => {
       requestId.current += 1;
       active.current?.abort();
     };
   }, [surveyId, language]);
+
   useEffect(() => {
     if (success && !busy) generateButton.current?.focus();
   }, [success, busy]);
-  useEffect(() => {
-    if (generation) reviewHeading.current?.focus();
-  }, [generation]);
+
+  const brief = useMemo(
+    () => ({
+      audience: audience.trim(),
+      objective: objective.trim(),
+      language: languageCode,
+      count,
+      types,
+      tone: tone.trim(),
+      topics: splitTopics(topics),
+    }),
+    [audience, objective, languageCode, count, types, tone, topics],
+  );
+
+  const diagnostics = useMemo(
+    () => (proposal ? diagnoseProposal(proposal).warnings : []),
+    [proposal],
+  );
 
   async function post<T>(
     action: string,
     body: unknown,
     signal: AbortSignal,
+    headers?: Record<string, string>,
   ): Promise<T> {
     const token = localStorage.getItem("token");
     const tenant = localStorage.getItem("tenant");
@@ -86,101 +143,152 @@ export default function GoalSurveyComposer({
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Token ${token}` } : {}),
           ...(tenant ? { "X-Tenant-ID": tenant } : {}),
+          ...(headers || {}),
         },
         body: JSON.stringify(body),
       },
     );
-    if (!response.ok) {
-      if (response.status === 503) throw new Error(t("unavailable"));
-      if (response.status === 401 || response.status === 403)
-        throw new Error(t("permission"));
-      throw new Error(t("failed"));
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
     }
-    return response.json();
+    if (!response.ok) {
+      const detail = errorDetail(data);
+      let message = detail || t("failed");
+      if (response.status === 503) {
+        const status = (data as { status?: string } | null)?.status || "unavailable";
+        if (status === "timeout") message = t("timeout");
+        else if (status === "unavailable") message = t("unavailable");
+        else if (status === "invalid") message = t("invalidOutput");
+      } else if (response.status === 401 || response.status === 403) {
+        message = t("permission");
+      }
+      throw new ApiError(message, response.status, data);
+    }
+    return data as T;
   }
+
+  function statusMessage(status: string): string {
+    if (status === "timeout") return t("timeout");
+    if (status === "invalid") return t("invalidOutput");
+    if (status === "unavailable") return t("unavailable");
+    return t("failed");
+  }
+
   async function generate() {
-    if (disabled || busy || !goal.trim()) return;
+    if (disabled || busy || !objective.trim()) return;
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const id = ++requestId.current;
     setBusy("generate");
     setError("");
+    setFailureStatus("");
     setSuccess(false);
     try {
-      const result = await post<Proposal | { proposal: Proposal }>(
+      const result = await post<GenerateResponse>(
         "generate",
-        { goal: goal.trim(), audience: audience.trim(), language, count },
+        { brief },
         controller.signal,
       );
       if (id !== requestId.current) return;
-      const next = "proposal" in result ? result.proposal : result;
-      if (
-        !Array.isArray(next.sections) ||
-        !next.sections.some((section) => section.questions?.length)
-      )
-        throw new Error(t("failed"));
+      if (result.status !== "ok") {
+        // Preserve the brief and any manual edits; never fabricate a proposal.
+        setFailureStatus(result.status);
+        setError(statusMessage(result.status));
+        return;
+      }
+      const next = normalizeProposal(result.proposal);
+      if (!next) {
+        setFailureStatus("invalid");
+        setError(t("invalidOutput"));
+        return;
+      }
       setProposal(next);
-      setGeneration((value) => value + 1);
-      setExcluded(new Set());
     } catch (reason) {
-      if (!controller.signal.aborted && id === requestId.current)
+      if (controller.signal.aborted || id !== requestId.current) return;
+      if (reason instanceof ApiError && reason.status === 503) {
+        const status =
+          ((reason.data as { status?: string } | null)?.status as string) ||
+          "unavailable";
+        setFailureStatus(status);
+        setError(statusMessage(status));
+      } else {
         setError(reason instanceof Error ? reason.message : t("failed"));
+      }
     } finally {
       if (id === requestId.current) setBusy(null);
     }
   }
-  const included =
-    proposal?.sections.reduce(
-      (total, section, si) =>
-        total +
-        section.questions.filter((_, qi) => !excluded.has(`${si}:${qi}`))
-          .length,
-      0,
-    ) ?? 0;
-  const hasEmptyQuestion = proposal?.sections.some((section, si) =>
-    section.questions.some(
-      (question, qi) =>
-        !excluded.has(`${si}:${qi}`) && !question.question_text.trim(),
-    ),
-  );
+
   async function apply() {
-    if (!proposal || !included || disabled || busy || hasEmptyQuestion) return;
+    if (!proposal || disabled || busy) return;
     const controller = new AbortController();
     active.current = controller;
     const id = ++requestId.current;
     setBusy("apply");
     setError("");
-    const selected: Proposal = {
-      ...proposal,
-      sections: proposal.sections
-        .map((section, si) => ({
-          ...section,
-          questions: section.questions.filter(
-            (_, qi) => !excluded.has(`${si}:${qi}`),
-          ),
-        }))
-        .filter((section) => section.questions.length),
-    };
+    setFailureStatus("");
     try {
       await savePendingFields();
       if (controller.signal.aborted || id !== requestId.current) return;
+      const headers =
+        typeof revision === "number" ? { "If-Match": `"${revision}"` } : undefined;
       const result = await post<Survey | { survey: Survey }>(
         "apply-generated",
-        { proposal: selected },
+        { proposal },
         controller.signal,
+        headers,
       );
       if (id !== requestId.current) return;
       onApplied("survey" in result ? result.survey : result);
       setProposal(null);
       setSuccess(true);
     } catch (reason) {
-      if (!controller.signal.aborted && id === requestId.current)
-        setError(reason instanceof Error ? reason.message : t("failed"));
+      if (controller.signal.aborted || id !== requestId.current) return;
+      if (reason instanceof ApiError && reason.status === 409 && onConflict?.(reason)) {
+        return;
+      }
+      setError(reason instanceof Error ? reason.message : t("failed"));
     } finally {
       if (id === requestId.current) setBusy(null);
     }
   }
+
+  async function requestAlternatives(item: ProposalQuestion): Promise<AlternativesResult> {
+    const controller = new AbortController();
+    active.current = controller;
+    try {
+      const result = await post<AlternativesResult>(
+        "generate/alternatives",
+        { item, brief },
+        controller.signal,
+      );
+      return {
+        status: result.status || "ok",
+        alternatives: Array.isArray(result.alternatives) ? result.alternatives : [],
+        error: result.error,
+      };
+    } catch (reason) {
+      if (reason instanceof ApiError) {
+        const data = reason.data as { status?: string; error?: string } | null;
+        const status = data?.status || (reason.status === 503 ? "unavailable" : "invalid");
+        return { status, alternatives: [], error: data?.error || reason.message };
+      }
+      return { status: "unavailable", alternatives: [], error: t("alternativesFailed") };
+    }
+  }
+
+  function toggleType(type: string) {
+    setTypes((previous) =>
+      previous.includes(type)
+        ? previous.filter((entry) => entry !== type)
+        : [...previous, type],
+    );
+  }
+
   return (
     <details className={styles.composer} dir={direction} open={router.query.ai === "1"}>
       <summary className={styles.heading}>
@@ -194,10 +302,10 @@ export default function GoalSurveyComposer({
           {t("goal")}
           <textarea
             dir="auto"
-            value={goal}
-            onChange={(event) => setGoal(event.target.value)}
+            value={objective}
+            onChange={(event) => setObjective(event.target.value)}
             placeholder={t("placeholder")}
-            maxLength={4000}
+            maxLength={500}
             rows={3}
             disabled={disabled || !!busy}
           />
@@ -210,35 +318,102 @@ export default function GoalSurveyComposer({
               value={audience}
               onChange={(event) => setAudience(event.target.value)}
               placeholder={t("audiencePlaceholder")}
-              maxLength={1000}
+              maxLength={200}
               disabled={disabled || !!busy}
             />
           </label>
           <label className={styles.field}>
-            {t("count")}
+            {t("languageLabel")}
             <select
-              value={count}
-              onChange={(event) => setCount(Number(event.target.value))}
+              value={languageCode}
+              onChange={(event) => setLanguageCode(event.target.value as LanguageCode)}
               disabled={disabled || !!busy}
             >
-              {Array.from({ length: 15 }, (_, index) => (
-                <option key={index + 1} value={index + 1}>
-                  {index + 1}
+              {LANGUAGES.map((code) => (
+                <option key={code} value={code}>
+                  {t(`languageNames.${code}`)}
                 </option>
               ))}
             </select>
+          </label>
+          <label className={styles.field}>
+            {t("count")}
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={count}
+              onChange={(event) =>
+                setCount(Math.max(1, Math.min(50, Number(event.target.value) || 1)))
+              }
+              disabled={disabled || !!busy}
+            />
+          </label>
+        </div>
+        <fieldset className={styles.typeField} disabled={disabled || !!busy}>
+          <legend>{t("desiredTypes")}</legend>
+          <p className={styles.typeHint}>{t("desiredTypesHint")}</p>
+          {QUESTION_GROUPS.map((group) => (
+            <div key={group.group} className={styles.typeGroup}>
+              <span>{t(`groups.${group.group}`, { defaultValue: group.group })}</span>
+              <div className={styles.typeOptions}>
+                {group.types.map((type) => (
+                  <label key={type} className={styles.typeOption}>
+                    <input
+                      type="checkbox"
+                      checked={types.includes(type)}
+                      onChange={() => toggleType(type)}
+                    />
+                    {t(`types.${type}`, { defaultValue: type })}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </fieldset>
+        <div className={styles.fields}>
+          <label className={styles.field}>
+            {t("tone")}
+            <input
+              dir="auto"
+              value={tone}
+              onChange={(event) => setTone(event.target.value)}
+              placeholder={t("tonePlaceholder")}
+              maxLength={50}
+              disabled={disabled || !!busy}
+            />
+          </label>
+          <label className={styles.field}>
+            {t("topics")}
+            <input
+              dir="auto"
+              value={topics}
+              onChange={(event) => setTopics(event.target.value)}
+              placeholder={t("topicsPlaceholder")}
+              disabled={disabled || !!busy}
+            />
           </label>
         </div>
         <div className={styles.actions}>
           <button
             type="button"
             className={styles.primary}
-            disabled={disabled || !!busy || !goal.trim()}
+            disabled={disabled || !!busy || !objective.trim()}
             ref={generateButton}
             onClick={generate}
           >
             {busy === "generate" ? t("generating") : t("generate")}
           </button>
+          {failureStatus && (
+            <button
+              type="button"
+              className={styles.secondary}
+              disabled={disabled || !!busy}
+              onClick={generate}
+            >
+              {t("retry")}
+            </button>
+          )}
           <span>{t("manual")}</span>
         </div>
         {busy === "generate" && (
@@ -257,153 +432,22 @@ export default function GoalSurveyComposer({
           </p>
         )}
         {proposal && (
-          <div className={styles.review} key={generation}>
-            <div className={styles.reviewHeading}>
-              <h3 ref={reviewHeading} tabIndex={-1}>
-                {t("review")}
-              </h3>
-              <span role="status">{t("selected", { count: included })}</span>
-            </div>
-            <p className={styles.notice}>{t("unsaved")}</p>
-            <h4>{proposal.title}</h4>
-            <p>{proposal.description}</p>
-            {proposal.sections.map((section, si) => (
-              <div key={si} className={styles.section}>
-                <h4>{section.title}</h4>
-                {section.questions.map((question, qi) => {
-                  const key = `${si}:${qi}`;
-                  const questionId = `${composerId}-${si}-${qi}`;
-                  return (
-                    <div
-                      key={key}
-                      className={styles.question}
-                      style={{ display: "flex", alignItems: "flex-start" }}
-                    >
-                      <label
-                        style={{ padding: 14, cursor: "pointer", display: "flex" }}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={t("include")}
-                          aria-describedby={questionId}
-                          style={{
-                            width: 20,
-                            height: 20,
-                            margin: 0,
-                            accentColor: "#633e65",
-                          }}
-                          checked={!excluded.has(key)}
-                          disabled={!!busy || disabled}
-                          onChange={(event) =>
-                            setExcluded((previous) => {
-                              const next = new Set(previous);
-                              if (event.target.checked) next.delete(key);
-                              else next.add(key);
-                              return next;
-                            })
-                          }
-                        />
-                      </label>
-                      <details style={{ flex: 1, minWidth: 0 }}>
-                        <summary
-                          style={{ overflowWrap: "anywhere", paddingInlineStart: 0 }}
-                        >
-                          <span
-                            id={questionId}
-                            dir="auto"
-                            style={{
-                              textDecoration: excluded.has(key) ? "line-through" : undefined,
-                              color: !excluded.has(key) && !question.question_text.trim()
-                                ? "#9b3e36"
-                                : undefined,
-                            }}
-                          >
-                            {question.question_text || t("questionText")}
-                          </span>
-                          <small>
-                            {t(`types.${question.question_type}`, {
-                              defaultValue: question.question_type,
-                            })} · {question.is_required ? t("required") : t("optional")}
-                          </small>
-                        </summary>
-                        <div className={styles.questionBody}>
-                          <label className={styles.field}>
-                            {t("questionText")}
-                            <textarea
-                              dir="auto"
-                              required={!excluded.has(key)}
-                              aria-invalid={!excluded.has(key) && !question.question_text.trim()}
-                              value={question.question_text}
-                              disabled={!!busy || disabled}
-                              maxLength={2000}
-                              rows={2}
-                              onChange={(event) =>
-                                setProposal(
-                                  (previous) =>
-                                    previous && {
-                                      ...previous,
-                                      sections: previous.sections.map(
-                                        (item, index) =>
-                                          index === si
-                                            ? {
-                                                ...item,
-                                                questions: item.questions.map(
-                                                  (entry, index) =>
-                                                    index === qi
-                                                      ? {
-                                                          ...entry,
-                                                          question_text:
-                                                            event.target.value,
-                                                        }
-                                                      : entry,
-                                                ),
-                                              }
-                                            : item,
-                                      ),
-                                    },
-                                )
-                              }
-                            />
-                          </label>
-                          {question.options?.length > 0 && (
-                            <ul className={styles.options}>
-                              {question.options.map((option, index) => (
-                                <li key={index}>{option}</li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      </details>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-            <div className={styles.actions}>
-              <button
-                type="button"
-                className={styles.primary}
-                disabled={disabled || !!busy || !included || hasEmptyQuestion}
-                onClick={apply}
-              >
-                {busy === "apply"
-                  ? t("applying")
-                  : t("apply", { count: included })}
-              </button>
-              <button
-                type="button"
-                className={styles.secondary}
-                disabled={!!busy}
-                onClick={() => {
-                  setProposal(null);
-                  setError("");
-                  generateButton.current?.focus();
-                }}
-              >
-                {t("discard")}
-              </button>
-            </div>
-          </div>
+          <ProposalReview
+            proposal={proposal}
+            diagnostics={diagnostics}
+            disabled={disabled}
+            busy={busy === "apply" ? "apply" : null}
+            onProposalChange={setProposal}
+            onApply={apply}
+            onDiscard={() => {
+              setProposal(null);
+              setError("");
+              setFailureStatus("");
+              generateButton.current?.focus();
+            }}
+            onRequestAlternatives={requestAlternatives}
+            onError={setError}
+          />
         )}
       </div>
     </details>
