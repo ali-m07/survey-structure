@@ -38,7 +38,9 @@ class Command(BaseCommand):
         space, _ = Space.objects.get_or_create(tenant_id=tenant, name='Evaluation demo')
         Space.objects.get_or_create(tenant_id=tenant, name='Evaluation operations')
         people = {
+            'lead': ('demo_lead', 'admin'),
             'manager': ('demo_manager', 'admin'),
+            'employee': ('demo_employee', 'viewer'),
             'subject': ('demo_subject', 'viewer'),
             'peer1': ('demo_peer1', 'viewer'),
             'peer2': ('demo_peer2', 'viewer'),
@@ -50,10 +52,14 @@ class Command(BaseCommand):
             'reviewer': ('demo_reviewer', 'editor'),
         }
         users = {}
+        password = os.environ.get('EVALUATION_DEMO_PASSWORD')
         for key, (username, role) in people.items():
-            user, _ = User.objects.get_or_create(
+            user, created = User.objects.get_or_create(
                 username=username, defaults={'email': f'{username}@example.org'}
             )
+            if password:
+                user.set_password(password)
+                user.save(update_fields=['password'])
             users[key] = user
             member, _ = Membership.objects.get_or_create(
                 user=user, tenant_id=tenant, defaults={'role': role}

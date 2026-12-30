@@ -172,3 +172,18 @@ still not measured.
 
 The authenticated `/<locale>/surveys` route passed all checks in both motion
 modes.
+
+## Evaluation demo (180/360) local run
+
+Seed an isolated demo organization and set an ephemeral password for its users
+(never commit the password):
+
+```powershell
+docker compose --env-file deployment/.env.local exec -T -e EVALUATION_DEMO=1 -e EVALUATION_DEMO_PASSWORD=<ephemeral> api python manage.py seed_evaluation_demo
+# optional token URLs for the public task API (local only):
+docker compose --env-file deployment/.env.local exec -T -e EVALUATION_DEMO=1 -e EVALUATION_DEMO_PASSWORD=<ephemeral> api python manage.py seed_evaluation_demo --show-tokens
+```
+
+Demo accounts: `demo_lead` (organization admin, creates and releases cycles), `demo_employee` (subject), `demo_manager`, `demo_peer1..3`, `demo_report1..3`, `demo_reviewer` (independent reviewer), `demo_cycle_manager`. Tenant `demo-eval`.
+
+Browser check: `EVALUATION_DEMO_API=http://127.0.0.1:8003 EVALUATION_DEMO_PASSWORD=<ephemeral> E2E_BASE_URL=http://localhost:3000 E2E_CHANNEL=chrome node frontend/tests/evaluations.cjs` walks 180 create → self 4 / manager 3 → compute → approve → release → report 4/3/1 → goal → revoke.
