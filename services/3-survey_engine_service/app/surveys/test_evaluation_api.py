@@ -173,7 +173,7 @@ class EvaluationVerticalFixture(AuthoringFixture):
         self.outsider = User.objects.create_user("outsider2")
         Membership.objects.create(user=self.outsider, tenant_id="b", role="admin")
         self.outsider_client = self.api_client_for(self.outsider)
-        self.subject_user = User.objects.create_user("subject2")
+        self.subject_user = User.objects.create_user("subject2", email="subject2@example.org")
         Membership.objects.create(user=self.subject_user, tenant_id="a", role="viewer")
         self.subject_client = self.api_client_for(self.subject_user)
 
@@ -267,7 +267,7 @@ class EvaluationVerticalTests(EvaluationVerticalFixture, TestCase):
             self.cycle["id"], self.subject["id"], self.groups["manager"]["id"],
             rater_email="manager2@example.org",
         )
-        self.assertEqual(dup.status_code, 400, dup.data)
+        self.assertEqual(dup.status_code, 409, dup.data)
 
         launched = self.lead_client.post(EVAL + f"cycles/{self.cycle['id']}/launch/", {}, format="json")
         self.assertEqual(launched.status_code, 200, launched.data)
@@ -452,16 +452,16 @@ class EvaluationVerticalTests(EvaluationVerticalFixture, TestCase):
 
     def test_my_tasks_lists_own_assignment(self):
         self.setup_180()
-        manager = self.add_assignment(
-            self.cycle["id"], self.subject["id"], self.groups["manager"]["id"],
+        own = self.add_assignment(
+            self.cycle["id"], self.subject["id"], self.groups["self"]["id"],
             rater_email="subject2@example.org", rater_user=self.subject_user.pk,
         )
-        self.assertEqual(manager.status_code, 201, manager.data)
+        self.assertEqual(own.status_code, 201, own.data)
         self.lead_client.post(EVAL + f"cycles/{self.cycle['id']}/launch/", {}, format="json")
         tasks = self.subject_client.get(EVAL + "my-tasks/")
         self.assertEqual(tasks.status_code, 200, tasks.data)
         self.assertEqual(tasks.data["count"], 1)
-        self.assertEqual(tasks.data["results"][0]["token"], manager.data["token"])
+        self.assertEqual(tasks.data["results"][0]["token"], own.data["token"])
 
     def test_weight_validation_rejects_non_100(self):
         framework = self.make_framework()

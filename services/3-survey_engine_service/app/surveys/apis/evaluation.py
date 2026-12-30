@@ -424,7 +424,9 @@ def cycle_subjects(request, pk):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def cycle_assignments(request, pk):
-    cycle = _cycle(request, pk)
+    from ..models import DirectoryPerson
+
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
     _member(request, True)
     _require(request, 'edit_surveys')
     if cycle.status not in ('draft', 'scheduled'):
@@ -443,21 +445,50 @@ def cycle_assignments(request, pk):
         rater_user = User.objects.filter(pk=_int(data.get('rater_user'), 'rater_user'), survey_memberships__tenant_id=cycle.tenant_id).first()
         if rater_user is None:
             raise ValidationError({'rater_user': 'Rater user not found.'})
-    if group.kind == 'self':
-        if not rater_email or rater_email != subject.email:
-            raise ValidationError({'rater_email': 'Self assessments are only allowed for the subject.'})
+    directory_id = data.get('directory_rater')
+    if directory_id is not None:
+        if not isinstance(directory_id, str) or not directory_id or len(directory_id) > 120:
+            raise ValidationError({'directory_rater': 'Provide an external ID.'})
+        if cycle.identity_mode == 'anonymous' or rater_user or rater_email:
+            raise ValidationError({'directory_rater': 'Select one identity source for a tracked cycle.'})
+        profile = DirectoryPerson.objects.filter(
+            tenant_id=cycle.tenant_id, external_id=directory_id
+        ).values_list('profile', flat=True).first() or {}
+        rater_email = profile.get('email', '').lower()
+        rater_name = profile.get('name', '')
+        if not rater_email:
+            raise ValidationError({'directory_rater': 'Select a directory entry with an email address.'})
+    if rater_user and rater_email and rater_user.email.lower() != rater_email:
+        raise ValidationError({'rater_email': 'The account and email must match.'})
+    rater_email = rater_email or (rater_user.email.lower() if rater_user else '')
+    is_subject = bool(rater_email and rater_email == subject.email.lower()
+                      or rater_user and rater_user.pk == subject.user_id)
+    if (group.kind == 'self') != is_subject:
+        raise ValidationError({'rater_email': 'Self assessments are only allowed for the subject.'})
     if cycle.identity_mode == 'anonymous':
         rater_email = ''
         rater_name = ''
         rater_user = None
-    if rater_email and cycle.assignments.filter(subject=subject, group=group, rater_email=rater_email).exists():
-        raise ValidationError({'rater_email': 'This rater is already assigned to this group.'})
-    if rater_user and cycle.assignments.filter(subject=subject, group=group, rater_user=rater_user).exists():
-        raise ValidationError({'rater_user': 'This rater is already assigned to this group.'})
+    round_assignments = cycle.assignments.filter(subject=subject, round_number=cycle.revision)
+    match = Q(pk__in=[])
+    if rater_email:
+        match |= Q(rater_email__iexact=rater_email)
+    if rater_user:
+        match |= Q(rater_user=rater_user)
+    conflicts = list(round_assignments.filter(match)[:2])
+    if conflicts:
+        old = conflicts[0]
+        if (len(conflicts) != 1 or old.status != 'invited' or
+                data.get('replace_assignment') != old.pk):
+            return Response({'rater': 'Choose one role for this rater and subject in this round.',
+                             'assignment': old.pk}, status=409)
+        _audit(request, 'evaluation.assignment.replace', old, cycle_id=cycle.pk,
+               group=old.group_id, new_group=group.pk)
+        old.delete()
     assignment = CycleAssignment.objects.create(
         cycle=cycle, subject=subject, group=group, rater_user=rater_user,
         rater_name=rater_name, rater_email=rater_email,
-        token=secrets.token_urlsafe(32), status='invited',
+        token=secrets.token_urlsafe(32), status='invited', round_number=cycle.revision,
     )
     _audit(request, 'evaluation.assignment.create', assignment, cycle_id=cycle.pk)
     return Response({'id': assignment.pk, 'token': assignment.token,
