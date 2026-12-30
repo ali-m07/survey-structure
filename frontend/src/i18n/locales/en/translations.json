@@ -1,4 +1,6 @@
 {
+  "dualLanguage": "Show a second language",
+  "singleLanguage": "One language at a time",
   "title": "Translations",
   "back": "Back to editor",
   "target": "Translate into",

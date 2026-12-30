@@ -1225,6 +1225,8 @@ export default function Builder() {
                             settings: {
                               ...survey.settings,
                               language: value,
+                              secondary_language: value === survey.settings?.secondary_language
+                                ? (survey.settings?.language || "fa") : survey.settings?.secondary_language,
                             },
                           }),
                         );
@@ -1233,6 +1235,23 @@ export default function Builder() {
                       <option value="fa">فارسی</option>
                       <option value="en">English</option>
                       <option value="fr">Français</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    {translate("dualLanguage")}{" "}
+                    <select
+                      value={survey.settings?.secondary_language || ""}
+                      onChange={(event) => {
+                        const secondary_language = event.target.value || undefined;
+                        action(() => patch("surveys", survey.id, {
+                          settings: { ...survey.settings, secondary_language },
+                        }));
+                      }}
+                    >
+                      <option value="">{translate("singleLanguage")}</option>
+                      {Object.entries({ fa: "فارسی", en: "English", fr: "Français" })
+                        .filter(([code]) => code !== (survey.settings?.language || "fa"))
+                        .map(([code, name]) => <option key={code} value={code}>{name}</option>)}
                     </select>
                   </label>
                   <label className="block">

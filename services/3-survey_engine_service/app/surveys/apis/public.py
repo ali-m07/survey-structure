@@ -34,7 +34,7 @@ def public_survey(request, pk):
     available(survey, request.query_params.get('token'))
     data = SurveySerializer(survey).data
     for key in ('can_edit','space','tenant_id','created_by_id','participant_count','submission_count','blockchain_hash'): data.pop(key,None)
-    data['settings'] = {k:v for k,v in survey.settings.items() if k in ('language','welcome','allow_multiple','invitation_only','randomize_questions','randomize_options','partial_responses','theme')}
+    data['settings'] = {k:v for k,v in survey.settings.items() if k in ('language','secondary_language','welcome','allow_multiple','invitation_only','randomize_questions','randomize_options','partial_responses','theme')}
     return Response(data)
 
 @api_view(['POST'])

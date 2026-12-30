@@ -6,7 +6,6 @@ import { useRouter } from "next/router";
 import { apiClient, SURVEY_API } from "../../services/api";
 import { Survey } from "../../types/survey";
 import { SurveyRunner } from "../../components/SurveyRunner";
-import { surveyForLocale } from "../../lib/surveyLocalization";
 export default function PublicSurvey() {
   const { t } = useTranslation("survey");
   const { direction, locale } = useLocale();
@@ -25,10 +24,6 @@ export default function PublicSurvey() {
         ? { responseId: resumeResponseId, token: resumeToken }
         : undefined,
     [resumeResponseId, resumeToken],
-  );
-  const localizedSurvey = useMemo(
-    () => survey && surveyForLocale(survey, locale),
-    [survey, locale],
   );
   useEffect(() => {
     if (!router.isReady) return;
@@ -77,10 +72,10 @@ export default function PublicSurvey() {
         <div className="flex justify-end mb-4">
           <LanguageSwitcher />
         </div>
-        {localizedSurvey ? (
+        {survey ? (
           <SurveyRunner
-            key={`${localizedSurvey.id}:${token || ""}:${resume?.responseId || ""}`}
-            survey={localizedSurvey}
+            key={`${survey.id}:${token || ""}:${resume?.responseId || ""}`}
+            survey={survey}
             token={token}
             invitationToken={token}
             resume={resume}

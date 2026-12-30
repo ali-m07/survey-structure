@@ -1,11 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Survey, Question, QUESTION_CAPABILITIES } from "../types/survey";
+import { Survey, Question, QUESTION_CAPABILITIES, SurveyLocale } from "../types/survey";
 import { apiClient, ApiError, SURVEY_API } from "../services/api";
 import QuestionContent from "./QuestionContent";
 import { activeQuestions, present } from "../lib/logic";
 import { useLocale } from "../i18n/LocaleProvider";
-import { optionLabelForLocale } from "../lib/surveyLocalization";
+import { optionLabelForLocale, pairedLabel, surveyDisplay } from "../lib/surveyLocalization";
 import styles from "./SurveyRunner.module.css";
 import {
   Theme,
@@ -79,7 +79,7 @@ function validate(
   return "";
 }
 export function SurveyRunner({
-  survey,
+  survey: source,
   preview = false,
   token,
   invitationToken,
@@ -95,6 +95,17 @@ export function SurveyRunner({
 }) {
   const { t } = useTranslation("survey");
   const { locale } = useLocale();
+  const { survey, primary, secondary, parallel } = useMemo(
+    () => surveyDisplay(source, preview ? undefined : locale), [source, preview, locale],
+  );
+  const alternateQuestions = useMemo(() => new Map(
+    parallel?.sections.flatMap(section => section.questions.map(question => [question.id, question] as const)),
+  ), [parallel]);
+  function second(first?: string, other?: string) {
+    if (!secondary || !other || other === first) return null;
+    return <span lang={secondary} dir={secondary === "fa" ? "rtl" : "ltr"}
+      className="block mt-1 text-[0.9em] font-normal">{other}</span>;
+  }
   const invite = invitationToken ?? token;
   const theme: Theme = useMemo(() => themeFromSettings(survey.settings), [survey.settings]);
   const vars = useMemo(() => themeCssVars(theme), [theme]);
@@ -266,6 +277,7 @@ export function SurveyRunner({
     .filter((s) => s.questions.length);
   const currentPage = Math.min(page, Math.max(0, sections.length - 1));
   const current = sections[currentPage];
+  const alternateSection = parallel?.sections.find(s => s.id === current?.id);
   const oneQuestion = theme.mode === "one_question";
   const safeIndex = current ? Math.min(questionIndex, Math.max(0, current.questions.length - 1)) : 0;
   const shownQuestions = oneQuestion && current ? [current.questions[safeIndex]] : current?.questions || [];
@@ -498,10 +510,12 @@ export function SurveyRunner({
   };
 
   const logo = isValidLogoUrl(theme.logo_url) ? theme.logo_url : "";
-  const welcomeTitle = themeText(theme.welcome_title, locale) || survey.title;
-  const welcomeText = themeText(theme.welcome_text, locale) || survey.description;
-  const completionTitle = themeText(theme.completion_title, locale) || (preview ? t("previewDone") : t("submitted"));
-  const completionText = themeText(theme.completion_text, locale) || t("thanks");
+  const welcomeTitle = themeText(theme.welcome_title, primary) || survey.title;
+  const welcomeText = themeText(theme.welcome_text, primary) || survey.description;
+  const finishTitle = (lng: SurveyLocale) => themeText(theme.completion_title, lng) || t(preview ? "previewDone" : "submitted", { lng });
+  const finishText = (lng: SurveyLocale) => themeText(theme.completion_text, lng) || t("thanks", { lng });
+  const completionTitle = finishTitle(primary);
+  const completionText = finishText(primary);
 
   if (survey.settings?.welcome === true && !started && !done) {
     if (!ready || resuming) return <p role="status">{t("loading")}</p>;
@@ -509,8 +523,10 @@ export function SurveyRunner({
       <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
         className={`mx-auto max-w-3xl px-6 py-16 text-center shadow-sm break-words ${styles.root} ${styles.card}`}>
         {logo && <img src={logo} alt="" className={styles.logo} />}
-        <h1 className="text-3xl font-bold" dir="auto">{welcomeTitle}</h1>
-        {welcomeText && <p dir="auto" className={`mx-auto my-6 max-w-lg whitespace-pre-wrap leading-8 ${styles.muted}`}>{welcomeText}</p>}
+        <h1 className="text-3xl font-bold" dir="auto">{welcomeTitle}
+          {secondary && second(welcomeTitle, themeText(theme.welcome_title, secondary) || parallel?.title)}</h1>
+        {welcomeText && <p dir="auto" className={`mx-auto my-6 max-w-lg whitespace-pre-wrap leading-8 ${styles.muted}`}>{welcomeText}
+          {secondary && second(welcomeText, themeText(theme.welcome_text, secondary) || parallel?.description)}</p>}
         {resumeNotice && <p role="status" className={styles.accent}>{resumeNotice}</p>}
         {consentText && !preview && partialEnabled && (
           <label className={`mx-auto my-4 flex max-w-lg items-start gap-2 text-start ${styles.muted}`}>
@@ -528,8 +544,8 @@ export function SurveyRunner({
       <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
         className={`p-8 text-center space-y-4 shadow-sm ${styles.root} ${styles.card}`}>
         {logo && <img src={logo} alt="" className={styles.logo} />}
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">{completionTitle}</h1>
-        <p>{completionText}</p>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">{completionTitle}{secondary && second(completionTitle, finishTitle(secondary))}</h1>
+        <p>{completionText}{secondary && second(completionText, finishText(secondary))}</p>
         {(preview || survey.settings?.allow_multiple) && (
           <button
             className={`px-5 py-3 ${styles.secondary}`}
@@ -561,8 +577,8 @@ export function SurveyRunner({
       className={`p-4 md:p-8 shadow-sm break-words ${styles.root} ${styles.card}`}
     >
       {logo && <img src={logo} alt="" className={styles.logo} />}
-      <h1 className="text-2xl font-bold">{survey.title}</h1>
-      {survey.description && <p className={`whitespace-pre-wrap leading-7 ${styles.muted}`}>{survey.description}</p>}
+      <h1 className="text-2xl font-bold">{survey.title}{second(survey.title, parallel?.title)}</h1>
+      {survey.description && <p className={`whitespace-pre-wrap leading-7 ${styles.muted}`}>{survey.description}{second(survey.description, parallel?.description)}</p>}
       {preview ? (
         <p className="bg-yellow-50 p-3">{t("previewNotice")}</p>
       ) : (
@@ -644,8 +660,8 @@ export function SurveyRunner({
           {!current && <p role="status">{t("noVisibleQuestions")}</p>}
           {current && (
             <>
-              <h2 ref={heading} tabIndex={-1} className="text-xl font-bold">{current.title}</h2>
-              {current.description && <p className={styles.muted}>{current.description}</p>}
+              <h2 ref={heading} tabIndex={-1} className="text-xl font-bold">{current.title}{second(current.title, alternateSection?.title)}</h2>
+              {current.description && <p className={styles.muted}>{current.description}{second(current.description, alternateSection?.description)}</p>}
               {shownQuestions.map((q) => (
                 <div
                   key={q.id}
@@ -662,7 +678,14 @@ export function SurveyRunner({
                       html={q.question_html}
                       answers={visibleAnswers}
                     />
-                    {q.validation_rules?.secondary_text && (
+                    {secondary && alternateQuestions.has(q.id) && (() => {
+                      const other = alternateQuestions.get(q.id)!;
+                      if (other.question_text === q.question_text && other.question_html === q.question_html) return null;
+                      return <div dir={secondary === "fa" ? "rtl" : "ltr"} lang={secondary} className="mt-2 font-normal">
+                        <QuestionContent text={other.question_text} html={other.question_html} answers={visibleAnswers} />
+                      </div>;
+                    })()}
+                    {!secondary && q.validation_rules?.secondary_text && (
                       <div dir='auto' className={`mt-2 whitespace-pre-wrap break-words font-medium ${styles.accent}`}>
                         {q.validation_rules.secondary_text}
                       </div>
@@ -671,6 +694,8 @@ export function SurveyRunner({
                   </div>
                   <QuestionAnswerInput
                     q={q}
+                    primary={primary}
+                    secondary={secondary}
                     shuffleSeed={
                       survey.settings?.randomize_options
                         ? preview
@@ -689,7 +714,8 @@ export function SurveyRunner({
                   />
                   {errors[q.id] && (
                     <p id={`error-${q.id}`} role="alert" className={styles.errorText}>
-                      {errors[q.id]}
+                      {validate(q, answers[q.id], (key, options) => String(t(key, { ...options, lng: primary })))}
+                      {secondary && second("", validate(q, answers[q.id], (key, options) => String(t(key, { ...options, lng: secondary }))))}
                     </p>
                   )}
                 </div>
@@ -738,20 +764,33 @@ export function SurveyRunner({
 }
 export function QuestionAnswerInput({
   q,
+  primary,
+  secondary,
   value,
   onChange,
   shuffleSeed,
   inputId,
 }: {
   q: Question;
+  primary?: SurveyLocale;
+  secondary?: SurveyLocale;
   inputId?: string;
   shuffleSeed?: string;
   value: any;
   onChange: (v: any) => void;
 }) {
-  const { t } = useTranslation("survey");
-  const { locale } = useLocale();
-  const matrixLabels = q.translations?.[locale] as Record<string, string> | undefined;
+  const { t: translate } = useTranslation("survey");
+  const { locale: fallback } = useLocale();
+  const locale = primary || fallback;
+  const t = (key: string, values?: { number: number }) => pairedLabel(translate(key, { ...values, lng: locale }), locale,
+    secondary && translate(key, { ...values, lng: secondary }), secondary);
+  const label = (option: string, field?: string) => {
+    const read = (language: SurveyLocale) => {
+      const matrix = q.translations?.[language] as Record<string, string> | undefined;
+      return (field && matrix?.[field + option]) || (field === "matrix_rows_" ? option : choiceLabel(q, option, language));
+    };
+    return pairedLabel(read(locale), locale, secondary && read(secondary), secondary);
+  };
   const r = q.validation_rules || {};
   const identity = inputId || String(q.id);
   const common = {
@@ -834,7 +873,7 @@ export function QuestionAnswerInput({
         ? shuffleOptions(q.options, `${shuffleSeed}:${q.id}`)
         : q.options;
     if (QUESTION_CAPABILITIES[q.question_type]?.dropdown && r.presentation === "dropdown") {
-      return <FilteredChoice key={identity} options={options} labels={choiceLabels(q, options, locale)} labelId={common["aria-labelledby"]} value={value} onChange={onChange} allowOther={!!r.allow_other} otherOption={t("otherOption")} otherPlaceholder={t("otherOptionPlaceholder")} />;
+      return <FilteredChoice key={identity} options={options} labels={Object.fromEntries(options.map(option => [option, label(option)]))} labelId={common["aria-labelledby"]} value={value} onChange={onChange} allowOther={!!r.allow_other} otherOption={t("otherOption")} otherPlaceholder={t("otherOptionPlaceholder")} />;
     }
     return (
       <div
@@ -870,7 +909,7 @@ export function QuestionAnswerInput({
                 )
               }
             />{" "}
-            <span>{choiceLabel(q, option, locale)}</span>
+            <span>{label(option)}</span>
           </label>
         ))}
         {r.allow_other && ["single_choice", "multiple_choice"].includes(q.question_type) && (
@@ -941,7 +980,7 @@ export function QuestionAnswerInput({
       <div className="space-y-3">
         {(r.rows || []).map((row) => (
           <label key={row} className="block">
-            {matrixLabels?.["matrix_rows_" + row] || row}
+            {label(row, "matrix_rows_")}
             <select
               {...common}
               value={value?.[row] || ""}
@@ -949,7 +988,7 @@ export function QuestionAnswerInput({
             >
               <option value="">{t("select")}</option>
               {(r.columns || q.options).map((column) => (
-                <option key={column} value={column}>{matrixLabels?.["matrix_columns_" + column] || choiceLabel(q, column, locale)}</option>
+                <option key={column} value={column}>{label(column, "matrix_columns_")}</option>
               ))}
             </select>
           </label>
@@ -979,7 +1018,7 @@ export function QuestionAnswerInput({
                     !selected.includes(option) || selected[i] === option,
                 )
                 .map((option) => (
-                  <option key={option} value={option}>{choiceLabel(q, option, locale)}</option>
+                  <option key={option} value={option}>{label(option)}</option>
                 ))}
             </select>
           </label>
@@ -1011,9 +1050,6 @@ function choiceLabel(q: Question, option: string, locale: "fa" | "en" | "fr") {
   return index < 0 ? option : optionLabelForLocale(q, index, locale);
 }
 
-function choiceLabels(q: Question, options: string[], locale: "fa" | "en" | "fr") {
-  return Object.fromEntries(options.map((option) => [option, choiceLabel(q, option, locale)]));
-}
 
 function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowOther, otherOption, otherPlaceholder }: {
   options: string[];

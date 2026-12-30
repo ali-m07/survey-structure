@@ -1,4 +1,5 @@
 from io import BytesIO
+from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -45,6 +46,30 @@ class TranslationTests(AuthoringFixture, TestCase):
         self.assertNotIn("onclick", self.choice.translations["fr"]["question_html"])
         self.assertEqual(self.choice.option_translations[self.choice.option_ids[0]]["fr"], "Deux")
         self.assertEqual(self.client.post(self.endpoint, payload, format="json").status_code, 409)
+
+    def test_dual_display_does_not_duplicate_a_question_or_change_its_answer_key(self):
+        for invalid in ("fa", "es", []):
+            response = self.client.patch(self.url, {"settings": {"language": "fa", "secondary_language": invalid}}, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+        settings = {"language": "fa", "secondary_language": "fr"}
+        response = self.client.patch(self.url, {"settings": settings}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.survey.refresh_from_db()
+        self.survey.status = "active"
+        self.survey.save()
+        public = f"/api/v1/survey/public/surveys/{self.survey.pk}/"
+        data = self.client.get(public).data
+        self.assertEqual(data["settings"]["secondary_language"], "fr")
+        questions = data["sections"][0]["questions"]
+        self.assertEqual(sum(q["id"] == self.choice.pk for q in questions), 1)
+        for language in ("fa", "fr"):
+            result = self.client.post(public + "submit/", {
+                "language": language, "response_id": str(uuid4()),
+                "answers": [{"question": self.choice.pk, "value": "Blue"}],
+            }, format="json")
+            self.assertEqual(result.status_code, 201, result.data)
+            answer = self.choice.answers.get(submission_id=result.data["id"])
+            self.assertEqual(answer.selected_option_ids, [self.choice.option_ids[1]])
 
     def test_draft_permissions(self):
         self.member.role = "viewer"
