@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import LanguageSwitcher from "../components/LanguageSwitcher";
+import TokenCycles from "../components/TokenCycles";
 import { useAuth } from "../hooks/useAuth";
 import { useLocale } from "../i18n/LocaleProvider";
 import { ApiError, apiClient, SURVEY_API } from "../services/api";
@@ -24,7 +25,8 @@ type Goal = {id:number; title:string; status:string; coach:number|null; feedback
   & Record<typeof goalFields[number],string> & Record<typeof dates[number],string|null>;
 type RequestItem = Pick<Goal,"id"|"title"|"behavior_code"|"baseline"|"target"|"evidence"> &
   {subject__cycle_id:number; subject__name:string; feedback_requested_at:string};
-type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[]; feedback: RequestItem[] };
+type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[]; feedback: RequestItem[];
+  notices?: Pick<Cycle, "id" | "name" | "status">[] };
 type Scores = { self_100:number|null; others_100:number|null; gap_100:number|null; self: number | null; others: number | null; gap: number | null };
 type Report = Scores & {
   competencies: (Scores & { name: string; groups: Record<string, number | null> })[];
@@ -357,6 +359,9 @@ export default function Evaluations() {
           <button type="button" onClick={() => void run(async () => {setShown(undefined);await load();})}>{label("refresh")}</button>
         </div>
         {data && !data.tasks.length && <p>{label("noTasks")}</p>}
+        {data?.notices?.map(cycle => <p className={css.note} key={cycle.id} role="status">
+          <bdi>{cycle.name}</bdi> · {label(cycle.status)}
+        </p>)}
         {data?.tasks.map(task => <AnswerForm key={task.id} task={task} submit={submit}/>)}
         {data?.feedback?.map(item => <form key={item.id} className={css.card} onSubmit={event => {
           event.preventDefault();
@@ -380,8 +385,10 @@ export default function Evaluations() {
             if (cycle.status === "open") actions.push("compute", "pause", "cancelCycle");
             if (cycle.status === "paused") actions.push("resume", "cancelCycle");
             if (cycle.status === "approved") actions.push("release");
-            if (cycle.status === "released") actions.push("revoke");
-            if (["computed","approved","released","revoked"].includes(cycle.status)) actions.push("reopen");
+            if (cycle.status === "released") actions.push("follow_up");
+            if (cycle.status === "follow_up") actions.push("archive");
+            if (["released","follow_up","archived"].includes(cycle.status)) actions.push("revoke");
+            if (["computed","approved","released","revoked","follow_up","archived"].includes(cycle.status)) actions.push("reopen");
           }
           const expanded = shown?.id === cycle.id && cycle.can_report;
           return <article key={cycle.id} className={expanded ? css.selected : css.card}>
@@ -408,6 +415,7 @@ export default function Evaluations() {
           </article>;
         })}
       </fieldset>
+      {auth.authenticated && auth.tenant && <TokenCycles key={String(auth.tenant)} />}
     </div>
   </main>;
 }

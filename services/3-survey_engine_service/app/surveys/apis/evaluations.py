@@ -136,7 +136,7 @@ def rights(request, cycle, subject):
               operator_allowed(organization_member(request),
                                allowed_spaces(request).get(pk=cycle.space_id)))
     reviewer = cycle.reviewer_id == request.user.pk and subject.user_id != request.user.pk
-    released = (subject.user_id == request.user.pk and cycle.status == 'released'
+    released = (subject.user_id == request.user.pk and cycle.status in ('released', 'follow_up', 'archived')
                 and cycle.releases.filter(subject=subject, audience='subject',
                                           released_at__isnull=False, revoked_at__isnull=True).exists())
     return manage, reviewer, released
@@ -187,7 +187,11 @@ def index(request):
         'feedback_requested_at', 'evidence'))
     for item in feedback:
         item['feedback_requested_at'] = item['feedback_requested_at'].isoformat()
-    return Response({'spaces': spaces, 'cycles': rows, 'tasks': tasks, 'feedback': feedback},
+    notices = list(visible.filter(
+        assignments__rater_user=request.user,
+        status__in=('paused', 'cancelled', 'follow_up', 'archived'),
+    ).order_by('-updated_at').values('id', 'name', 'status').distinct()[:25])
+    return Response({'spaces': spaces, 'cycles': rows, 'tasks': tasks, 'feedback': feedback, 'notices': notices},
                     headers={'Cache-Control': 'no-store'})
 
 
@@ -257,7 +261,9 @@ def transition(request, pk, operation):
         raise PermissionDenied()
     allowed = {'compute': ['open'], 'approve': ['computed'], 'release': ['approved'],
                'pause': ['open'], 'resume': ['paused'], 'cancel': ['open', 'paused'],
-               'revoke': ['released'], 'reopen': ['computed', 'approved', 'released', 'revoked']}
+               'follow_up': ['released'], 'archive': ['follow_up'],
+               'revoke': ['released', 'follow_up', 'archived'],
+               'reopen': ['computed', 'approved', 'released', 'revoked', 'follow_up', 'archived']}
     if cycle.status not in allowed.get(operation, []):
         return Response(status=409)
     now = timezone.now()
@@ -273,6 +279,8 @@ def transition(request, pk, operation):
             from .assignment_states import PENDING, transition as transition_assignment
             for task in tasks.select_for_update().filter(status__in=PENDING):
                 transition_assignment(task, 'revoked', request.user)
+    elif operation in ('follow_up', 'archive'):
+        cycle.status = 'follow_up' if operation == 'follow_up' else 'archived'
     elif operation == 'compute':
         from ..services.evaluation_scoring import score_subject
         if tasks.exclude(status='submitted').exists():
