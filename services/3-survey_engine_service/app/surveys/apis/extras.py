@@ -86,17 +86,25 @@ def member_detail(request,pk):
 def webhooks(request,pk):
     org=admin(request) if request.method=='POST' else tenant(request)
     survey=get_object_or_404(allowed_surveys(request), pk=pk)
-    if request.method=='GET': return Response(list(survey.webhooks.values('id','url','enabled')))
+    if request.method=='GET':
+        from .webhooks import webhook_payload
+        return Response([webhook_payload(hook) for hook in survey.webhooks.order_by('id')])
     from app.surveys.services.webhooks import validate_url
+    from app.surveys.models import Webhook as WebhookModel
     url=request.data.get('url');validate_url(url)
-    obj=Webhook.objects.create(survey=survey,url=url,secret=secrets.token_hex(32))
-    return Response({'id':obj.id,'url':obj.url,'enabled':True,'secret':obj.secret},status=201)
+    event_types=request.data.get('event_types', [])
+    allowed_types={'response.completed','webhook.test'}
+    if not isinstance(event_types, list) or any(not isinstance(item, str) or item not in allowed_types for item in event_types):
+        raise ValidationError({'event_types':'Unknown event type.'})
+    obj=Webhook.objects.create(survey=survey,url=url,secret=secrets.token_hex(32),event_types=event_types)
+    audit(request, 'create.webhook', obj)
+    return Response({'id':obj.id,'url':obj.url,'enabled':True,'secret':obj.secret,'event_types':obj.event_types,'masked_secret':obj.masked_secret()},status=201)
 
 @api_view(['GET','POST','DELETE'])
 def webhook_detail(request,pk):
     org=admin(request);obj=get_object_or_404(Webhook,pk=pk,survey__tenant_id=org)
     if request.method=='DELETE': obj.delete();return Response(status=204)
     if request.method=='POST':
-        from app.surveys.services.webhooks import deliver
-        for delivery in obj.deliveries.exclude(status='delivered').filter(attempts__lt=5): deliver(delivery)
+        from app.surveys.services.webhooks import process_due
+        process_due(limit=100, webhook=obj)
     return Response(list(obj.deliveries.order_by('-created_at').values('id','submission_id','status','attempts','error','created_at','delivered_at')[:100]))

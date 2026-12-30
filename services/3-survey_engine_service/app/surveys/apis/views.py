@@ -15,7 +15,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
-from app.surveys.models import Space, Survey, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership
+from app.surveys.models import Space, Survey, SurveyRevision, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership, SavedReportView
+from app.surveys.services.revisions import bump, check_revision, expected_revision, snapshot
 from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
 from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member
 from .space_members import ManagedSpaceSerializer
@@ -58,14 +59,56 @@ class ScopedViewSet(viewsets.ModelViewSet):
             if name in self.request.query_params and name in [f.name for f in self.queryset.model._meta.fields]:
                 qs = qs.filter(**{name+'_id':self.request.query_params[name]})
         return qs if qs.ordered else qs.order_by("pk")
+
+    def revision_surveys(self, instance=None, data=None):
+        data = data or {}
+        found = []
+        if isinstance(instance, Survey):
+            found.append(instance)
+        elif isinstance(instance, Section):
+            found.append(instance.survey)
+        elif isinstance(instance, Question):
+            found.append(instance.section.survey)
+        target = data.get('survey') or getattr(data.get('section'), 'survey', None)
+        if target is not None:
+            found.append(target)
+        return list({s.pk: s for s in found if s is not None}.values())
+
+    def lock_revision(self, surveys):
+        expected = expected_revision(self.request)
+        rows = []
+        for survey in sorted(surveys, key=lambda s: s.pk):
+            row = allowed_surveys(self.request, True).select_for_update().get(pk=survey.pk)
+            editable(row)
+            check_revision(row, expected)
+            rows.append(row)
+        return rows
+
+    @transaction.atomic
     def perform_create(self, serializer):
-        obj=serializer.save()
-        audit(self.request,'create.'+obj._meta.model_name,obj)
+        rows = self.lock_revision(self.revision_surveys(data=serializer.validated_data))
+        obj = serializer.save()
+        for row in rows:
+            bump(row)
+        audit(self.request, 'create.'+obj._meta.model_name, obj)
+
+    @transaction.atomic
     def perform_update(self, serializer):
-        obj=serializer.save()
-        audit(self.request,'update.'+obj._meta.model_name,obj)
+        rows = self.lock_revision(self.revision_surveys(instance=serializer.instance, data=serializer.validated_data))
+        obj = serializer.save()
+        for row in rows:
+            bump(row)
+        audit(self.request, 'update.'+obj._meta.model_name, obj)
+
+    @transaction.atomic
     def perform_destroy(self, instance):
         survey = instance if isinstance(instance, Survey) else getattr(instance, 'survey', None) or instance.section.survey
+        rows = self.lock_revision([survey]) if isinstance(instance, (Section, Question)) else []
+        if rows:
+            audit(self.request, 'delete.'+instance._meta.model_name, instance)
+            instance.delete()
+            bump(rows[0])
+            return
         editable(survey)
         audit(self.request, 'delete.'+instance._meta.model_name, instance)
         instance.delete()
@@ -169,8 +212,50 @@ class SurveyViewSet(ScopedViewSet):
         survey = self.get_object()
         tenant(request, True)
         editable(survey)
-        from app.surveys.services.generation import generate_proposal
-        return Response({'proposal': generate_proposal(request.data)})
+        from app.surveys.services.generation import diagnose_proposal, generate_proposal
+        data = request.data
+        brief = data.get('brief') if isinstance(data, dict) and 'brief' in data else data
+        result = generate_proposal(brief, user_id=request.user.pk, survey_id=survey.pk)
+        if result['status'] != 'ok':
+            body = {'status': result['status'], 'error': result['error'], 'brief': result['brief']}
+            if result.get('cancelled'):
+                body['cancelled'] = True
+            return Response(body, status=503)
+        existing = list(Question.objects.filter(section__survey=survey).values_list('question_text', flat=True))
+        diagnostics = diagnose_proposal(result['proposal'], existing=existing)
+        return Response({'proposal': result['proposal'], 'status': 'ok', 'brief': result['brief'], 'diagnostics': diagnostics})
+
+    @action(detail=True, methods=['post'], url_path='generate/alternatives', throttle_classes=[GenerationThrottle])
+    def generate_alternatives(self, request, pk=None):
+        survey = self.get_object()
+        tenant(request, True)
+        editable(survey)
+        from app.surveys.services.generation import generate_alternatives
+        if not isinstance(request.data, dict):
+            raise ValidationError('Expected an object.')
+        item = request.data.get('item')
+        brief = request.data.get('brief')
+        if brief is None:
+            wording = item.get('question_text') if isinstance(item, dict) and isinstance(item.get('question_text'), str) else ''
+            brief = {'objective': wording[:500] or 'Survey question'}
+        result = generate_alternatives(item, brief, user_id=request.user.pk, survey_id=survey.pk)
+        if result['status'] != 'ok':
+            return Response(result, status=503)
+        return Response(result)
+
+    @action(detail=True, methods=['post'], url_path='generate/cancel')
+    def generate_cancel(self, request, pk=None):
+        # Cancellation is cooperative: the flag is checked before and after the provider call.
+        survey = self.get_object()
+        tenant(request, True)
+        editable(survey)
+        from app.surveys.services.generation import clear_cancel, is_cancelled, request_cancel
+        cancel = request.data.get('cancelled', True) if isinstance(request.data, dict) else True
+        if cancel:
+            request_cancel(request.user.pk, survey.pk)
+        else:
+            clear_cancel(request.user.pk, survey.pk)
+        return Response({'cancelled': is_cancelled(request.user.pk, survey.pk)})
 
     @action(detail=True, methods=['post'], url_path='apply-generated')
     @transaction.atomic
@@ -178,10 +263,27 @@ class SurveyViewSet(ScopedViewSet):
         tenant(request, True)
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
         editable(survey)
+        check_revision(survey, expected_revision(request))
         from app.surveys.services.generation import validate_proposal
         if not isinstance(request.data, dict):
             raise ValidationError('Expected a proposal object.')
-        proposal = validate_proposal(request.data.get('proposal'))
+        if 'proposal' in request.data:
+            raw = request.data['proposal']
+        else:
+            raw = {key: value for key, value in request.data.items() if key != 'expected_revision'}
+        if isinstance(raw, list):
+            raw = {
+                'title': request.data.get('title') or survey.title or 'Generated questions',
+                'description': request.data.get('description', ''),
+                'sections': [{'title': request.data.get('section_title') or 'Questions', 'questions': raw}],
+            }
+        elif isinstance(raw, dict) and 'sections' in raw:
+            raw = {
+                'title': raw.get('title') or survey.title or 'Generated questions',
+                'description': raw.get('description', request.data.get('description', '')),
+                'sections': raw['sections'],
+            }
+        proposal = validate_proposal(raw)
         existing = survey.sections.order_by('-order', '-id').first()
         next_order = existing.order + 1 if existing else 0
         for offset, section in enumerate(proposal['sections']):
@@ -194,6 +296,7 @@ class SurveyViewSet(ScopedViewSet):
         if not survey.description.strip():
             survey.description = proposal['description']; fields.append('description')
         survey.save(update_fields=fields + ['updated_at'])
+        bump(survey)
         audit(request, 'apply_generated.survey', survey)
         return Response(self.get_serializer(survey).data, status=201)
     @action(detail=True, methods=['post'], url_path='bulk-questions')
@@ -202,6 +305,7 @@ class SurveyViewSet(ScopedViewSet):
         tenant(request, True)
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
         editable(survey)
+        check_revision(survey, expected_revision(request))
         if not isinstance(request.data, dict):
             raise ValidationError('Expected an object.')
         items = request.data.get('questions')
@@ -239,7 +343,7 @@ class SurveyViewSet(ScopedViewSet):
             serializer.save()
         from app.surveys.services.validation import validate_structure
         validate_structure(survey)
-        survey.save(update_fields=['updated_at'])
+        bump(survey)
         audit(request, 'bulk_questions.survey', survey)
         return Response(self.get_serializer(survey).data, status=201)
 
@@ -249,6 +353,7 @@ class SurveyViewSet(ScopedViewSet):
         # acquiring the lock so the deletion collector sees newly added rows.
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=instance.pk)
         editable(survey)
+        check_revision(survey, expected_revision(self.request))
         audit(self.request, 'delete.survey', survey)
         survey.delete()
 
@@ -276,25 +381,187 @@ class SurveyViewSet(ScopedViewSet):
         # A concurrent move must survive a stale editor's full model save.
         serializer.instance = allowed_surveys(self.request, True).select_for_update().get(pk=serializer.instance.pk)
         editable(serializer.instance)
+        check_revision(serializer.instance, expected_revision(self.request))
         obj = serializer.save()
+        if any(field in serializer.validated_data for field in ('title', 'description', 'settings', 'translations')):
+            bump(obj)
         audit(self.request, 'update.survey', obj)
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def publish(self, request, pk=None):
-        survey = self.get_object()
+        survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
         editable(survey)
+        check_revision(survey, expected_revision(request))
+        from app.surveys.services.localization import missing_translations, validate_required_languages
         from app.surveys.services.validation import validate_structure
         validate_structure(survey)
+        required_languages = validate_required_languages(survey.settings)
+        if required_languages:
+            missing, _total = missing_translations(survey, required_languages)
+            if missing:
+                raise ValidationError({'translations': {'missing': missing}})
         survey.status = 'active'
-        survey.save(update_fields=['status','updated_at'])
+        survey.published_revision = survey.revision
+        survey.save(update_fields=['status','published_revision','updated_at'])
+        SurveyRevision.objects.update_or_create(
+            survey=survey, number=survey.revision,
+            defaults={'published': True, 'snapshot': snapshot(survey), 'created_by_id': str(request.user.pk)},
+        )
         audit(request, 'publish.survey', survey)
         return Response(self.get_serializer(survey).data)
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def close(self, request, pk=None):
-        survey = self.get_object()
+        survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        check_revision(survey, expected_revision(request))
         survey.status = 'closed'
         survey.save(update_fields=['status','updated_at'])
+        bump(survey)
         audit(request, 'close.survey', survey)
         return Response(self.get_serializer(survey).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reorder(self, request, pk=None):
+        import re
+        from app.surveys.services.logic import validate_flow
+        from app.surveys.services.validation import questions
+
+        survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        editable(survey)
+        check_revision(survey, expected_revision(request))
+        data = request.data
+        if not isinstance(data, dict):
+            raise ValidationError('Expected an object.')
+        if set(data) - {'sections', 'questions', 'expected_revision'}:
+            raise ValidationError('Only sections and questions may be reordered.')
+        section_ids = set(survey.sections.select_for_update().values_list('pk', flat=True))
+        question_ids = set(
+            Question.objects.select_for_update().filter(section__survey=survey).values_list('pk', flat=True)
+        )
+        ordered_sections = None
+        if 'sections' in data:
+            ordered_sections = data['sections']
+            if (
+                not isinstance(ordered_sections, list)
+                or any(isinstance(value, bool) or not isinstance(value, int) for value in ordered_sections)
+                or len(ordered_sections) != len(section_ids)
+                or set(ordered_sections) != section_ids
+            ):
+                raise ValidationError({'sections': 'List every section of the survey exactly once.'})
+        ordered_questions = None
+        if 'questions' in data:
+            mapping = data['questions']
+            if not isinstance(mapping, dict):
+                raise ValidationError({'questions': 'Provide a mapping of section IDs to question IDs.'})
+            ordered_questions = {}
+            listed = []
+            for key, ids in mapping.items():
+                if isinstance(key, bool) or not isinstance(key, (int, str)):
+                    raise ValidationError({'questions': 'Section keys must be section IDs.'})
+                if isinstance(key, str) and not key.isdigit():
+                    raise ValidationError({'questions': 'Section keys must be section IDs.'})
+                section_id = int(key)
+                if section_id not in section_ids or section_id in ordered_questions:
+                    raise ValidationError({'questions': 'Section keys must be unique sections of the survey.'})
+                if (
+                    not isinstance(ids, list)
+                    or any(isinstance(value, bool) or not isinstance(value, int) for value in ids)
+                ):
+                    raise ValidationError({'questions': 'Provide a list of question IDs per section.'})
+                ordered_questions[section_id] = ids
+                listed.extend(ids)
+            if len(listed) != len(question_ids) or set(listed) != question_ids:
+                raise ValidationError({'questions': 'List every question of the survey exactly once.'})
+        if ordered_sections is None and ordered_questions is None:
+            raise ValidationError('Provide sections or questions to reorder.')
+        if ordered_sections is not None:
+            for index, section_id in enumerate(ordered_sections):
+                Section.objects.filter(pk=section_id).update(order=index)
+        if ordered_questions is not None:
+            for section_id, ids in ordered_questions.items():
+                for index, question_id in enumerate(ids):
+                    Question.objects.filter(pk=question_id).update(section_id=section_id, order=index)
+        ordered = questions(survey)
+        validate_flow(ordered)
+        seen = set()
+        for item in ordered:
+            refs = re.findall(r"\{\{(\d+)\}\}", item.question_text + item.question_html)
+            jump_targets = item.validation_rules.get("jump_to", {}).values()
+            if any(int(ref) not in seen for ref in refs) or any(
+                not isinstance(target, (int, str)) or isinstance(target, bool)
+                or target in seen or target == item.pk
+                for target in jump_targets
+            ):
+                raise ValidationError("This move would break a question reference.")
+            seen.add(item.pk)
+        bump(survey)
+        audit(request, 'reorder.survey', survey)
+        return Response(self.get_serializer(survey).data)
+
+    @action(detail=True, methods=['get'])
+    def revisions(self, request, pk=None):
+        survey = self.get_object()
+        return Response([
+            {'number': row.number, 'published': row.published, 'created_at': row.created_at,
+             'created_by_id': row.created_by_id, 'is_current': row.number == survey.revision}
+            for row in survey.revisions.order_by('-number')
+        ])
+
+    def _restore(self, request, pk, number):
+        import copy
+        from django.shortcuts import get_object_or_404
+        org = tenant(request, True)
+        survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+        revision = get_object_or_404(SurveyRevision, survey=survey, number=number)
+        data = revision.snapshot
+        restored = Survey.objects.create(
+            tenant_id=org, space=destination_space(request, survey.space_id),
+            created_by_id=str(request.user.pk), title=data.get('title') or survey.title,
+            description=data.get('description', ''), settings=data.get('settings', {}),
+            translations=data.get('translations', {}),
+        )
+        remap = {}
+        for section in data.get('sections', []):
+            new_section = Section.objects.create(
+                survey=restored, title=section.get('title', ''), description=section.get('description', ''),
+                order=section.get('order', 0), translations=section.get('translations', {}),
+            )
+            for q in section.get('questions', []):
+                options = q.get('options', [])
+                new = Question.objects.create(
+                    section=new_section, question_text=q.get('question_text', ''),
+                    question_html=q.get('question_html', ''), question_type=q.get('question_type', 'text'),
+                    is_required=q.get('is_required', False), order=q.get('order', 0), options=options,
+                    option_ids=create_option_ids(options), option_translations={},
+                    validation_rules=copy.deepcopy(q.get('validation_rules', {})),
+                    translations=copy.deepcopy(q.get('translations', {})),
+                )
+                new.option_translations = remap_option_translations(q.get('option_ids', []), new.option_ids, q.get('option_translations', {}))
+                new.save(update_fields=['option_translations'])
+                remap[q['id']] = new.id
+        for q in Question.objects.filter(section__survey=restored):
+            rules = q.validation_rules
+            remap_logic(rules, remap)
+            q.validation_rules = rules
+            q.question_text = remap_question_piping(q.question_text, remap)
+            q.question_html = remap_question_piping(q.question_html, remap)
+            for fields in q.translations.values():
+                for key in fields:
+                    fields[key] = remap_question_piping(fields[key], remap)
+            q.save()
+        audit(request, 'restore.survey', restored)
+        return Response(self.get_serializer(restored).data, status=201)
+
+    @action(detail=True, methods=['post'], url_path=r'revisions/(?P<number>[0-9]+)/restore')
+    @transaction.atomic
+    def restore(self, request, pk=None, number=None):
+        return self._restore(request, pk, int(number))
+
+    @action(detail=True, methods=['post'], url_path=r'revisions/(?P<number>[0-9]+)/draft')
+    @transaction.atomic
+    def restore_draft(self, request, pk=None, number=None):
+        return self._restore(request, pk, int(number))
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def duplicate(self, request, pk=None):
@@ -338,6 +605,10 @@ class SurveyViewSet(ScopedViewSet):
     def export_data(self, request, pk=None):
         from app.surveys.services.reports import export
         return export(self.get_object(),request.query_params)
+    @action(detail=True, methods=['get'], url_path='metrics/export')
+    def metrics_export(self, request, pk=None):
+        from app.surveys.services.reports import metrics_export
+        return metrics_export(self.get_object(),request.query_params)
     @action(detail=True, methods=['get'])
     def history(self, request, pk=None):
         from app.surveys.models import AuditEvent
@@ -348,7 +619,185 @@ class SurveyViewSet(ScopedViewSet):
         survey = self.get_object()
         count = survey.participants.count()
         completed = survey.participants.filter(completed_at__isnull=False).count()
-        return Response({'total_participants':count,'completed':completed,'pending':count-completed,'submissions':survey.submissions.count(),'completion_rate':100*completed/count if count else 0})
+        partial = survey.response_sessions.filter(status='partial', is_test=False, expires_at__gt=timezone.now()).count()
+        return Response({'total_participants':count,'completed':completed,'pending':count-completed,'submissions':survey.submissions.count(),'completion_rate':100*completed/count if count else 0,'partial':partial})
+
+    @action(detail=True, methods=['get'])
+    def funnel(self, request, pk=None):
+        from app.surveys.services.reports import funnel
+        return Response(funnel(self.get_object()))
+
+    # --- Response explorer (issue #16) -------------------------------------
+    # Read-scoped through get_queryset: anyone who can read the survey
+    # (including viewers) may browse, cross-tabulate and export responses.
+    def _can_see_participants(self, request, survey):
+        from rest_framework.exceptions import PermissionDenied
+        from .access import allowed_surveys
+        try:
+            return allowed_surveys(request, True).filter(pk=survey.pk).exists()
+        except PermissionDenied:
+            return False
+
+    @action(detail=True, methods=['get'], url_path='responses')
+    def responses(self, request, pk=None):
+        from app.surveys.services.reports import responses_page
+        survey = self.get_object()
+        can_see = self._can_see_participants(request, survey)
+        return Response(responses_page(survey, request.query_params, can_see))
+
+    @action(detail=True, methods=['get'], url_path=r'responses/(?P<submission_id>[0-9]+)')
+    def response_detail(self, request, pk=None, submission_id=None):
+        from app.surveys.services.reports import response_detail
+        survey = self.get_object()
+        can_see = self._can_see_participants(request, survey)
+        data = response_detail(survey, int(submission_id), can_see)
+        if data is None:
+            return Response({'detail': 'Response not found.'}, status=404)
+        return Response(data)
+
+    @action(detail=True, methods=['get'], url_path='responses/export')
+    def responses_export(self, request, pk=None):
+        from app.surveys.services.reports import responses_export
+        return responses_export(self.get_object(), request.query_params)
+
+    @action(detail=True, methods=['get'], url_path='cross-tab')
+    def cross_tab(self, request, pk=None):
+        from app.surveys.services.reports import cross_tab
+        return Response(cross_tab(self.get_object(), request.query_params))
+
+    @action(detail=True, methods=['get', 'post'], url_path='views')
+    def views(self, request, pk=None):
+        from app.surveys.models import SavedReportView
+        from app.surveys.services.reports import parse_filters
+        from django.db import IntegrityError
+        from .access import allowed_surveys, organization_member
+        survey = self.get_object()
+        if request.method == 'GET':
+            visible = visible_saved_views(request, survey).order_by('name', 'id')
+            return Response([saved_view_payload(view) for view in visible])
+        if not allowed_surveys(request, True).filter(pk=survey.pk).exists():
+            return Response({'detail': 'This role is read only.'}, status=403)
+        if not isinstance(request.data, dict):
+            raise ValidationError('Expected an object.')
+        name = request.data.get('name')
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+            raise ValidationError({'name': 'Provide a name of 1 to 120 characters.'})
+        filters = parse_filters(survey, request.data.get('filters') or {})
+        columns = request.data.get('columns', [])
+        if not isinstance(columns, list) or any(not isinstance(column, str) for column in columns):
+            raise ValidationError({'columns': 'Columns must be an array of strings.'})
+        shared = request.data.get('shared', False)
+        if not isinstance(shared, bool):
+            raise ValidationError({'shared': 'Shared must be true or false.'})
+        if SavedReportView.objects.filter(survey=survey, name=name.strip()).exists():
+            return Response({'name': 'A saved view with this name already exists.'}, status=409)
+        try:
+            with transaction.atomic():
+                view = SavedReportView.objects.create(
+                    survey=survey, tenant_id=survey.tenant_id, name=name.strip(),
+                    filters=filters, columns=columns, shared=shared,
+                    created_by_id=str(request.user.pk),
+                )
+        except IntegrityError:
+            return Response({'name': 'A saved view with this name already exists.'}, status=409)
+        audit(request, 'create.saved_report_view', view)
+        return Response(saved_view_payload(view), status=201)
+
+
+def visible_saved_views(request, survey):
+    """Saved views of a survey visible to the caller (shared, own, or any for admins)."""
+    from app.surveys.models import SavedReportView
+    from .access import organization_member
+    queryset = SavedReportView.objects.filter(survey=survey, tenant_id=survey.tenant_id)
+    try:
+        role = organization_member(request).role
+    except Exception:
+        role = None
+    if role == 'admin':
+        return queryset
+    return queryset.filter(shared=True) | queryset.filter(created_by_id=str(request.user.pk))
+
+
+def saved_view_payload(view):
+    return {
+        'id': view.id,
+        'name': view.name,
+        'filters': view.filters,
+        'columns': view.columns,
+        'shared': view.shared,
+        'created_by_id': view.created_by_id,
+        'created_at': view.created_at.isoformat(),
+        'updated_at': view.updated_at.isoformat(),
+    }
+
+
+class SavedReportViewViewSet(ScopedViewSet):
+    """``/api/v1/survey/views/{id}/`` — owner or tenant admin may change/delete."""
+
+    queryset = SavedReportView.objects.all()
+    serializer_class = None
+    tenant_path = 'survey__tenant_id'
+    http_method_names = ['get', 'patch', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
+            from .access import organization_member
+            role = organization_member(self.request).role
+            if role != 'admin':
+                qs = qs.filter(shared=True) | qs.filter(created_by_id=str(self.request.user.pk))
+        return qs
+
+    def _writable(self, request, view):
+        from .access import organization_member
+        is_admin = organization_member(request).role == 'admin'
+        is_owner = view.created_by_id == str(request.user.pk)
+        return is_owner or is_admin
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(saved_view_payload(self.get_object()))
+
+    def partial_update(self, request, *args, **kwargs):
+        from app.surveys.services.reports import parse_filters
+        from django.db import IntegrityError
+        view = self.get_object()
+        if not self._writable(request, view):
+            return Response({'detail': 'Only the owner or an administrator may change this view.'}, status=403)
+        if not isinstance(request.data, dict):
+            raise ValidationError('Expected an object.')
+        if 'name' in request.data:
+            name = request.data['name']
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+                raise ValidationError({'name': 'Provide a name of 1 to 120 characters.'})
+            view.name = name.strip()
+        if 'filters' in request.data:
+            view.filters = parse_filters(view.survey, request.data['filters'] or {})
+        if 'columns' in request.data:
+            columns = request.data['columns']
+            if not isinstance(columns, list) or any(not isinstance(column, str) for column in columns):
+                raise ValidationError({'columns': 'Columns must be an array of strings.'})
+            view.columns = columns
+        if 'shared' in request.data:
+            if not isinstance(request.data['shared'], bool):
+                raise ValidationError({'shared': 'Shared must be true or false.'})
+            view.shared = request.data['shared']
+        if SavedReportView.objects.filter(survey_id=view.survey_id, name=view.name).exclude(pk=view.pk).exists():
+            return Response({'name': 'A saved view with this name already exists.'}, status=409)
+        try:
+            with transaction.atomic():
+                view.save()
+        except IntegrityError:
+            return Response({'name': 'A saved view with this name already exists.'}, status=409)
+        audit(request, 'update.saved_report_view', view)
+        return Response(saved_view_payload(view))
+
+    def destroy(self, request, *args, **kwargs):
+        view = self.get_object()
+        if not self._writable(request, view):
+            return Response({'detail': 'Only the owner or an administrator may delete this view.'}, status=403)
+        audit(request, 'delete.saved_report_view', view)
+        view.delete()
+        return Response(status=204)
 
 class SectionViewSet(ScopedViewSet):
     queryset = Section.objects.all()
@@ -358,8 +807,10 @@ class SectionViewSet(ScopedViewSet):
     @transaction.atomic
     def duplicate(self, request, pk=None):
         source = self.get_object()
-        editable(source.survey)
-        copied = Section.objects.create(survey=source.survey,title=source.title+' (copy)',description=source.description,order=source.order+1, translations=source.translations)
+        survey = allowed_surveys(request, True).select_for_update().get(pk=source.survey_id)
+        editable(survey)
+        check_revision(survey, expected_revision(request))
+        copied = Section.objects.create(survey=survey,title=source.title+' (copy)',description=source.description,order=source.order+1, translations=source.translations)
         remap = {}
         for q in source.questions.all():
             new = Question.objects.create(section=copied,question_text=q.question_text,question_html=q.question_html,question_type=q.question_type,is_required=q.is_required,order=q.order,options=q.options,option_ids=create_option_ids(q.options),option_translations=q.option_translations,validation_rules=q.validation_rules)
@@ -376,6 +827,7 @@ class SectionViewSet(ScopedViewSet):
                 for key in fields:
                     fields[key] = remap_question_piping(fields[key], remap)
             q.validation_rules=rules;q.save()
+        bump(survey)
         return Response(SectionSerializer(copied).data,status=201)
 
 class QuestionViewSet(ScopedViewSet):
@@ -395,6 +847,7 @@ class QuestionViewSet(ScopedViewSet):
         survey = get_object_or_404(allowed_surveys(request, True).select_for_update(),
                                    pk=original.section.survey_id)
         editable(survey)
+        check_revision(survey, expected_revision(request))
         question = get_object_or_404(Question.objects.select_for_update(), pk=pk, section__survey=survey)
         if not isinstance(request.data, dict) or request.data.get("from_section") != question.section_id:
             raise ValidationError("The question has moved. Reload the survey.")
@@ -426,6 +879,7 @@ class QuestionViewSet(ScopedViewSet):
                     raise ValidationError("This move would break a question reference.")
                 seen.add(item.pk)
             audit(request, "move.question", question)
+            bump(survey)
         return Response({"section": section.pk})
 
 class ParticipantViewSet(ScopedViewSet):

@@ -49,6 +49,8 @@ class QuestionSerializer(ScopedParentSerializer):
         from app.surveys.services.choices import option_ids, validate_ids, validate_options
         validate_presentation(kind, rules)
         validate_options(kind, rules, options)
+        from app.surveys.services.metrics import validate_metric
+        validate_metric(kind, rules)
         if "option_ids" in attrs:
             validate_ids(attrs["option_ids"], options)
         elif "options" in attrs:
@@ -124,6 +126,13 @@ class SurveySerializer(serializers.ModelSerializer):
         if not isinstance(settings,dict): raise serializers.ValidationError('Settings must be an object.')
         for key in ('welcome','allow_multiple','invitation_only','randomize_questions','randomize_options'):
             if key in settings and not isinstance(settings[key],bool): raise serializers.ValidationError('Boolean settings must be true or false.')
+        from app.surveys.services.settings_validation import validate_partial_responses, validate_theme
+        for key, validator in (('partial_responses', validate_partial_responses), ('theme', validate_theme)):
+            if key in settings:
+                try:
+                    validator(settings[key])
+                except serializers.ValidationError as exc:
+                    raise serializers.ValidationError({'settings': {key: str(exc.detail)}})
         start = attrs.get('starts_at',getattr(self.instance,'starts_at',None))
         end = attrs.get('ends_at',getattr(self.instance,'ends_at',None))
         if start and end and end <= start: raise serializers.ValidationError('End must follow start.')
@@ -137,8 +146,8 @@ class SurveySerializer(serializers.ModelSerializer):
         model = Survey
         fields = ['id', 'tenant_id', 'can_edit', 'space', 'title', 'description', 'status', 'created_by_id',
                  'created_at', 'updated_at', 'starts_at', 'ends_at', 'settings', 'translations',
-                 'blockchain_hash', 'sections', 'participant_count', 'submission_count']
-        read_only_fields = ['id', 'tenant_id', 'can_edit', 'space', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash']
+                 'blockchain_hash', 'revision', 'published_revision', 'sections', 'participant_count', 'submission_count']
+        read_only_fields = ['id', 'tenant_id', 'can_edit', 'space', 'created_by_id', 'status', 'created_at', 'updated_at', 'blockchain_hash', 'revision', 'published_revision']
 
 
 class ParticipantSerializer(ScopedParentSerializer):
@@ -155,7 +164,7 @@ class AnswerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Answer
         fields = ['id', 'submission', 'question', 'question_text', 'answer_text',
-                 'answer_value', 'created_at']
+                 'answer_value', 'selected_option_ids', 'created_at']
         read_only_fields = ['id', 'created_at']
 
 
@@ -173,8 +182,8 @@ class SubmissionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Submission
         fields = ['id', 'survey', 'survey_title', 'participant', 'submitted_at',
-                 'ip_address', 'blockchain_hash', 'metadata', 'answers']
-        read_only_fields = ['id', 'submitted_at', 'blockchain_hash']
+                 'ip_address', 'blockchain_hash', 'revision', 'metadata', 'answers']
+        read_only_fields = ['id', 'submitted_at', 'blockchain_hash', 'revision']
 
 
 class RealTimeResponseSerializer(serializers.ModelSerializer):

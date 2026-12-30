@@ -35,6 +35,8 @@ def validate_structure(survey):
             raise ValidationError('Question settings must be an object and options an array.')
         validate_presentation(q.question_type, rules)
         validate_options(q.question_type, rules, q.options)
+        from .metrics import validate_metric
+        validate_metric(q.question_type, rules)
         if any(not isinstance(v,str) for v in q.options):
             raise ValidationError('Options must be strings.')
         for key in ('min','max','min_length','max_length','min_choices','max_choices'):

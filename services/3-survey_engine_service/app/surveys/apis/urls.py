@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from app.surveys.apis.views import (
     SpaceViewSet, SurveyViewSet, SectionViewSet, QuestionViewSet,
     ParticipantViewSet, SubmissionViewSet, AnswerViewSet,
-    RealTimeResponseViewSet, DEIQuestionSetViewSet
+    RealTimeResponseViewSet, DEIQuestionSetViewSet, SavedReportViewViewSet
 )
 
 router = DefaultRouter()
@@ -16,17 +16,28 @@ router.register(r'submissions', SubmissionViewSet)
 router.register(r'answers', AnswerViewSet)
 router.register(r'realtime-responses', RealTimeResponseViewSet)
 router.register(r'dei-question-sets', DEIQuestionSetViewSet)
+router.register(r'views', SavedReportViewViewSet)
 
 from .views import login, me, logout
 from .extras import templates, use_template, members, member_detail, webhooks, webhook_detail
-from .public import public_survey, submit, record_open
+from .webhooks import rotate_secret, deliveries, replay_delivery, test_webhook
+from .question_bank import (
+    question_bank, question_bank_detail, question_bank_favorite,
+    templates_gallery, insert_bank,
+)
+from .public import public_survey, submit, record_open, create_response_session, response_session_detail
 
 from .bulk import import_participants, export_participants
 from .directory import invitations
 from .translations import translations
 from .space_members import space_members, remove_space_member
+from .comments import comments, comment_detail, survey_activity, survey_review
 
 urlpatterns = [
+    path('surveys/<int:pk>/comments/', comments),
+    path('surveys/<int:pk>/activity/', survey_activity),
+    path('surveys/<int:pk>/review/', survey_review),
+    path('comments/<int:pk>/', comment_detail),
     path('surveys/<int:pk>/invitations/', invitations),
     path('surveys/<int:pk>/translations/<str:locale>/', translations),
     path('surveys/<int:pk>/participants/import/', import_participants),
@@ -34,14 +45,25 @@ urlpatterns = [
     path('spaces/<int:pk>/members/', space_members),
     path('spaces/<int:pk>/members/remove/', remove_space_member),
     path('templates/', templates),
+    path('templates/gallery/', templates_gallery),
     path('templates/<int:pk>/use/', use_template),
+    path('question-bank/', question_bank),
+    path('question-bank/<int:pk>/', question_bank_detail),
+    path('question-bank/<int:pk>/favorite/', question_bank_favorite),
+    path('surveys/<int:pk>/insert-bank/', insert_bank),
     path('members/', members),
     path('members/<int:pk>/', member_detail),
     path('surveys/<int:pk>/webhooks/', webhooks),
     path('webhooks/<int:pk>/', webhook_detail),
+    path('webhooks/<int:pk>/rotate-secret/', rotate_secret),
+    path('webhooks/<int:pk>/deliveries/', deliveries),
+    path('webhooks/<int:pk>/deliveries/<int:delivery_id>/replay/', replay_delivery),
+    path('webhooks/<int:pk>/test/', test_webhook),
     path('public/surveys/<int:pk>/', public_survey),
     path('public/surveys/<int:pk>/open/', record_open),
     path('public/surveys/<int:pk>/submit/', submit),
+    path('public/surveys/<int:pk>/sessions/', create_response_session),
+    path('public/surveys/<int:pk>/sessions/<uuid:response_id>/', response_session_detail),
     path('auth/login/', login),
     path('auth/me/', me),
     path('auth/logout/', logout),
