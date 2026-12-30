@@ -415,16 +415,29 @@ class EvaluationVerticalTests(EvaluationVerticalFixture, TestCase):
         self.assertEqual(manager.data["rater_email"], "")
         assignment = CycleAssignment.objects.get(pk=manager.data["id"])
         self.assertEqual(assignment.rater_email, "")
+        self.assertEqual(assignment.rater_name, "")
         self.assertIsNone(assignment.rater_user_id)
         self.lead_client.post(EVAL + f"cycles/{self.cycle['id']}/launch/", {}, format="json")
         guest = EvalClient()
-        guest.get(EVAL + f"tasks/{manager.data['token']}/", REMOTE_ADDR="10.0.0.5")
+        policy = guest.get(EVAL + f"tasks/{manager.data['token']}/", REMOTE_ADDR="10.0.0.5")
+        self.assertEqual(policy.data['min_group_size'], 3)
+        self.assertEqual(policy.data['org_report_min'], 5)
         submitted = self.submit_task(manager.data["token"], self.answers(3), guest)
         self.assertEqual(submitted.status_code, 201, submitted.data)
         response = EvaluationResponse.objects.get(assignment=assignment)
         self.assertIsNone(response.ip_address)
         # my-tasks does not leak anonymous tasks.
         self.assertEqual(self.subject_client.get(EVAL + "my-tasks/").data["count"], 0)
+
+    def test_reject_weakened_privacy_thresholds(self):
+        framework = self.make_framework().data
+        for field, value in (('min_group_size', 2), ('org_report_min', 4)):
+            response = self.lead_client.post(EVAL + 'cycles/', {
+                'name': 'Cycle', 'pattern': '360', 'framework': framework['id'],
+                field: value, 'groups': [{'kind':'peer', 'name':'Peers', 'weight':100}],
+            }, format='json')
+            self.assertEqual(response.status_code, 400)
+            self.assertIn(field, response.data)
 
     def test_cross_tenant_and_viewer_permissions(self):
         self.setup_180()

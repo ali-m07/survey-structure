@@ -303,9 +303,9 @@ def _validate_cycle(request, data):
         raise ValidationError({'coverage_threshold': 'Must be between 0 and 1.'})
     min_group_size = data.get('min_group_size', 3)
     org_report_min = data.get('org_report_min', 5)
-    for field, value in (('min_group_size', min_group_size), ('org_report_min', org_report_min)):
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValidationError({field: 'Must be a positive integer.'})
+    for field, value, floor in (('min_group_size', min_group_size, 3), ('org_report_min', org_report_min, 5)):
+        if type(value) is not int or value < floor:
+            raise ValidationError({field: f'Must be an integer of at least {floor}.'})
     self_included = data.get('self_included_in_others', False)
     if not isinstance(self_included, bool):
         raise ValidationError({'self_included_in_others': 'Must be true or false.'})
@@ -446,8 +446,9 @@ def cycle_assignments(request, pk):
     if group.kind == 'self':
         if not rater_email or rater_email != subject.email:
             raise ValidationError({'rater_email': 'Self assessments are only allowed for the subject.'})
-    if cycle.identity_mode == 'anonymous' and group.kind != 'self':
+    if cycle.identity_mode == 'anonymous':
         rater_email = ''
+        rater_name = ''
         rater_user = None
     if rater_email and cycle.assignments.filter(subject=subject, group=group, rater_email=rater_email).exists():
         raise ValidationError({'rater_email': 'This rater is already assigned to this group.'})
@@ -640,6 +641,8 @@ def _task_payload(assignment):
         'scale_min': cycle.scale_min,
         'scale_max': cycle.scale_max,
         'identity_mode': cycle.identity_mode,
+        'min_group_size': cycle.min_group_size,
+        'org_report_min': cycle.org_report_min,
         'status': assignment.status,
         'behaviors': behaviors,
     }
@@ -731,7 +734,9 @@ def task_decline(request, token):
         return Response({'status': 'declined'})
     data = request.data if isinstance(request.data, dict) else {}
     reason = data.get('reason', '')
-    assignment.decline_reason = reason.strip() if isinstance(reason, str) else ''
+    assignment.decline_reason = (
+        reason.strip() if isinstance(reason, str) and assignment.cycle.identity_mode != 'anonymous' else ''
+    )
     transition(assignment, 'declined')
     return Response({'status': 'declined'})
 
