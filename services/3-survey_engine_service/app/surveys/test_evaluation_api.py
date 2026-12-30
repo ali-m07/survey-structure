@@ -80,6 +80,26 @@ class EvaluationFlow(TestCase):
         self.assertEqual(ScoreRun.objects.get(version=2).results['gap'], -1)
         self.assertEqual(EvaluationResponse.objects.count(), 4)
 
+    def test_custom_behaviors(self):
+        self.data['behaviors'] = [
+            dict(competency='Planning', self_text='I plan', other_text='Plans'),
+            dict(competency='Planning', self_text='I delay', other_text='Delays', reverse=True),
+            dict(competency='Support', self_text='I coach', other_text='Coaches'),
+        ]
+        self.launch()
+        for name, first in [('employee', 'I plan'), ('manager', 'Plans')]:
+            self.login(name)
+            task = self.client.get(self.url).data['tasks'][0]
+            self.assertEqual(task['questions'][0]['text'], first)
+            url = self.url + f"tasks/{task['id']}/"
+            self.assertEqual(self.post(url, {'answers': {'b1': 4}}).status_code, 400)
+            self.assertEqual(self.post(url, {'answers': {'b1': 4, 'b2': 2, 'b3': 2}}).status_code, 201)
+        self.login('lead')
+        self.assertEqual(self.post(self.base + 'compute/').status_code, 200)
+        result = ScoreRun.objects.get().results
+        self.assertEqual(result['others'], 3)
+        self.assertEqual(result['competencies'][0]['self'], 4)
+
     def test_360(self):
         self.data.update(pattern='360', peers=['p1', 'p2', 'p3'], reports=['r1', 'r2', 'r3'])
         self.launch()
@@ -90,6 +110,20 @@ class EvaluationFlow(TestCase):
         self.login('reviewer')
         result = self.client.get(self.base + 'report/').data
         self.assertEqual((result['others'], result['gap_100']), (3.3, 17.5))
+
+    def test_token_routes_do_not_expose_workspace_reviews(self):
+        from .models import CycleAssignment
+        self.launch()
+        task = CycleAssignment.objects.get(rater_user=self.accounts['employee'])
+        self.assertEqual(self.client.get(EVAL + 'cycles/').data['count'], 0)
+        self.assertEqual(self.client.get(EVAL + f'cycles/{task.cycle_id}/').status_code, 404)
+        self.assertEqual(self.client.get(EVAL + f'reports/{task.subject_id}/').status_code, 404)
+        self.assertEqual(self.client.get(EVAL + f'subjects/{task.subject_id}/actions/').status_code, 404)
+        self.assertEqual(self.client.get(EVAL + f'frameworks/{task.cycle.framework_id}/').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/v1/survey/spaces/{self.space.pk}/').status_code, 409)
+        self.login('employee')
+        self.assertEqual(self.client.get(EVAL + 'my-tasks/').data['count'], 0)
+        self.assertEqual(self.client.get(EVAL + f'tasks/{task.token}/').status_code, 400)
 
     def test_conflicts_and_revocation(self):
         self.login('lead')
@@ -421,7 +455,11 @@ class EvaluationVerticalTests(EvaluationVerticalFixture, TestCase):
         self.assertEqual(bad.status_code, 400, bad.data)
 
 
-class SeedEvaluationDemoTests(EvaluationVerticalFixture):
+from django.test import override_settings
+
+
+@override_settings(DEBUG=True)
+class SeedEvaluationDemoTests(EvaluationVerticalFixture, TestCase):
     def test_seed_command_is_idempotent(self):
         output = StringIO()
         call_command("seed_evaluation_demo", stdout=output, stderr=StringIO())

@@ -160,6 +160,8 @@ class SpaceViewSet(ScopedViewSet):
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         space = self.get_object()
+        if space.evaluations.exists():
+            return Response({'detail': 'Workspace has evaluation cycles.'}, status=409)
         if space.surveys.exists():
             return Response({'detail': 'Move surveys before deleting the space.'}, status=409)
         audit(request, 'delete.space', space)

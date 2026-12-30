@@ -62,7 +62,8 @@ def _require(request, key):
 
 
 def _tenant_cycles(request):
-    return EvaluationCycle.objects.filter(tenant_id=_member(request).tenant_id)
+    # The token workflow must never expose or mutate account-bound cycles.
+    return EvaluationCycle.objects.filter(tenant_id=_member(request).tenant_id, space__isnull=True)
 
 
 def _cycle(request, pk):
@@ -95,6 +96,10 @@ def _decimal(value, field, places='0.01'):
 
 
 # --- Frameworks -------------------------------------------------------------
+
+def _token_frameworks(org):
+    return CompetencyFramework.objects.filter(tenant_id=org).exclude(cycles__space__isnull=False)
+
 
 def _framework_payload(framework):
     return {
@@ -206,7 +211,7 @@ def _validate_framework(data):
 def frameworks(request):
     org = tenant(request)
     if request.method == 'GET':
-        rows = CompetencyFramework.objects.filter(tenant_id=org).prefetch_related('competencies__behaviors')
+        rows = _token_frameworks(org).prefetch_related('competencies__behaviors')
         return Response({'count': rows.count(), 'results': [_framework_payload(row) for row in rows]})
     _member(request, True)
     _require(request, 'edit_surveys')
@@ -232,7 +237,7 @@ def frameworks(request):
 @permission_classes([IsAuthenticated])
 def framework_detail(request, pk):
     framework = get_object_or_404(
-        CompetencyFramework.objects.filter(tenant_id=_member(request).tenant_id).prefetch_related('competencies__behaviors'),
+        _token_frameworks(_member(request).tenant_id).prefetch_related('competencies__behaviors'),
         pk=pk,
     )
     return Response(_framework_payload(framework))
@@ -282,9 +287,7 @@ def _validate_cycle(request, data):
     if pattern not in dict(EvaluationCycle.PATTERN_CHOICES):
         raise ValidationError({'pattern': 'Invalid pattern.'})
     framework_id = _int(data.get('framework'), 'framework')
-    framework = CompetencyFramework.objects.filter(
-        tenant_id=_member(request).tenant_id, pk=framework_id
-    ).first()
+    framework = _token_frameworks(_member(request).tenant_id).filter(pk=framework_id).first()
     if framework is None:
         raise ValidationError({'framework': 'Framework not found in this organization.'})
     identity_mode = data.get('identity_mode', 'confidential')
@@ -403,7 +406,7 @@ def cycle_subjects(request, pk):
     user = None
     if data.get('user') not in (None, ''):
         user_id = _int(data.get('user'), 'user')
-        user = User.objects.filter(pk=user_id).first()
+        user = User.objects.filter(pk=user_id, survey_memberships__tenant_id=cycle.tenant_id).first()
         if user is None:
             raise ValidationError({'user': 'User not found.'})
     position = data.get('position', '')
@@ -436,7 +439,7 @@ def cycle_assignments(request, pk):
     rater_name = (data.get('rater_name') or '').strip() if isinstance(data.get('rater_name') or '', str) else ''
     rater_user = None
     if data.get('rater_user') not in (None, ''):
-        rater_user = User.objects.filter(pk=_int(data.get('rater_user'), 'rater_user')).first()
+        rater_user = User.objects.filter(pk=_int(data.get('rater_user'), 'rater_user'), survey_memberships__tenant_id=cycle.tenant_id).first()
         if rater_user is None:
             raise ValidationError({'rater_user': 'Rater user not found.'})
     if group.kind == 'self':
@@ -620,7 +623,7 @@ def _task_payload(assignment):
 
 
 def _task(request, token):
-    assignment = CycleAssignment.objects.filter(token=token).select_related(
+    assignment = CycleAssignment.objects.filter(token=token, cycle__space__isnull=True).select_related(
         'cycle', 'subject', 'group', 'cycle__framework'
     ).first()
     if assignment is None:
@@ -740,10 +743,8 @@ def task_decline(request, token):
 def my_tasks(request):
     member = organization_member(request)
     query = Q(rater_user=request.user)
-    if request.user.email:
-        query |= Q(rater_email__iexact=request.user.email)
     assignments = CycleAssignment.objects.filter(
-        query, cycle__tenant_id=member.tenant_id,
+        query, cycle__in=_tenant_cycles(request),
     ).exclude(cycle__identity_mode='anonymous').select_related('cycle', 'subject', 'group')
     return Response({'count': assignments.count(), 'results': [
         {
@@ -800,7 +801,7 @@ def _report_body(cycle, subject, run):
 def _subject_in_tenant(request, subject_id):
     return get_object_or_404(
         CycleSubject.objects.select_related('cycle', 'user').filter(
-            pk=subject_id, cycle__tenant_id=_member(request).tenant_id
+            pk=subject_id, cycle__in=_tenant_cycles(request)
         )
     )
 
@@ -962,7 +963,7 @@ def subject_actions(request, subject_id):
 def action_detail(request, pk):
     action = get_object_or_404(
         DevelopmentAction.objects.select_related('subject').filter(
-            pk=pk, subject__cycle__tenant_id=_member(request).tenant_id
+            pk=pk, subject__cycle__in=_tenant_cycles(request)
         )
     )
     subject = action.subject

@@ -19,7 +19,7 @@ type Cycle = {
   can_manage: boolean; can_approve: boolean; can_report: boolean;
 };
 type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[] };
-type Scores = { self: number | null; others: number | null; gap: number | null };
+type Scores = { self_100:number|null; others_100:number|null; gap_100:number|null; self: number | null; others: number | null; gap: number | null };
 type Report = Scores & {
   competencies: (Scores & { name: string; groups: Record<string, number | null> })[];
   can_plan: boolean;
@@ -37,6 +37,8 @@ function useLabels() {
 
 function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
   const label = useLabels();
+  const [rows, setRows] = useState<number[]>([]);
+  const nextRow = useRef(0);
   const [pattern, setPattern] = useState("180");
   const [spaceId, setSpace] = useState(spaces[0].id);
   const [choices, setChoices] = useState<Record<string, string>>(() => Object.create(null));
@@ -57,7 +59,13 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name")).trim();
     if (!name || !ready || !window.confirm(label("launchConfirm"))) return;
+    const form = new FormData(event.currentTarget);
+    const behaviors = rows.map(id => ({
+      competency: form.get("competency-" + id), self_text: form.get("self-" + id),
+      other_text: form.get("other-" + id), reverse: form.has("reverse-" + id),
+    }));
     void submit("", {
+      ...(behaviors.length ? {behaviors} : {}),
       space: space.id, name, pattern, subject: members("subject")[0],
       manager: members("manager")[0], reviewer: members("reviewer")[0],
       peers: members("peers"), reports: members("reports"),
@@ -80,6 +88,24 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
         </select>
       </label>
     </div>
+    <fieldset className={css.group}>
+      <legend>{label("behaviors")}</legend>
+      <p>{label(rows.length ? "behaviorHint" : "defaultQuestion")}</p>
+      {rows.map((id, index) => <div key={id} className={css.behavior}>
+        <div className={css.grid}>
+          <label>{label("competency")}<input dir="auto" name={"competency-"+id} required maxLength={150} /></label>
+          <label>{label("selfPrompt")}<input dir="auto" name={"self-"+id} required maxLength={500} /></label>
+          <label>{label("otherPrompt")}<input dir="auto" name={"other-"+id} required maxLength={500} /></label>
+        </div>
+        <div className={css.row}>
+          <label><input type="checkbox" name={"reverse-"+id} /> {label("reverse")}</label>
+          <button type="button" onClick={()=>setRows(rows.filter(row=>row!==id))}>{label("removeBehavior")} {index+1}</button>
+        </div>
+      </div>)}
+      <button type="button" disabled={rows.length >= 50} onClick={()=>setRows([...rows, nextRow.current++])}>
+        ＋ {label(rows.length ? "addBehavior" : "customize")}
+      </button>
+    </fieldset>
     <p>{label("independent")}</p>
     {space.users.length < (multi ? 9 : 3) && <p className={css.warning}>{label(multi ? "nine" : "three")}</p>}
     <div className={css.grid}>
@@ -153,7 +179,14 @@ function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit:
     <dl className={css.metrics}>{fields.map(key => <div key={key}>
       <dt>{label(key)}</dt><dd>{display(report[key])}</dd>
     </div>)}</dl>
+    <details>
+      <summary>{label("normalized")}</summary>
+      <dl className={css.metrics}>{fields.map(key => <div key={key}>
+        <dt>{label(key)}</dt><dd>{display(report[`${key}_100` as keyof Scores])}</dd>
+      </div>)}</dl>
+    </details>
     <p>{label("basis")}</p>
+    <p>{label(cycle.pattern === "360" ? "weights360" : "weights180")}</p>
     {report.competencies.map((item, index) => <article className={css.competency} key={index}>
       <h3 dir="auto">{item.name}</h3>
       <dl className={css.breakdown}>

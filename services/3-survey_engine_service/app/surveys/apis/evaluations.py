@@ -19,7 +19,16 @@ from ..models import (
 from .access import allowed_spaces, organization_member, permissions_for
 
 
+class BehaviorInput(serializers.Serializer):
+    competency = serializers.CharField(max_length=150)
+    self_text = serializers.CharField(max_length=500)
+    other_text = serializers.CharField(max_length=500)
+    reverse = serializers.BooleanField(default=False)
+
+
 class Setup(serializers.Serializer):
+    behaviors = BehaviorInput(many=True, required=False, allow_empty=False, max_length=50)
+
     space = serializers.IntegerField(min_value=1)
     name = serializers.CharField(max_length=255)
     pattern = serializers.ChoiceField(choices=('180', '360'))
@@ -84,9 +93,20 @@ def launch(request):
     owner = str(request.user.pk)
     framework = CompetencyFramework.objects.create(
         tenant_id=member.tenant_id, name='Clarity ' + uuid4().hex, created_by_id=owner)
-    skill = Competency.objects.create(framework=framework, code='clarity', name='شفافیت')
-    Behavior.objects.create(competency=skill, code='priorities', self_text=TEXT['fa'][0],
-                            other_text=TEXT['fa'][1])
+    if 'behaviors' in data:
+        skills = {}
+        for index, row in enumerate(data['behaviors']):
+            name = row['competency']
+            if name not in skills:
+                skills[name] = Competency.objects.create(
+                    framework=framework, code=f'c{len(skills)+1}', name=name, order=len(skills))
+            Behavior.objects.create(
+                competency=skills[name], code=f'b{index+1}', order=index,
+                self_text=row['self_text'], other_text=row['other_text'], reverse=row['reverse'])
+    else:
+        skill = Competency.objects.create(framework=framework, code='clarity', name='شفافیت')
+        Behavior.objects.create(competency=skill, code='priorities', self_text=TEXT['fa'][0],
+                                other_text=TEXT['fa'][1])
     cycle = EvaluationCycle.objects.create(
         tenant_id=member.tenant_id, space=space, name=data['name'], pattern=data['pattern'],
         framework=framework, created_by_id=owner, reviewer=people[data['reviewer']],
@@ -151,9 +171,16 @@ def index(request):
         if task.round_number != task.cycle.revision:
             continue
         texts = TEXT.get(request.query_params.get('lang'), TEXT['fa'])
+        own = task.group.kind == 'self'
+        questions = []
+        for behavior in Behavior.objects.filter(
+                competency__framework_id=task.cycle.framework_id).order_by('order', 'id'):
+            text = behavior.self_text if own else behavior.other_text
+            if behavior.code == 'priorities':
+                text = texts[0 if own else 1]
+            questions.append({'code': behavior.code, 'text': text})
         tasks.append(dict(id=task.pk, subject=task.subject.name, role=task.group.kind,
-                          cycle_name=task.cycle.name, questions=[
-                              {'code': 'priorities', 'text': texts[0 if task.group.kind == 'self' else 1]}]))
+                          cycle_name=task.cycle.name, questions=questions))
     return Response({'spaces': spaces, 'cycles': rows, 'tasks': tasks}, headers={'Cache-Control': 'no-store'})
 
 
@@ -168,11 +195,12 @@ def submit(request, pk):
         return Response({'id': task.pk})
     if cycle.status != 'open' or task.round_number != cycle.revision or task.status != 'invited':
         return Response(status=409)
-    if not isinstance(answers, dict) or set(answers) != {'priorities'}:
+    codes = set(Behavior.objects.filter(competency__framework=cycle.framework).values_list('code', flat=True))
+    if not codes or not isinstance(answers, dict) or set(answers) != codes:
         raise ValidationError('Invalid answer keys.')
-    value = answers['priorities']
-    if value is not None and (type(value) is not int or not cycle.scale_min <= value <= cycle.scale_max):
-        raise ValidationError('Invalid scale value.')
+    for value in answers.values():
+        if value is not None and (type(value) is not int or not cycle.scale_min <= value <= cycle.scale_max):
+            raise ValidationError('Invalid scale value.')
     EvaluationResponse.objects.create(assignment=task, subject=task.subject, group=task.group, answers=answers)
     task.status = 'submitted'
     task.submitted_at = timezone.now()

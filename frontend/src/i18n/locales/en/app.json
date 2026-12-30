@@ -610,5 +610,18 @@
   "evaluation.reopenConfirm": "Reopening retires this report and starts a fresh round. Enter a reason.",
   "evaluation.denied": "Access denied or item unavailable. Refresh the list.",
   "evaluation.invalid": "Check your selections and current cycle state, then retry.",
-  "evaluation.failed": "Request failed. Check your connection and refresh the list."
+  "evaluation.failed": "Request failed. Check your connection and refresh the list.",
+  "evaluation.behaviors": "Observable behaviors",
+  "evaluation.behaviorHint": "Repeat the competency name to group questions. Competencies have equal weight, as do questions within each competency.",
+  "evaluation.defaultQuestion": "One example on explaining priorities. This example has not been psychometrically validated.",
+  "evaluation.competency": "Competency",
+  "evaluation.selfPrompt": "Self-review wording",
+  "evaluation.otherPrompt": "Wording for others",
+  "evaluation.reverse": "Reverse score",
+  "evaluation.removeBehavior": "Remove question",
+  "evaluation.addBehavior": "Add question",
+  "evaluation.customize": "Use my own questions",
+  "evaluation.normalized": "Scores out of 100 and gap in points",
+  "evaluation.weights360": "Manager 40%, peers 30%, direct reports 30%. Each confidential group requires at least three valid raters.",
+  "evaluation.weights180": "The manager alone determines the others score."
 }

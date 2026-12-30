@@ -91,14 +91,14 @@ Evidence from the working tree, tests and docs; statuses are `confirmed`, `parti
 | Simultaneous dual-language display mode | partial | `validation_rules.secondary_text` and preview exist; a per-survey dual-display mode is not implemented |
 | Draft from published version / duplicate without data | partial | `restore` and `duplicate` implemented (`test_revisions.py`); field-level diff view missing |
 | CSV participant import, tracking, personal links, queued email invitations | partial | `bulk.py`, `directory.py`, `test_participant_bulk.py`, `test_invitation_tracking.py`; no non-mutating preview endpoint, no hashed tokens, no campaign model |
-| 4000-invitation operational states and 50% completion fixture | partial | `tracking` returns pending/started/completed; exclusive states (declined/expired/revoked) and 4000-row fixture missing |
+| 4000-invitation operational states and 50% completion fixture | partial | `tracking` returns pending/started/completed; exclusive status filters and 4,000-address import regression covered; campaign lifecycle remains partial |
 | Logic engine (AND/OR, page gates, routes, piping, reachability, shared fixtures) | confirmed | `test_logic.py`, `frontend/tests/logic.cjs`, `logic_cases.json` |
 | Revisions, optimistic locking, atomic reorder, stable option ids | confirmed | `test_revisions.py`, `test_reorder.py`, `test_option_identity.py` |
 | Partial responses, resume tokens, funnel, retention purge | confirmed | `test_response_sessions.py` |
 | Webhooks console (signing, retries, replay, rotation) | confirmed | `test_webhooks_console.py`, `docs/webhooks.md` |
 | Question bank and starter gallery | confirmed | `test_question_bank.py`, `templates.tsx` |
 | Metrics (NPS/CSAT/CES), explorer, cross-tab, saved views | confirmed | `test_metrics.py`, `test_response_explorer.py` |
-| Multi-rater evaluation (cycles, rater groups, competency scoring, privacy suppression, individual reports, development plans) | partial | 180/360 vertical path: evaluation models (migration 0022), Decimal scoring with golden fixtures, `/evaluations/` account-bound API + `/en/evaluations` page, `/evaluation/` token-task API, release/revoke/reopen, three development goals, `seed_evaluation_demo`; BARS labels, org report minimum, PDF report, manager/coach audiences pending |
+| Multi-rater evaluation (cycles, rater groups, competency scoring, privacy suppression, individual reports, development plans) | partial | [Workspace review workflow](docs/workspace-reviews.md) with custom self/other questions, reverse scoring and normalized scores. Evaluation models (migration 0022), Decimal scoring with golden fixtures, `/evaluations/` account-bound API + `/en/evaluations` page, `/evaluation/` token-task API, release/revoke/reopen, three development goals, `seed_evaluation_demo`; BARS labels, org report minimum, PDF report, manager/coach audiences pending |
 | Exam, operations form, research panel, advanced studies, billing | missing | Not started |
 | Accessibility and capacity gates | partial | `scripts/accessibility-check.cjs` re-run on rebuilt stack: 36 checks, 0 DOM violations, 0 console errors; `scripts/capacity-check.py` and CI job present; capacity not measured |
 | Staging deployment (domain, HTTPS, SMTP, webhook destination) | blocked | External prerequisites not supplied |

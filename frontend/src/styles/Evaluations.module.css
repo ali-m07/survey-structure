@@ -69,3 +69,6 @@
   .metrics > div,.competency,.breakdown {break-inside:avoid}
   .metrics > div {display:inline-block;width:32%}
 }
+
+.page .group > .behavior {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding-block:12px;border-block-start:1px solid #e8dfeb;max-height:none;overflow:visible}
+.page .behavior .grid label {display:grid;gap:6px;min-width:0}

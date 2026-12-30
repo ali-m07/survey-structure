@@ -610,5 +610,18 @@
   "evaluation.reopenConfirm": "La réouverture retire ce rapport et démarre un nouveau tour. Indiquez le motif.",
   "evaluation.denied": "Accès refusé ou élément indisponible. Actualisez la liste.",
   "evaluation.invalid": "Vérifiez vos choix et l’état du cycle avant de réessayer.",
-  "evaluation.failed": "Échec de la demande. Vérifiez votre connexion et actualisez la liste."
+  "evaluation.failed": "Échec de la demande. Vérifiez votre connexion et actualisez la liste.",
+  "evaluation.behaviors": "Comportements observables",
+  "evaluation.behaviorHint": "Répétez le nom de la compétence pour regrouper les questions. Les compétences ont le même poids, tout comme les questions de chaque compétence.",
+  "evaluation.defaultQuestion": "Exemple sur la communication des priorités, sans validation psychométrique.",
+  "evaluation.competency": "Compétence",
+  "evaluation.selfPrompt": "Texte pour soi",
+  "evaluation.otherPrompt": "Texte pour les autres",
+  "evaluation.reverse": "Score inversé",
+  "evaluation.removeBehavior": "Retirer la question",
+  "evaluation.addBehavior": "Ajouter une question",
+  "evaluation.customize": "Utiliser mes questions",
+  "evaluation.normalized": "Scores sur 100 et écart en points",
+  "evaluation.weights360": "Manager 40 %, pairs 30 %, équipe 30 %. Trois évaluateurs valides minimum par groupe confidentiel.",
+  "evaluation.weights180": "Seul le manager détermine le score des autres."
 }

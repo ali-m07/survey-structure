@@ -57,7 +57,9 @@ class Command(BaseCommand):
             user, created = User.objects.get_or_create(
                 username=username, defaults={'email': f'{username}@example.org'}
             )
-            if password:
+            if not created and not user.survey_memberships.filter(tenant_id=tenant).exists():
+                raise CommandError('Demo username already belongs to a different account.')
+            if password and created:
                 user.set_password(password)
                 user.save(update_fields=['password'])
             users[key] = user
@@ -175,13 +177,13 @@ class Command(BaseCommand):
             'behaviors': Behavior.objects.filter(competency__framework=framework).count(),
             'cycles': EvaluationCycle.objects.filter(tenant_id=tenant).count(),
             'subjects': CycleSubject.objects.filter(cycle__tenant_id=tenant).count(),
-            'assignments': CycleAssignment.objects.filter(cycle__tenant_id=tenant).count(),
+            'assignments': CycleAssignment.objects.filter(cycle__tenant_id=tenant, cycle__space__isnull=True).count(),
         }
         self.stdout.write(self.style.SUCCESS(
             'Demo evaluation seed ready: ' + ', '.join(f'{k}={v}' for k, v in counts.items())
         ))
         if options.get('show_tokens'):
-            for assignment in CycleAssignment.objects.filter(cycle__tenant_id=tenant).select_related('cycle', 'subject', 'group'):
+            for assignment in CycleAssignment.objects.filter(cycle__tenant_id=tenant, cycle__space__isnull=True).select_related('cycle', 'subject', 'group'):
                 self.stdout.write(
                     f"{assignment.cycle.name} | {assignment.subject.name} | {assignment.group.kind} | "
                     f"/api/v1/survey/evaluation/tasks/{assignment.token}/"
