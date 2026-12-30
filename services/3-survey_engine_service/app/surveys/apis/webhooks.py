@@ -1,6 +1,7 @@
 import secrets
 
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view
@@ -103,10 +104,11 @@ def deliveries(request, pk):
 
 
 @api_view(['POST'])
+@transaction.atomic
 def replay_delivery(request, pk, delivery_id):
     hook = _readable_webhook(request, pk, write=True)
     require_permission(request, 'manage_integrations', hook.survey)
-    delivery = get_object_or_404(WebhookDelivery, pk=delivery_id, webhook=hook)
+    delivery = get_object_or_404(WebhookDelivery.objects.select_for_update(), pk=delivery_id, webhook=hook)
     if delivery.status in ('delivered', 'sending'):
         return Response(
             {'detail': f'Cannot replay a delivery in status {delivery.status}.'},

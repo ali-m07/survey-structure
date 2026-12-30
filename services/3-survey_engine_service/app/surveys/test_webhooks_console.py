@@ -258,6 +258,48 @@ class WebhookDeliveryTests(WebhookConsoleFixture):
 
 
 class WebhookClaimTests(WebhookConsoleFixture):
+    def test_submit_rolls_back_outbox_and_response_together(self):
+        original = service.enqueue
+
+        def fail_after_enqueue(submission):
+            original(submission)
+            self.assertTrue(WebhookDelivery.objects.filter(submission=submission).exists())
+            raise RuntimeError("abort transaction")
+
+        with patch.object(service, "enqueue", fail_after_enqueue), self.assertRaises(RuntimeError):
+            self.submit()
+        self.assertFalse(Submission.objects.filter(survey=self.survey).exists())
+        self.assertFalse(WebhookDelivery.objects.filter(webhook=self.hook).exists())
+
+    def test_duplicate_producer_and_legacy_command_respect_claim(self):
+        from django.core.management import call_command
+        delivery = self.submit()
+        service.enqueue(delivery.submission)
+        self.assertEqual(self.hook.deliveries.count(), 1)
+        service.claim_deliveries()
+        with patch.object(service, "validate_url"), patch.object(service.requests, "post") as send:
+            call_command("deliver_webhooks")
+            service.deliver(delivery)
+            send.assert_not_called()
+
+    def test_crash_recovery_preserves_event_and_fences_old_result(self):
+        delivery = self.submit()
+        now = timezone.now()
+        old, = service.claim_deliveries(now=now)
+        later = now + timedelta(hours=1)
+        current, = service.claim_deliveries(now=later)
+        self.assertEqual(current.event_id, delivery.event_id)
+        self.assertEqual(current.attempts, 2)
+        service._finish(old, "success", 200, "", later, None)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, "sending")
+        delivery.max_attempts = 2
+        delivery.save(update_fields=["max_attempts"])
+        self.assertEqual(service.claim_deliveries(now=later + timedelta(hours=1)), [])
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, "dead")
+        self.assertIsNone(delivery.next_attempt_at)
+
     def test_claim_returns_disjoint_sets_sequentially(self):
         now = timezone.now()
         deliveries = []
