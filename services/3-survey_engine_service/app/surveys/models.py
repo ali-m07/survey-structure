@@ -398,6 +398,7 @@ class QuestionBankFavorite(models.Model):
 
 
 class InvitationBatch(models.Model):
+    schedule = models.JSONField(default=dict, blank=True)
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE)
     owner = models.ForeignKey("auth.User", on_delete=models.CASCADE)
     provider = models.CharField(max_length=8)

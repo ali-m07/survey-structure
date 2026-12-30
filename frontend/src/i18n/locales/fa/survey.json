@@ -1,4 +1,12 @@
 {
+  "mailSchedule": "زمان‌بندی ارسال",
+  "mailTimezone": "منطقهٔ زمانی",
+  "mailHourStart": "ساعت شروع ارسال",
+  "mailHourEnd": "ساعت پایان ارسال",
+  "mailWeekdays": "فقط دوشنبه تا جمعه",
+  "mailCap": "سقف روزانه برای هر مخاطب این پرسشنامه (۰ یعنی نامحدود)",
+  "mailRetry": "ارسال دوبارهٔ موارد ناموفق",
+  "mailRetryConfirm": "پیام‌های ناموفق این سرویس و کمپین دوباره ارسال شوند؟",
   "distributionChannels": "کانال‌های انتشار",
   "audienceSegments": "گروه‌های مخاطبان",
   "audienceName": "نام گروه",

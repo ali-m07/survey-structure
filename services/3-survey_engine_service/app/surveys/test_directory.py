@@ -67,3 +67,28 @@ class DirectoryTests(AuthoringFixture, TestCase):
         self.assertEqual(person.delivery_status, "failed")
         self.assertIsNone(person.sent_at)
         self.assertIn("token=personal", send.call_args.kwargs["html_message"])
+        self.assertEqual(self.post("retry", provider="ad", confirm=True).data["queued"], 1)
+        self.assertEqual(self.post("retry", provider="ad", confirm=True).data["queued"], 0)
+
+    def test_queued_delivery_waits_until_time_window(self):
+        from datetime import datetime, timezone as tz
+
+        person = Participant.objects.create(survey=self.survey, email="a@example.org", token="personal")
+        invalid = self.post("send", count=1, confirm=True, schedule={"timezone": "../invalid"})
+        self.assertEqual(invalid.status_code, 400)
+        result = self.post("send", count=1, confirm=True, schedule={
+            "timezone": "UTC", "start_hour": 9, "end_hour": 17, "weekdays_only": True,
+            "not_before": "2029-01-02T00:00:00Z",
+        })
+        self.assertEqual(result.status_code, 202, result.data)
+        with patch("app.surveys.apis.directory.timezone.now",
+                   return_value=datetime(2029, 1, 2, 7, tzinfo=tz.utc)):
+            deliver_pending()
+        person.refresh_from_db()
+        self.assertEqual(person.delivery_status, "queued")
+        with patch("app.surveys.apis.directory.timezone.now",
+                   return_value=datetime(2029, 1, 2, 11, tzinfo=tz.utc)), patch(
+                       "app.surveys.apis.directory.DistributionService.invite") as dispatch:
+            deliver_pending()
+            deliver_pending()
+            dispatch.assert_called_once()

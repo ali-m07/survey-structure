@@ -1,4 +1,12 @@
 {
+  "mailSchedule": "Planification de l’envoi",
+  "mailTimezone": "Fuseau horaire",
+  "mailHourStart": "Première heure d’envoi",
+  "mailHourEnd": "Fin de la plage d’envoi",
+  "mailWeekdays": "Du lundi au vendredi uniquement",
+  "mailCap": "Messages par contact et par jour dans ce questionnaire (0 = illimité)",
+  "mailRetry": "Réessayer les envois échoués",
+  "mailRetryConfirm": "Réessayer les messages échoués pour ce fournisseur et cette campagne ?",
   "distributionChannels": "Canaux de diffusion",
   "audienceSegments": "Segments d’audience",
   "audienceName": "Nom du segment",

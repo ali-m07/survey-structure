@@ -2,7 +2,7 @@ import secrets
 from types import SimpleNamespace
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.html import strip_tags
@@ -10,7 +10,8 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from ..models import InvitationBatch, Participant
+from ..models import InvitationBatch, Participant, Survey
+from ..services.delivery_schedule import delivery_window, validate_schedule
 from ..services.directory import capabilities, contacts
 from ..services.distribution_service import DistributionService, invitation_html, web_origin
 from ..services.rich_content import sanitize_question_html
@@ -47,6 +48,15 @@ def invitations(request, pk):
     action = request.data.get("action")
     if provider not in ("ad", "entra"):
         raise ValidationError("Unknown provider")
+    if action == "retry":
+        if request.data.get("confirm") is not True or not options[provider]["mail"]:
+            raise ValidationError("Confirm retry and provider")
+        updated = survey.participants.filter(
+            campaign=campaign, invitation_batch__provider=provider, delivery_status="failed",
+            sent_at=None, token__isnull=False, declined_at=None, completed_at=None,
+        ).update(delivery_status="queued")
+        audit(request, "retry.invitations", survey)
+        return Response({"queued": updated}, status=202)
     if action in ("list", "import"):
         if not admin or not options[provider]["directory"]:
             raise PermissionDenied()
@@ -79,27 +89,48 @@ def invitations(request, pk):
     if action != "send" or request.data.get("confirm") is not True or not options[provider]["mail"]:
         raise ValidationError("Confirm the provider and recipients")
     web_origin()
+    schedule = validate_schedule(request.data.get("schedule"))
     with transaction.atomic():
         survey = get_object_or_404(available.select_for_update(), pk=pk)
         recipients = eligible(survey, campaign)
         count = recipients.count()
         if not accepting(survey) or not count or count != request.data.get("count"):
             raise ValidationError("Check survey availability and recipient count")
-        batch = InvitationBatch.objects.create(survey=survey, owner=request.user, provider=provider, html=body)
+        batch = InvitationBatch.objects.create(survey=survey, owner=request.user, provider=provider, html=body,
+                                               schedule=schedule)
         if recipients.update(invitation_batch=batch, delivery_status="queued") != count:
             raise ValidationError("Recipient list changed")
         audit(request, "queue.invitations", survey)
     return Response({"queued": count}, status=202)
 
 
+def claim_invitation(participant, batch, now):
+    with transaction.atomic():
+        survey = Survey.objects.select_for_update().get(pk=participant.survey_id)
+        if batch:
+            window = delivery_window(batch.schedule, now)
+            if window is None and (not survey.ends_at or survey.ends_at > now) and survey.status == 'active':
+                return False
+            cap = batch.schedule.get('contact_cap', 0)
+            if cap and window and Participant.objects.filter(
+                survey=survey, email__iexact=participant.email,
+            ).filter(Q(delivery_status='sending') | Q(sent_at__gte=window)).count() >= cap:
+                return False
+        return Participant.objects.filter(pk=participant.pk, delivery_status="queued").update(
+            delivery_status="sending") == 1
+
+
 def deliver_pending():
     pending = Participant.objects.filter(delivery_status="queued").select_related(
         "survey", "invitation_batch__owner").order_by("pk")
-    for participant in pending[:100]:
+    processed = 0
+    now = timezone.now()
+    for participant in pending.iterator(chunk_size=100):
         batch = participant.invitation_batch
         survey = participant.survey
-        if not Participant.objects.filter(pk=participant.pk, delivery_status="queued").update(delivery_status="sending"):
+        if not claim_invitation(participant, batch, now):
             continue
+        processed += 1
         participant.refresh_from_db()
         permitted = False
         if batch and batch.survey_id == survey.pk == participant.survey_id and batch.owner.is_active:
@@ -112,5 +143,7 @@ def deliver_pending():
                 or not capabilities(survey.tenant_id)[batch.provider]["mail"]):
             participant.delivery_status = "skipped"
             participant.save(update_fields=["delivery_status"])
-            continue
-        DistributionService().invite(participant, batch.html, batch.provider)
+        else:
+            DistributionService().invite(participant, batch.html, batch.provider)
+        if processed >= 100:
+            break

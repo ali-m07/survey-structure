@@ -1,4 +1,12 @@
 {
+  "mailSchedule": "Delivery schedule",
+  "mailTimezone": "Time zone",
+  "mailHourStart": "First delivery hour",
+  "mailHourEnd": "End delivery hour",
+  "mailWeekdays": "Monday to Friday only",
+  "mailCap": "Daily messages per contact in this survey (0 = unlimited)",
+  "mailRetry": "Retry failed delivery",
+  "mailRetryConfirm": "Retry failed messages for this provider and campaign?",
   "distributionChannels": "Distribution channels",
   "audienceSegments": "Audience segments",
   "audienceName": "Segment name",
