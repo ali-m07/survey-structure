@@ -60,7 +60,7 @@ def invitations(request, pk):
         with transaction.atomic():
             survey = get_object_or_404(available.select_for_update(), pk=pk)
             existing = {email.casefold() for email in survey.participants.values_list("email", flat=True)}
-            rows = [Participant(survey=survey, email=email, token=secrets.token_urlsafe(32))
+            rows = [Participant(survey=survey, revision=survey.published_revision, email=email, token=secrets.token_urlsafe(32))
                     for email in set(selected) if email.casefold() not in existing]
             Participant.objects.bulk_create(rows, batch_size=500)
             audit(request, "import.directory", survey)

@@ -434,6 +434,7 @@ class SurveyViewSet(ScopedViewSet):
         survey.status = 'active'
         survey.published_revision = survey.revision
         survey.save(update_fields=['status','published_revision','updated_at'])
+        survey.participants.filter(revision__isnull=True).update(revision=survey.published_revision)
         SurveyRevision.objects.update_or_create(
             survey=survey, number=survey.revision,
             defaults={'published': True, 'snapshot': snapshot(survey), 'created_by_id': str(request.user.pk)},
@@ -682,7 +683,7 @@ class SurveyViewSet(ScopedViewSet):
         from app.surveys.services.reports import funnel
         survey = self.get_object()
         require_permission(request, 'view_analytics', survey)
-        return Response(funnel(survey))
+        return Response(funnel(survey, request.query_params))
 
     # --- Response explorer (issue #16) -------------------------------------
     # Read-scoped through get_queryset: anyone who can read the survey
@@ -978,15 +979,19 @@ class ParticipantViewSet(ScopedViewSet):
         require_permission(self.request, 'view_invitations', instance.survey)
         super().perform_destroy(instance)
 
+    @transaction.atomic
     def perform_create(self, serializer):
-        survey = serializer.validated_data['survey']
+        survey = get_object_or_404(allowed_surveys(self.request, True).select_for_update(),
+                                   pk=serializer.validated_data['survey'].pk)
         if survey.tenant_id != tenant(self.request, True):
             raise ValidationError('Invalid survey.')
         require_permission(self.request, 'view_identity', survey)
         require_permission(self.request, 'view_invitations', survey)
-        serializer.save(token=secrets.token_urlsafe(32))
+        serializer.save(token=secrets.token_urlsafe(32), revision=survey.published_revision)
     def perform_update(self, serializer):
         survey = serializer.validated_data.get('survey', self.get_object().survey)
+        if survey.pk != serializer.instance.survey_id:
+            raise ValidationError('Invitations cannot be moved between surveys.')
         if survey.tenant_id != tenant(self.request, True):
             raise ValidationError('Invalid survey.')
         require_permission(self.request, 'view_identity', survey)

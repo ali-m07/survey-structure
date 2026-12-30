@@ -25,6 +25,7 @@ type Funnel = {
 
 type Report = {
   survey_id: number;
+  available_revisions: number[];
   total_responses: number;
   questions: {
     id: number;
@@ -57,6 +58,9 @@ export default function ManageSurvey() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [start, setStart] = useState("");
+  const [version, setVersion] = useState("");
+  const [versions, setVersions] = useState<number[]>([]);
+  useEffect(() => { setVersion(""); setVersions([]); }, [id, auth.tenant]);
   const [end, setEnd] = useState("");
   const [history, setHistory] = useState<any[]>([]);
   const load = async () => {
@@ -98,6 +102,7 @@ export default function ManageSurvey() {
   const base = `${SURVEY_API}/surveys/${id}`;
   const invalidRange = Boolean(start && end && start > end);
   const filters = new URLSearchParams({
+    ...(version ? { revision: version } : {}),
     ...(start ? { start } : {}),
     ...(end ? { end } : {}),
   }).toString();
@@ -107,7 +112,7 @@ export default function ManageSurvey() {
     setAnalytics(undefined);
     setReportError(false);
     apiClient.get<Report>(`${base}/analytics/?${filters}`)
-      .then(data => { if (active) setAnalytics(data); })
+      .then(data => { if (active) { setAnalytics(data); setVersions(data.available_revisions ?? []); } })
       .catch(() => { if (active) setReportError(true); });
     return () => { active = false; };
   }, [base, section, survey?.id, id, filters, invalidRange, refresh]);
@@ -116,11 +121,12 @@ export default function ManageSurvey() {
     if (section !== "report" || !survey || String(survey.id) !== id) return;
     let active = true;
     setFunnelError(false);
-    apiClient.get<Funnel>(`${base}/funnel/`)
+    setFunnel(undefined);
+    apiClient.get<Funnel>(`${base}/funnel/${version ? "?revision=" + version : ""}`)
       .then(data => { if (active) setFunnel(data); })
       .catch(() => { if (active) setFunnelError(true); });
     return () => { active = false; };
-  }, [base, section, survey?.id, id, refresh]);
+  }, [base, section, survey?.id, id, refresh, version]);
 
   if (!survey || String(survey.id) !== id)
     return (
@@ -325,6 +331,16 @@ export default function ManageSurvey() {
           {section === "report" && <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
             <h2 className="text-xl font-bold">{t("manage.analytics")}</h2>
             <div className="flex flex-wrap gap-3 items-end">
+              <label>
+                {t("manage.reportVersion")}
+                <select value={version} onChange={event => setVersion(event.target.value)}
+                  className="border p-2 block rounded-lg max-w-full">
+                  <option value="">{t("manage.allVersions")}</option>
+                  {versions.map(value => (
+                    <option key={value} value={value}>{label("history.revision", {number: value})}</option>
+                  ))}
+                </select>
+              </label>
               <label>
                 {t("manage.startDate")}
                 <input

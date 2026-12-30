@@ -125,6 +125,8 @@
   "manage.personalLink": "لینک اختصاصی",
   "manage.analytics": "تحلیل پاسخ‌ها",
   "manage.startDate": "از تاریخ",
+  "manage.reportVersion": "نسخهٔ منتشرشده",
+  "manage.allVersions": "همهٔ نسخه‌ها",
   "manage.endDate": "تا تاریخ",
   "manage.getReport": "دریافت گزارش",
   "manage.keywords": "واژه‌های پرتکرار:",

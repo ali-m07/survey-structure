@@ -125,6 +125,8 @@
   "manage.personalLink": "Lien personnel",
   "manage.analytics": "Analyse des réponses",
   "manage.startDate": "À partir du",
+  "manage.reportVersion": "Version publiée",
+  "manage.allVersions": "Toutes les versions",
   "manage.endDate": "Jusqu’au",
   "manage.getReport": "Obtenir le rapport",
   "manage.keywords": "Mots fréquents :",

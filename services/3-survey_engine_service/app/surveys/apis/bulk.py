@@ -114,7 +114,7 @@ def import_participants(request, pk):
         present = _existing_keys(survey, emails)
         existing = len(present)
         contacts = [
-            Participant(survey=survey, email=address, token=secrets.token_urlsafe(32))
+            Participant(survey=survey, revision=survey.published_revision, email=address, token=secrets.token_urlsafe(32))
             for key, address in emails.items() if key not in present
         ]
         if contacts:

@@ -96,7 +96,7 @@ def _normalize_filter_value(question, raw, operator):
 def parse_filters(survey, params):
     """Parse the shared response filter contract for one survey.
 
-    Returns a normalized dict ``{start, end, language, participant,
+    Returns a normalized dict ``{start, end, language, participant, revision?,
     predicates: [{question_id, operator, value}]}``. ``start``/``end`` keep the
     existing ISO-date semantics, ``language`` filters ``Submission.metadata``,
     and ``q.<id>`` / ``q.<id>__<operator>`` build answer predicates. The same
@@ -138,6 +138,11 @@ def parse_filters(survey, params):
             normalized['end'] = values[-1]
         elif key == 'language' and values and values[-1]:
             normalized['language'] = values[-1]
+        elif key == 'revision' and values and values[-1] not in ('', None):
+            number = str(values[-1])
+            if not re.fullmatch(r'[1-9][0-9]{0,9}', number) or int(number) > 2147483647:
+                raise ValidationError({'revision': 'Use a positive revision number.'})
+            normalized['revision'] = int(number)
         elif key == 'participant' and values and values[-1]:
             normalized['participant'] = values[-1]
         elif key.startswith('q.'):
@@ -280,6 +285,8 @@ def _apply_filters(survey, qs, filters):
         qs = qs.filter(submitted_at__date__lte=filters['end'])
     if filters['language']:
         qs = qs.filter(metadata__language=filters['language'])
+    if filters.get('revision') is not None:
+        qs = qs.filter(revision=filters['revision'])
     if filters['participant'] is not None:
         qs = qs.filter(participant_id=filters['participant'])
     predicates = filters['predicates']
@@ -713,7 +720,8 @@ def analytics(survey, params):
     from rest_framework.exceptions import ValidationError
     from app.surveys.services import metrics as metric_rules
 
-    submissions = filtered(survey,params)
+    filters = parse_filters(survey, params)
+    submissions = _apply_filters(survey, survey.submissions.all(), filters)
     all_questions = questions(survey)
 
     # Optional segment question: must be a single_choice/scale question of this survey.
@@ -837,7 +845,12 @@ def analytics(survey, params):
         result.append(item)
     payload = {
         'survey_id':survey.id,
-        'revision':survey.published_revision,
+        'revision':filters.get('revision', survey.published_revision),
+        'available_revisions':sorted(
+            set(survey.revisions.filter(published=True).values_list('number', flat=True))
+            | set(survey.submissions.exclude(revision=None).order_by().values_list('revision', flat=True).distinct()),
+            reverse=True,
+        ),
         'total_responses':submissions.count(),
         'questions':result,
         'metrics': metrics_summary,
@@ -892,19 +905,23 @@ def metrics_export(survey, params):
     response['Content-Disposition'] = f'attachment; filename="survey-{survey.id}-metrics.csv"'
     return response
 
-def funnel(survey):
+def funnel(survey, params=None):
     from django.db.models import Q
     from django.utils import timezone
     from app.surveys.models import Answer, ResponseSession
 
     now = timezone.now()
     sessions = ResponseSession.objects.filter(survey=survey)
+    submissions = survey.submissions.all()
+    revision = parse_filters(survey, params).get('revision') if params else None
+    if revision is not None:
+        sessions = sessions.filter(revision=revision)
+        submissions = submissions.filter(revision=revision)
     non_test = sessions.filter(is_test=False)
     session_response_ids = {
         value for value in sessions.values_list('response_id', flat=True) if value is not None
     }
     test_ids = list(sessions.filter(is_test=True).values_list('response_id', flat=True))
-    submissions = survey.submissions.all()
     legacy = submissions.count() - (
         submissions.filter(response_id__in=session_response_ids).count() if session_response_ids else 0
     )

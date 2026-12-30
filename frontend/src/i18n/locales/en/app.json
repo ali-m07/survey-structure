@@ -125,6 +125,8 @@
   "manage.personalLink": "Personal link",
   "manage.analytics": "Response analytics",
   "manage.startDate": "From date",
+  "manage.reportVersion": "Published revision",
+  "manage.allVersions": "All revisions",
   "manage.endDate": "To date",
   "manage.getReport": "Get report",
   "manage.keywords": "Frequent words:",

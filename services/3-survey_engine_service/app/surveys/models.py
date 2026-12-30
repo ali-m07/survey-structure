@@ -121,6 +121,7 @@ class Question(models.Model):
 
 
 class Participant(models.Model):
+    revision = models.PositiveIntegerField(null=True, blank=True)
     invitation_batch = models.ForeignKey("InvitationBatch", null=True, blank=True, on_delete=models.SET_NULL)
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='participants')
     email = models.EmailField()

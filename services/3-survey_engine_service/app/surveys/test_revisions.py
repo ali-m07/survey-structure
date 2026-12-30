@@ -141,6 +141,38 @@ class RevisionTests(AuthoringFixture, TestCase):
         self.assertEqual(self.client.post(self.url + "revisions/1/restore/").status_code, 403)
         self.assertEqual(Survey.objects.count(), 1)
 
+    def test_invitations_bind_once_at_or_after_publication(self):
+        def invite(email):
+            res = self.client.post("/api/v1/survey/participants/", {
+                "survey": self.survey.pk, "email": email, "revision": 99,
+            }, format="json")
+            self.assertEqual(res.status_code, 201, res.data)
+            return self.survey.participants.get(pk=res.data['id'])
+        first = invite('first@example.org')
+        self.assertIsNone(first.revision)
+        self.assertEqual(self.client.post(self.url + 'publish/').status_code, 200)
+        first.refresh_from_db()
+        second = invite('second@example.org')
+        self.assertEqual((first.revision, second.revision), (1, 1))
+        url = f"/api/v1/survey/public/surveys/{self.survey.pk}/"
+        self.assertEqual(self.client.get(url, {'token': first.token}).status_code, 200)
+        self.survey.participants.filter(pk=first.pk).update(revision=2)
+        self.assertEqual(self.client.get(url, {'token': first.token}).status_code, 400)
+        self.assertEqual(self.client.get(url, {'token': second.token}).status_code, 200)
+
+    def test_reports_and_exports_filter_submission_revision(self):
+        first = Submission.objects.create(survey=self.survey, revision=1, response_id=uuid.uuid4())
+        Submission.objects.create(survey=self.survey, revision=2, response_id=uuid.uuid4())
+        Submission.objects.create(survey=self.survey, revision=2, response_id=uuid.uuid4())
+        data = self.client.get(self.url + 'analytics/?revision=1').data
+        self.assertEqual(data['available_revisions'], [2, 1])
+        self.assertEqual((data['revision'], data['total_responses']), (1, 1))
+        self.assertEqual(self.client.get(self.url + 'funnel/?revision=2').data['completed'], 2)
+        self.assertEqual(self.client.get(self.url + 'analytics/?revision=-1').status_code, 400)
+        self.assertEqual(self.client.get(self.url + 'analytics/?revision=3').data['total_responses'], 0)
+        csv = self.client.get(self.url + 'export/?format=csv&revision=1').content.decode('utf-8-sig')
+        self.assertEqual([line.split(',')[0] for line in csv.splitlines()[1:]], [str(first.pk)])
+
     def test_draft_baseline_compares_local_ids_and_remains_immutable(self):
         self.assertEqual(self.client.post(self.url + "publish/").status_code, 200)
         draft = self.client.post(self.url + "revisions/1/draft/").data

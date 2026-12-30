@@ -24,6 +24,8 @@ def available(survey, token=None):
     if token:
         participant = survey.participants.filter(token=token).first()
         if not participant: raise ValidationError('Invalid invitation token.')
+        if participant.revision is not None and participant.revision != survey.published_revision:
+            raise ValidationError('This invitation belongs to another published revision.')
         if participant.completed_at and not survey.settings.get('allow_multiple',False): raise ValidationError('This invitation has already been completed.')
     elif survey.settings.get('invitation_only',False): raise ValidationError('An invitation is required.')
     return participant
@@ -104,6 +106,8 @@ def create_response_session(request, pk):
     if not isinstance(is_test, bool): raise ValidationError({'is_test': 'Must be true or false.'})
     existing = ResponseSession.objects.filter(survey=survey, response_id=response_id).first()
     if existing:
+        if existing.revision != survey.published_revision:
+            raise ValidationError('This session belongs to another published revision.')
         if existing.participant_id and existing.participant.token != token:
             raise ValidationError('Invalid invitation token.')
         if existing.status == 'completed':
@@ -133,6 +137,8 @@ def response_session_detail(request, pk, response_id):
     supplied = request.headers.get('X-Resume-Token') or request.query_params.get('resume_token')
     if not isinstance(supplied, str) or not supplied or not secrets.compare_digest(supplied, session.resume_token):
         return Response({'detail': 'Invalid resume token.'}, status=403)
+    if session.revision != survey.published_revision:
+        raise ValidationError('This session belongs to another published revision.')
     now = timezone.now()
     expired = session.status == 'partial' and session.expires_at <= now
     if request.method == 'GET':
@@ -216,6 +222,8 @@ def submit(request, pk):
     if token is None and session and session.participant_id:
         token = session.participant.token
     participant = available(survey, token)
+    if session and session.revision != survey.published_revision:
+        raise ValidationError('This session belongs to another published revision.')
     if session and session.participant_id and (participant is None or participant.pk != session.participant_id):
         raise ValidationError('Invalid invitation token.')
     rows = request.data.get('answers')
