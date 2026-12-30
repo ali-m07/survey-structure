@@ -152,12 +152,11 @@ The accessibility script is a smoke check, not a full WCAG audit:
 A local run against `http://127.0.0.1:3000` (production build, Chrome) passed
 all DOM checks on all 36 page/viewport/motion combinations (no overflow,
 missing names, unlabeled controls, missing `alt`, duplicate ids or
-`lang`/`dir` mismatches). Two console-error findings were raised and fixed in
-the working tree; the gate must be re-run to confirm green:
+`lang`/`dir` mismatches). Two console-error findings were raised and fixed:
 
-- Public pages (`/<locale>/` and `/<locale>/login`) raise React hydration
-  errors (`#425`, `#418`, `#423`) when `prefers-reduced-motion: reduce` is
-  emulated. `frontend/src/components/SurveyScene.tsx` reads
+- Public pages (`/<locale>/` and `/<locale>/login`) raised React hydration
+  errors (`#425`, `#418`, `#423`) when `prefers-reduced-motion: reduce` was
+  emulated. `frontend/src/components/SurveyScene.tsx` read
   `window.matchMedia("(prefers-reduced-motion: reduce)")` during render, so
   the client output differed from the server HTML. Fixed: the initial state
   is hydration-safe and the reduced-motion preference is applied in the
@@ -166,7 +165,10 @@ the working tree; the gate must be re-run to confirm green:
   home page. Fixed: `frontend/public/favicon.svg` is linked from
   `frontend/src/pages/_document.tsx`.
 
+Re-run after rebuilding the Docker web image (commit 16405ba) against the
+rebuilt stack: `Checks: 36, DOM violations: 0, console errors: 0` — the gate is
+green locally. Report: `test-results/accessibility/report.md`. Capacity is
+still not measured.
+
 The authenticated `/<locale>/surveys` route passed all checks in both motion
-modes. Re-run `python scripts/run-tests.py --suite accessibility` against a
-fresh production build to record the updated report; do not report the gate
-as passing until the re-run is observed.
+modes.

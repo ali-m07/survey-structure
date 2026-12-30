@@ -98,9 +98,9 @@ Evidence from the working tree, tests and docs; statuses are `confirmed`, `parti
 | Webhooks console (signing, retries, replay, rotation) | confirmed | `test_webhooks_console.py`, `docs/webhooks.md` |
 | Question bank and starter gallery | confirmed | `test_question_bank.py`, `templates.tsx` |
 | Metrics (NPS/CSAT/CES), explorer, cross-tab, saved views | confirmed | `test_metrics.py`, `test_response_explorer.py` |
-| Multi-rater evaluation (cycles, rater groups, competency scoring, privacy suppression, individual reports, development plans) | missing | No models, APIs or UI yet; see `docs/backlog.md` slices C and D |
+| Multi-rater evaluation (cycles, rater groups, competency scoring, privacy suppression, individual reports, development plans) | partial | 180/360 vertical path: evaluation models (migration 0022), Decimal scoring with golden fixtures, `/evaluations/` account-bound API + `/en/evaluations` page, `/evaluation/` token-task API, release/revoke/reopen, three development goals, `seed_evaluation_demo`; BARS labels, org report minimum, PDF report, manager/coach audiences pending |
 | Exam, operations form, research panel, advanced studies, billing | missing | Not started |
-| Accessibility and capacity gates | partial | `scripts/accessibility-check.cjs`, `scripts/capacity-check.py`, CI job; capacity not measured; two console findings fixed and awaiting re-run |
+| Accessibility and capacity gates | partial | `scripts/accessibility-check.cjs` re-run on rebuilt stack: 36 checks, 0 DOM violations, 0 console errors; `scripts/capacity-check.py` and CI job present; capacity not measured |
 | Staging deployment (domain, HTTPS, SMTP, webhook destination) | blocked | External prerequisites not supplied |
 
 Planning documents: [docs/glossary.md](docs/glossary.md), [docs/data-model.md](docs/data-model.md), [docs/permission-matrix.md](docs/permission-matrix.md), [docs/threat-model.md](docs/threat-model.md), [docs/backlog.md](docs/backlog.md).
