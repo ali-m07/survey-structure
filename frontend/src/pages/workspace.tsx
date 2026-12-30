@@ -75,6 +75,7 @@ export default function Workspace() {
     { href: "/analytics", label: t("workspace.insights"), icon: "insights" as const },
     { href: "/templates", label: t("workspace.library"), icon: "templates" as const },
     ...(auth.isAdmin ? [{ href: "/team", label: t("workspace.members"), icon: "team" as const }] : []),
+    ...(auth.isAdmin ? [{ href: "/directory", label: t("directory.title"), icon: "team" as const }] : []),
   ];
 
   return (

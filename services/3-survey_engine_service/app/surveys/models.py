@@ -261,6 +261,17 @@ class DEIQuestionSet(models.Model):
 
 
 
+class DirectoryPerson(models.Model):
+    tenant_id = models.CharField(max_length=255)
+    external_id = models.CharField(max_length=120)
+    profile = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('tenant_id', 'external_id'), name='unique_directory_external_id'),
+        ]
+
+
 class Membership(models.Model):
     user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='survey_memberships')
     tenant_id = models.CharField(max_length=255, db_index=True)

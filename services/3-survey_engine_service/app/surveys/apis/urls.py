@@ -30,6 +30,7 @@ from .public import public_survey, submit, record_open, create_response_session,
 
 from .bulk import preview_participants, import_participants, export_participants
 from .directory import invitations
+from .org_directory import organization_directory
 from .translations import translations
 from .space_members import space_members, remove_space_member
 from .comments import comments, comment_detail, survey_activity, survey_review
@@ -38,6 +39,7 @@ from . import evaluations
 from . import evaluation
 
 urlpatterns = [
+    path('organization/directory/', organization_directory),
     path('surveys/<int:pk>/participants/import/preview/', preview_participants),
     path('surveys/<int:pk>/participants/preview/', preview_participants),
     path('evaluations/', evaluations.index),

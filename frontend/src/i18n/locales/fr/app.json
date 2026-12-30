@@ -1,4 +1,5 @@
 {
+  "directory": {"title":"Annuaire de l’organisation","file":"Fichier CSV ou Excel","mapping":"Associer les colonnes","preview":"Prévisualiser l’import","apply":"Appliquer l’import","result":"{{rows}} lignes · {{changed}} modifications","previous":"Précédent","next":"Suivant","fields":{"external_id":"ID externe","name":"Nom","email":"E-mail","unit":"Unité","title":"Poste","level":"Niveau","job_family":"Famille de métiers","location":"Lieu","direct_manager":"ID du responsable direct","matrix_manager":"ID du responsable matriciel","project_team":"Équipe de projet","relationship_start":"Début de la relation","relationship_end":"Fin de la relation","language":"Langue"}},
   "evaluation.behavior_code": "Comportement observable",
   "evaluation.baseline": "Point de départ",
   "evaluation.target": "Résultat visé",
