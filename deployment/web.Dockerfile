@@ -1,7 +1,10 @@
 FROM node:20-alpine AS dependencies
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund --maxsockets=5 && test -x node_modules/.bin/next
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --include=optional --no-audit --no-fund --maxsockets=5 --fetch-retries=4 \
+    && test -x node_modules/.bin/next \
+    && node -e "require('@next/swc-linux-' + process.arch + '-musl')"
 
 FROM node:20-alpine AS build
 WORKDIR /app
@@ -10,7 +13,7 @@ COPY frontend/ ./
 ARG NEXT_PUBLIC_API_URL=
 ARG API_PROXY_URL=http://api:8003
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL API_PROXY_URL=$API_PROXY_URL NEXT_TELEMETRY_DISABLED=1
-RUN mkdir -p public && npm run build
+RUN --network=none mkdir -p public && npm run build
 
 FROM node:20-alpine AS runtime
 WORKDIR /app
