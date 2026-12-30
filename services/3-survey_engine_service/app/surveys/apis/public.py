@@ -46,6 +46,12 @@ def public_survey(request, pk):
     data = SurveySerializer(survey).data
     for key in ('can_edit','space','tenant_id','created_by_id','participant_count','submission_count','blockchain_hash'): data.pop(key,None)
     data['settings'] = {k:v for k,v in survey.settings.items() if k in ('language','secondary_language','welcome','allow_multiple','invitation_only','randomize_questions','randomize_options','partial_responses','theme')}
+    if not survey.settings.get('invitation_only'):
+        from app.surveys.services.embed import validate_embed_origins
+        try:
+            data['settings']['embed_origins'] = validate_embed_origins(survey.settings.get('embed_origins', []))
+        except ValidationError:
+            data['settings']['embed_origins'] = []
     if anonymous(survey, participant):
         data['settings']['partial_responses'] = {'enabled': False}
         data['settings']['anonymous'] = True

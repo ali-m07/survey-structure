@@ -1,4 +1,8 @@
 {
+  "embedOrigins": "Allowed HTTPS origins, one per line",
+  "embedOriginsSaved": "Allowed origins saved.",
+  "embedOriginsError": "Could not save the allowed origins.",
+  "embedOriginsSave": "Save origins",
   "invite_declined": "Declined",
   "inviteReceived": "Link requested",
   "inviteSaved": "First save",

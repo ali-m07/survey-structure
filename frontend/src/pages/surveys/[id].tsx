@@ -1,4 +1,5 @@
 import InvitationPanel from "../../components/InvitationPanel";
+import SurveyEmbed from "../../components/SurveyEmbed";
 import ResponseExplorer from "../../components/ResponseExplorer";
 import ActivityTimeline from "../../components/ActivityTimeline";
 import Head from "next/head";
@@ -287,6 +288,9 @@ export default function ManageSurvey() {
                 )}
               {survey.settings?.invitation_only && (
                 <p>{t("manage.inviteOnly")}</p>
+              )}
+              {survey.status === "active" && !survey.settings?.invitation_only && canEdit && (
+                <SurveyEmbed survey={survey} url={publicLink} onSaved={load} />
               )}
             </section>
           )}

@@ -1,4 +1,8 @@
 {
+  "embedOrigins": "Origines HTTPS autorisées, une par ligne",
+  "embedOriginsSaved": "Origines autorisées enregistrées.",
+  "embedOriginsError": "Impossible d’enregistrer les origines autorisées.",
+  "embedOriginsSave": "Enregistrer les origines",
   "invite_declined": "Invitation refusée",
   "inviteReceived": "Lien demandé",
   "inviteSaved": "Premier enregistrement",

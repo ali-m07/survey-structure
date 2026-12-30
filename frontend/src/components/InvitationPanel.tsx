@@ -52,7 +52,6 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
   const [delivery, setDelivery] = useState<{id:number; message:string}>();
   const [copied, setCopied] = useState<number>();
   const [manual, setManual] = useState<number>();
-  const [embedCopied, setEmbedCopied] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const pages = Math.ceil((tracking?.count || 0) / 50);
   const format = new Intl.NumberFormat(locale).format;
@@ -194,13 +193,6 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       setCopied(id);
     } catch { setManual(id); }
   }
-  async function copyEmbed() {
-    const url = window.location.origin + "/survey/" + surveyId;
-    const snippet = `<iframe src="${url}" title="${t("inviteEmbedTitle")}" loading="lazy" style="width:100%;min-height:640px;border:0"></iframe>`;
-    try { await navigator.clipboard.writeText(snippet); setEmbedCopied(true); window.setTimeout(() => setEmbedCopied(false), 2500); }
-    catch { setError("inviteEmbedFailed"); }
-  }
-
   return <section className={css.panel}>
     <header className={css.row}>
       <h2>{t("inviteTitle")}</h2>
@@ -276,7 +268,6 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
         onChange={event => { setSearch(event.target.value); setPage(1); }} />
       <button type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>{t("inviteRefresh")}</button>
       <button type="button" disabled={!tracking?.total || !!tracking.unlinked || !!busy} onClick={download}>{t(busy === "export" ? "inviteDownloading" : "inviteDownload")}</button>
-      <button type="button" onClick={() => void copyEmbed()}>{t(embedCopied ? "inviteEmbedCopied" : "inviteEmbed")}</button>
     </div>
     {failed ? <p role="alert">{t("inviteLoadFailed")}</p> : loading ? <p role="status">{t("loading")}</p> :
       !tracking?.results.length ? <p role="status">{t(tracking?.total ? "inviteNoResults" : "inviteEmpty")}</p> :

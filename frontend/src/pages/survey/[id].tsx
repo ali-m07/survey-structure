@@ -6,6 +6,34 @@ import { useRouter } from "next/router";
 import { apiClient, SURVEY_API } from "../../services/api";
 import { Survey } from "../../types/survey";
 import { SurveyRunner } from "../../components/SurveyRunner";
+import type { GetServerSideProps } from "next";
+
+export const getServerSideProps: GetServerSideProps = async ({ params, query, res }) => {
+  const sources = ["'self'"];
+  const id = params?.id;
+  if (query.embed === "1" && typeof id === "string" && /^\d+$/.test(id)) {
+    try {
+      const api = process.env.API_PROXY_URL || "http://localhost:8003";
+      const response = await fetch(`${api}${SURVEY_API}/public/surveys/${id}/`, {
+        signal: AbortSignal.timeout(3500),
+      });
+      if (response.ok) {
+        const survey: Survey = await response.json();
+        const origins: unknown = survey.settings?.embed_origins;
+        if (Array.isArray(origins)) {
+          sources.push(...origins.slice(0, 20).filter((origin): origin is string =>
+            typeof origin === "string" &&
+            /^https:\/\/[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?$/i.test(origin)));
+        }
+      }
+    } catch {
+      // An unavailable policy service leaves the survey same-origin only.
+    }
+  }
+  res.setHeader("Content-Security-Policy", `frame-ancestors ${sources.join(" ")}`);
+  res.setHeader("Cache-Control", "private, no-store");
+  return { props: {} };
+};
 export default function PublicSurvey() {
   const { t } = useTranslation("survey");
   const { direction, locale } = useLocale();

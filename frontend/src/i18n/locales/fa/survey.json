@@ -1,4 +1,8 @@
 {
+  "embedOrigins": "مبدأهای مجاز HTTPS، هر مورد در یک خط",
+  "embedOriginsSaved": "مبدأهای مجاز ذخیره شدند.",
+  "embedOriginsError": "ذخیرهٔ مبدأهای مجاز ممکن نبود.",
+  "embedOriginsSave": "ذخیرهٔ مبدأها",
   "invite_declined": "دعوت رد شد",
   "inviteReceived": "درخواست لینک",
   "inviteSaved": "اولین ذخیره",

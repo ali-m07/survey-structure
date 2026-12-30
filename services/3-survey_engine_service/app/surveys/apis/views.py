@@ -455,6 +455,21 @@ class SurveyViewSet(ScopedViewSet):
         if any(field in serializer.validated_data for field in ('title', 'description', 'settings', 'translations')):
             bump(obj)
         audit(self.request, 'update.survey', obj)
+    @action(detail=True, methods=['patch'], url_path='embed')
+    @transaction.atomic
+    def embed(self, request, pk=None):
+        from app.surveys.services.embed import validate_embed_origins
+
+        survey = allowed_surveys(request, True).select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'publish_surveys', survey)
+        if survey.settings.get('invitation_only'):
+            raise ValidationError('Invitation-only surveys cannot be embedded.')
+        origins = validate_embed_origins(request.data.get('origins') if isinstance(request.data, dict) else None)
+        survey.settings = {**survey.settings, 'embed_origins': origins}
+        survey.save(update_fields=['settings', 'updated_at'])
+        audit(request, 'update.survey_embed', survey)
+        return Response({'origins': origins})
+
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def publish(self, request, pk=None):
