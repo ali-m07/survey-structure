@@ -128,6 +128,9 @@ def score_subject(subject):
         other_scores.append((others, competency.weight))
         items.append({
             "code": competency.code, "name": competency.name,
+            "expected_role": competency.expected_role, "expected_level": competency.expected_level,
+            "target_gap": _number(others - competency.expected_level)
+            if others is not None and competency.expected_level is not None else None,
             "groups": {key: _number(value) for key, value in values.items()},
             **_summary(own, others, low, high),
         })

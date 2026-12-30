@@ -500,6 +500,8 @@ class CompetencyFramework(models.Model):
 
 
 class Competency(models.Model):
+    expected_level = models.PositiveSmallIntegerField(null=True, blank=True)
+    expected_role = models.CharField(max_length=150, blank=True)
     framework = models.ForeignKey(CompetencyFramework, on_delete=models.CASCADE, related_name='competencies')
     code = models.CharField(max_length=64)
     name = models.CharField(max_length=255)
@@ -526,6 +528,7 @@ class Behavior(models.Model):
     code = models.CharField(max_length=64)
     self_text = models.TextField()
     other_text = models.TextField()
+    anchors = models.JSONField(default=list, blank=True)
     reverse = models.BooleanField(default=False)
     weight = models.DecimalField(max_digits=6, decimal_places=2, default=1)
     order = models.IntegerField(default=0)

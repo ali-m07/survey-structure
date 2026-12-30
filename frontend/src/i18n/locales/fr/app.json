@@ -1,4 +1,9 @@
 {
+  "evaluation.anchors": "Repères comportementaux et cible",
+  "evaluation.anchorsHint": "Ajoutez un exemple observable pour les cinq notes ou laissez les champs vides. La cible dépend du poste indiqué dans l’annuaire.",
+  "evaluation.expectedRole": "Poste dans l’annuaire",
+  "evaluation.expectedLevel": "Niveau attendu",
+  "evaluation.targetGap": "Écart au niveau attendu",
   "evaluation.follow_up": "Suivi",
   "evaluation.archive": "Archiver",
   "evaluation.archived": "Archivé",

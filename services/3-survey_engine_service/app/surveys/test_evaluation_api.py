@@ -111,6 +111,31 @@ class EvaluationFlow(TestCase):
         result = self.client.get(self.base + 'report/').data
         self.assertEqual((result['others'], result['gap_100']), (3.3, 17.5))
 
+    def test_behavioral_anchors_and_directory_target(self):
+        from .models import DirectoryPerson
+
+        employee = self.accounts['employee']
+        employee.email = 'employee@example.org'
+        employee.save(update_fields=['email'])
+        person = DirectoryPerson.objects.create(tenant_id='one', external_id='E1',
+            profile={'title':'Engineer', 'email':employee.email})
+        anchors = ['No plan', 'Rough plan', 'Clear plan', 'Shared plan', 'Proactive plan']
+        self.data['behaviors'] = [dict(competency='Planning', self_text='I plan', other_text='Plans',
+            anchors=anchors, expected_role='engineer', expected_level=4)]
+        self.launch()
+        person.profile['title'] = 'Architect'
+        person.save(update_fields=['profile'])
+        for name, value in [('employee', 4), ('manager', 3)]:
+            self.login(name)
+            task = self.client.get(self.url).data['tasks'][0]
+            self.assertEqual(task['questions'][0]['anchors'], anchors)
+            self.assertEqual(self.post(self.url + f"tasks/{task['id']}/",
+                                       {'answers': {'b1': value}}).status_code, 201)
+        self.login('lead')
+        self.assertEqual(self.post(self.base + 'compute/').status_code, 200)
+        item = ScoreRun.objects.get().results['competencies'][0]
+        self.assertEqual((item['expected_level'], item['target_gap']), (4, -1))
+
     def test_token_routes_do_not_expose_workspace_reviews(self):
         from .models import CycleAssignment
         self.launch()

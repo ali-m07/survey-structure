@@ -1,4 +1,9 @@
 {
+  "evaluation.anchors": "Behavioral anchors and target",
+  "evaluation.anchorsHint": "Enter an observable example for all five scores, or leave them empty. Targets apply when the job title matches the organization directory.",
+  "evaluation.expectedRole": "Directory job title",
+  "evaluation.expectedLevel": "Expected level",
+  "evaluation.targetGap": "Gap from expected level",
   "evaluation.follow_up": "Follow-up",
   "evaluation.archive": "Archive",
   "evaluation.archived": "Archived",

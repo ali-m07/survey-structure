@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 from ..models import (
     AuditEvent, Behavior, Competency, CompetencyFramework, CycleAssignment,
-    CycleGroup, CycleSubject, EvaluationCycle, EvaluationResponse, Membership,
+    CycleGroup, CycleSubject, DirectoryPerson, EvaluationCycle, EvaluationResponse, Membership,
     ReportRelease, ScoreRun,
 )
 from .access import allowed_spaces, organization_member, permissions_for
@@ -25,6 +25,16 @@ class BehaviorInput(serializers.Serializer):
     self_text = serializers.CharField(max_length=500)
     other_text = serializers.CharField(max_length=500)
     reverse = serializers.BooleanField(default=False)
+    anchors = serializers.ListField(
+        child=serializers.CharField(max_length=160), min_length=5, max_length=5, required=False,
+    )
+    expected_role = serializers.CharField(max_length=150, required=False)
+    expected_level = serializers.IntegerField(min_value=1, max_value=5, required=False)
+
+    def validate(self, data):
+        if ('expected_role' in data) != ('expected_level' in data):
+            raise ValidationError('Provide both a job title and its expected level.')
+        return data
 
 
 class Setup(serializers.Serializer):
@@ -95,15 +105,32 @@ def launch(request):
     framework = CompetencyFramework.objects.create(
         tenant_id=member.tenant_id, name='Clarity ' + uuid4().hex, created_by_id=owner)
     if 'behaviors' in data:
+        profile_titles = {
+            profile.get('title', '').casefold() for profile in
+            DirectoryPerson.objects.filter(tenant_id=member.tenant_id, profile__email__iexact=people[data['subject']].email)
+            .values_list('profile', flat=True)
+        } if people[data['subject']].email else set()
+        targets = {}
+        for row in data['behaviors']:
+            role = row.get('expected_role')
+            if role and role.casefold() in profile_titles:
+                key = row['competency']
+                target = (role, row['expected_level'])
+                if key in targets and targets[key][1] != target[1]:
+                    raise ValidationError('Provide one expected level for each competency and job title.')
+                targets[key] = target
         skills = {}
         for index, row in enumerate(data['behaviors']):
             name = row['competency']
             if name not in skills:
+                expected_role, expected_level = targets.get(name, ('', None))
                 skills[name] = Competency.objects.create(
-                    framework=framework, code=f'c{len(skills)+1}', name=name, order=len(skills))
+                    framework=framework, code=f'c{len(skills)+1}', name=name, order=len(skills),
+                    expected_role=expected_role, expected_level=expected_level)
             Behavior.objects.create(
                 competency=skills[name], code=f'b{index+1}', order=index,
-                self_text=row['self_text'], other_text=row['other_text'], reverse=row['reverse'])
+                self_text=row['self_text'], other_text=row['other_text'], reverse=row['reverse'],
+                anchors=row.get('anchors', []))
     else:
         skill = Competency.objects.create(framework=framework, code='clarity', name='شفافیت')
         Behavior.objects.create(competency=skill, code='priorities', self_text=TEXT['fa'][0],
@@ -179,7 +206,7 @@ def index(request):
             text = behavior.self_text if own else behavior.other_text
             if behavior.code == 'priorities':
                 text = texts[0 if own else 1]
-            questions.append({'code': behavior.code, 'text': text})
+            questions.append({'code': behavior.code, 'text': text, 'anchors': behavior.anchors})
         tasks.append(dict(id=task.pk, subject=task.subject.name, role=task.group.kind,
                           cycle_name=task.cycle.name, questions=questions))
     feedback = list(development.pending(request.user, visible).values(

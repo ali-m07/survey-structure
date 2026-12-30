@@ -12,7 +12,7 @@ import css from "../styles/Evaluations.module.css";
 type Space = { id: number; name: string; users: string[] };
 type Task = {
   id: number; cycle_name: string; role: string; subject: string;
-  questions: { code: string; text: string }[];
+  questions: { code: string; text: string; anchors?: string[] }[];
 };
 type Cycle = {
   id: number; name: string; pattern: string; subject: string;
@@ -29,7 +29,8 @@ type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[]; feedback: Req
   notices?: Pick<Cycle, "id" | "name" | "status">[] };
 type Scores = { self_100:number|null; others_100:number|null; gap_100:number|null; self: number | null; others: number | null; gap: number | null };
 type Report = Scores & {
-  competencies: (Scores & { name: string; groups: Record<string, number | null> })[];
+  competencies: (Scores & { name: string; groups: Record<string, number | null>;
+    expected_role?: string; expected_level?: number | null; target_gap?: number | null })[];
   can_plan: boolean;
   actions: Goal[];
   coaches: {user_id:number; user__username:string}[];
@@ -69,10 +70,18 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
     const name = String(new FormData(event.currentTarget).get("name")).trim();
     if (!name || !ready || !window.confirm(label("launchConfirm"))) return;
     const form = new FormData(event.currentTarget);
-    const behaviors = rows.map(id => ({
-      competency: form.get("competency-" + id), self_text: form.get("self-" + id),
-      other_text: form.get("other-" + id), reverse: form.has("reverse-" + id),
-    }));
+    const behaviors = rows.map(id => {
+      const anchors = [1,2,3,4,5].map(level => String(form.get(`anchor-${id}-${level}`) || "").trim());
+      const role = String(form.get("expected-role-" + id) || "").trim();
+      const level = String(form.get("expected-level-" + id) || "");
+      return {
+        competency: form.get("competency-" + id), self_text: form.get("self-" + id),
+        other_text: form.get("other-" + id), reverse: form.has("reverse-" + id),
+        ...(anchors.some(Boolean) ? {anchors} : {}),
+        ...(role ? {expected_role: role} : {}),
+        ...(level ? {expected_level: Number(level)} : {}),
+      };
+    });
     void submit("", {
       ...(behaviors.length ? {behaviors} : {}),
       space: space.id, name, pattern, subject: members("subject")[0],
@@ -110,6 +119,17 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
           <label><input type="checkbox" name={"reverse-"+id} /> {label("reverse")}</label>
           <button type="button" onClick={()=>setRows(rows.filter(row=>row!==id))}>{label("removeBehavior")} {index+1}</button>
         </div>
+        <details>
+          <summary>{label("anchors")}</summary>
+          <p>{label("anchorsHint")}</p>
+          <div className={css.grid}>
+            {[1,2,3,4,5].map(level => <label key={level}>{label("rate" + level)}
+              <input dir="auto" maxLength={160} name={`anchor-${id}-${level}`} />
+            </label>)}
+            <label>{label("expectedRole")}<input dir="auto" maxLength={150} name={"expected-role-" + id} /></label>
+            <label>{label("expectedLevel")}<input type="number" min={1} max={5} name={"expected-level-" + id} /></label>
+          </div>
+        </details>
       </div>)}
       <button type="button" disabled={rows.length >= 50} onClick={()=>setRows([...rows, nextRow.current++])}>
         ＋ {label(rows.length ? "addBehavior" : "customize")}
@@ -164,7 +184,7 @@ function AnswerForm({task, submit}: {task: Task; submit: Mutate}) {
         <div className={css.scale}>{[1,2,3,4,5,"na"].map(value =>
           <label key={value}>
             <input type="radio" name={"q" + index} value={value} required />
-            <span>{label("rate" + value)}</span>
+            <span dir="auto">{typeof value === "number" ? (question.anchors?.[value - 1] || label("rate" + value)) : label("rate" + value)}</span>
           </label>
         )}</div>
       </fieldset>)}
@@ -226,6 +246,10 @@ function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit:
       <h3 dir="auto">{item.name}</h3>
       <dl className={css.breakdown}>
         {fields.map(key => <div key={key}><dt>{label(key)}</dt><dd>{display(item[key])}</dd></div>)}
+        {item.expected_level != null && <>
+          <div><dt>{label("expectedLevel")} · <bdi>{item.expected_role}</bdi></dt><dd>{display(item.expected_level)}</dd></div>
+          <div><dt>{label("targetGap")}</dt><dd>{display(item.target_gap ?? null)}</dd></div>
+        </>}
         {Object.entries(item.groups).filter(([role]) => role !== "self").map(([role,score]) =>
           <div key={role}><dt>{label(role)}</dt><dd>{display(score)}</dd></div>)}
       </dl>
