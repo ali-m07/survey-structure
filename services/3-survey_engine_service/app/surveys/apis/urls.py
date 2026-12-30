@@ -54,6 +54,7 @@ urlpatterns = [
     path('evaluation/cycles/<int:pk>/close/', evaluation.cycle_close),
     path('evaluation/cycles/<int:pk>/score/', evaluation.cycle_score),
     path('evaluation/cycles/<int:pk>/results/', evaluation.cycle_results),
+    path('evaluation/cycles/<int:pk>/approve/', evaluation.cycle_approve),
     path('evaluation/cycles/<int:pk>/reopen/', evaluation.cycle_reopen),
     path('evaluation/cycles/<int:pk>/subjects/<int:subject_id>/release/', evaluation.subject_release),
     path('evaluation/cycles/<int:pk>/subjects/<int:subject_id>/revoke/', evaluation.subject_revoke),

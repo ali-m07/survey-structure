@@ -543,7 +543,7 @@ def _cycle_responses(cycle):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def cycle_score(request, pk):
-    cycle = _cycle(request, pk)
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
     _member(request, True)
     _require(request, 'edit_surveys')
     if cycle.status not in ('closed', 'scoring', 'review'):
@@ -565,6 +565,8 @@ def cycle_score(request, pk):
 def cycle_results(request, pk):
     cycle = _cycle(request, pk)
     _require(request, 'view_analytics')
+    if cycle.status not in ('review', 'approved', 'released', 'follow_up', 'archived'):
+        return Response({'detail': 'No current score.'}, status=404)
     run = cycle.score_runs.order_by('-version').first()
     if run is None:
         return Response({'detail': 'No score run yet.'}, status=404)
@@ -575,20 +577,39 @@ def cycle_results(request, pk):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 @transaction.atomic
+def cycle_approve(request, pk):
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    _require(request, 'view_analytics')
+    run = cycle.score_runs.order_by('-version').first()
+    if (cycle.status != 'review' or not run or not isinstance(request.data, dict)
+            or _int(request.data.get('version'), 'version') != run.version):
+        return Response({'detail': 'Review the latest score before approval.'}, status=409)
+    cycle.status = 'approved'
+    cycle.save(update_fields=['status', 'updated_at'])
+    _audit(request, 'evaluation.cycle.approve', cycle, cycle_id=cycle.pk, version=run.version)
+    return Response({'status': cycle.status, 'version': run.version})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
 def cycle_reopen(request, pk):
-    cycle = _cycle(request, pk)
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
     _member(request, True)
     _require(request, 'publish_surveys')
     data = request.data if isinstance(request.data, dict) else {}
     reason = data.get('reason', '')
-    if not isinstance(reason, str):
+    if not isinstance(reason, str) or not reason.strip():
         raise ValidationError({'reason': 'Provide a reason.'})
-    if cycle.status not in ('closed', 'scoring', 'review', 'released', 'follow_up', 'archived'):
+    if cycle.status not in ('closed', 'scoring', 'review', 'approved', 'released', 'follow_up', 'archived'):
         raise ValidationError('This cycle cannot be reopened.')
     now = timezone.now()
     cycle.status = 'open'
     cycle.ends_at = None
-    cycle.save(update_fields=['status', 'ends_at', 'updated_at'])
+    cycle.revision += 1
+    cycle.save(update_fields=['status', 'ends_at', 'revision', 'updated_at'])
     cycle.releases.filter(revoked_at__isnull=True).update(revoked_at=now, revoke_reason=reason.strip())
     _audit(request, 'evaluation.cycle.reopen', cycle, cycle_id=cycle.pk, reason=reason.strip())
     return Response({'status': cycle.status})
@@ -810,10 +831,12 @@ def _subject_in_tenant(request, subject_id):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def subject_release(request, pk, subject_id):
-    subject = _subject_in_tenant(request, subject_id)
-    cycle = subject.cycle
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
+    subject = get_object_or_404(cycle.subjects, pk=subject_id)
     _member(request, True)
     _require(request, 'publish_surveys')
+    if cycle.status not in ('approved', 'released') or not cycle.score_runs.exists():
+        return Response({'detail': 'Approve the current score first.'}, status=409)
     data = request.data if isinstance(request.data, dict) else {}
     audience = data.get('audience', 'subject')
     if audience not in dict(ReportRelease.AUDIENCE_CHOICES):
@@ -823,6 +846,8 @@ def subject_release(request, pk, subject_id):
         defaults={'released_by_id': str(request.user.pk), 'released_at': timezone.now(),
                   'revoked_at': None, 'revoke_reason': ''},
     )
+    cycle.status = 'released'
+    cycle.save(update_fields=['status', 'updated_at'])
     _audit(request, 'evaluation.report.release', release, cycle_id=cycle.pk, audience=audience)
     return Response({'id': release.pk, 'audience': audience, 'active': release.active,
                      'released_at': release.released_at.isoformat()}, status=201)
@@ -832,8 +857,8 @@ def subject_release(request, pk, subject_id):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def subject_revoke(request, pk, subject_id):
-    subject = _subject_in_tenant(request, subject_id)
-    cycle = subject.cycle
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
+    subject = get_object_or_404(cycle.subjects, pk=subject_id)
     _member(request, True)
     _require(request, 'publish_surveys')
     data = request.data if isinstance(request.data, dict) else {}
@@ -856,6 +881,8 @@ def subject_revoke(request, pk, subject_id):
 def subject_report(request, subject_id):
     subject = _subject_in_tenant(request, subject_id)
     cycle = subject.cycle
+    if cycle.status not in ('review', 'approved', 'released', 'follow_up', 'archived'):
+        return Response({'detail': 'No current score.'}, status=404)
     member = organization_member(request)
     preview = request.query_params.get('preview') == '1'
     run = cycle.score_runs.order_by('-version').first()

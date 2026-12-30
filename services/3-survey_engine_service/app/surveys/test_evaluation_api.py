@@ -324,6 +324,11 @@ class EvaluationVerticalTests(EvaluationVerticalFixture, TestCase):
         self.assertEqual(preview.status_code, 200, preview.data)
         self.assertTrue(preview.data["preview"])
 
+        approval = self.lead_client.post(
+            EVAL + f"cycles/{self.cycle['id']}/approve/",
+            {"version": results.data["version"]}, format="json",
+        )
+        self.assertEqual(approval.status_code, 200, approval.data)
         # Release to subject.
         release = self.lead_client.post(
             EVAL + f"cycles/{self.cycle['id']}/subjects/{self.subject['id']}/release/",
