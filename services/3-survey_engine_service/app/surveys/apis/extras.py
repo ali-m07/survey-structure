@@ -8,14 +8,12 @@ from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from app.surveys.models import Survey, Section, Question, SurveyTemplate, Membership, Webhook
-from .access import tenant, allowed_surveys, organization_member, audit
+from app.surveys.models import Survey, Section, Question, SurveyTemplate, Membership, Webhook, AuditEvent
+from .access import tenant, allowed_surveys, organization_member, audit, permissions_for, require_permission, require_org_permission, validate_permissions
 from .serializers import SurveySerializer
 
 def admin(request):
-    org=tenant(request,True)
-    if not Membership.objects.filter(user=request.user,tenant_id=org,role='admin').exists(): raise PermissionDenied('Administrator role required.')
-    return org
+    return require_org_permission(request, 'manage_members').tenant_id
 
 @api_view(['GET','POST'])
 def templates(request):
@@ -60,19 +58,40 @@ def use_template(request,pk):
         q.validation_rules=rules;q.save()
     return Response(SurveySerializer(survey,context={'request':request}).data,status=201)
 
+def _membership_payload(obj):
+    return {
+        'id': obj.id,
+        'username': obj.user.username,
+        'user__username': obj.user.username,
+        'role': obj.role,
+        'permissions': obj.permissions or {},
+        'effective_permissions': sorted(permissions_for(obj)),
+    }
+
+
 @api_view(['GET','POST'])
 @transaction.atomic
 def members(request):
-    org=tenant(request) if request.method=='GET' else admin(request)
-    if request.method=='GET': return Response(list(Membership.objects.filter(tenant_id=org).values('id','user__username','role')))
+    if request.method == 'GET':
+        org = tenant(request)
+        rows = Membership.objects.filter(tenant_id=org).select_related('user').order_by('id')
+        return Response([_membership_payload(row) for row in rows])
+    org = admin(request)
+    if not isinstance(request.data, dict):
+        raise ValidationError('Expected an object.')
     username=request.data.get('username');role=request.data.get('role','editor')
     if role not in ('admin','editor','viewer'): raise ValidationError('Invalid role.')
+    permissions = validate_permissions(request.data['permissions']) if 'permissions' in request.data else None
     user=get_object_or_404(User,username=username)
     current=Membership.objects.filter(user=user,tenant_id=org).first()
     if current and current.role=='admin' and role!='admin' and Membership.objects.filter(tenant_id=org,role='admin').count()<=1: raise ValidationError('Cannot demote the last administrator.')
-    obj,_=Membership.objects.update_or_create(user=user,tenant_id=org,defaults={'role':role})
+    defaults = {'role': role}
+    if permissions is not None:
+        defaults['permissions'] = permissions
+    obj,_=Membership.objects.update_or_create(user=user,tenant_id=org,defaults=defaults)
     audit(request, 'assign.membership.' + role, obj)
-    return Response({'id':obj.id,'username':user.username,'role':role},status=201)
+    return Response(_membership_payload(obj),status=201)
+
 
 @api_view(['DELETE'])
 @transaction.atomic
@@ -82,11 +101,39 @@ def member_detail(request,pk):
     audit(request, 'remove.membership', obj)
     obj.delete();return Response(status=204)
 
+
+@api_view(['POST'])
+@transaction.atomic
+def member_permissions(request, pk):
+    org = admin(request)
+    obj = get_object_or_404(Membership.objects.select_related('user').select_for_update(), pk=pk, tenant_id=org)
+    if not isinstance(request.data, dict) or 'permissions' not in request.data:
+        raise ValidationError({'permissions': 'Provide a permissions object.'})
+    permissions = validate_permissions(request.data['permissions'])
+    before = permissions_for(obj)
+    obj.permissions = permissions
+    obj.save(update_fields=['permissions'])
+    after = permissions_for(obj)
+    changed = sorted(key for key in set(before) | set(after) if (key in before) != (key in after))
+    AuditEvent.objects.create(
+        tenant_id=org, user=request.user, action='update.membership_permissions',
+        object_id=str(obj.pk),
+        detail={'model': 'membership', 'user_id': obj.user_id, 'role': obj.role,
+                'changed': changed, 'permissions': permissions},
+    )
+    return Response(_membership_payload(obj))
+
+
 @api_view(['GET','POST'])
 def webhooks(request,pk):
-    org=admin(request) if request.method=='POST' else tenant(request)
-    survey=get_object_or_404(allowed_surveys(request), pk=pk)
-    if request.method=='GET':
+    write = request.method == 'POST'
+    if write:
+        tenant(request, True)
+        survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+        require_permission(request, 'manage_integrations', survey)
+    else:
+        tenant(request)
+        survey = get_object_or_404(allowed_surveys(request), pk=pk)
         from .webhooks import webhook_payload
         return Response([webhook_payload(hook) for hook in survey.webhooks.order_by('id')])
     from app.surveys.services.webhooks import validate_url
@@ -100,9 +147,18 @@ def webhooks(request,pk):
     audit(request, 'create.webhook', obj)
     return Response({'id':obj.id,'url':obj.url,'enabled':True,'secret':obj.secret,'event_types':obj.event_types,'masked_secret':obj.masked_secret()},status=201)
 
+
 @api_view(['GET','POST','DELETE'])
 def webhook_detail(request,pk):
-    org=admin(request);obj=get_object_or_404(Webhook,pk=pk,survey__tenant_id=org)
+    if request.method == 'GET':
+        org = admin(request)
+        obj = get_object_or_404(Webhook, pk=pk, survey__tenant_id=org)
+    else:
+        member = organization_member(request)
+        obj = get_object_or_404(Webhook.objects.select_related('survey'), pk=pk, survey__tenant_id=member.tenant_id)
+        if not allowed_surveys(request).filter(pk=obj.survey_id).exists():
+            raise PermissionDenied('You do not have permission to perform this action.')
+        require_permission(request, 'manage_integrations', obj.survey)
     if request.method=='DELETE': obj.delete();return Response(status=204)
     if request.method=='POST':
         from app.surveys.services.webhooks import process_due

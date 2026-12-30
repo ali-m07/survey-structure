@@ -24,7 +24,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from app.surveys.models import AuditEvent, Question, SurveyComment
-from .access import allowed_surveys, audit
+from .access import allowed_surveys, audit, require_permission
 
 COMMENT_MAX_LENGTH = 4000
 REVIEW_NOTE_MAX_LENGTH = 500
@@ -259,6 +259,7 @@ def survey_activity(request, pk):
 @transaction.atomic
 def survey_review(request, pk):
     survey = get_object_or_404(allowed_surveys(request, True).select_for_update(), pk=pk)
+    require_permission(request, 'edit_surveys', survey)
     if not isinstance(request.data, dict):
         raise ValidationError('Expected an object.')
     status_value = request.data.get('status')

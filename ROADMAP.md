@@ -77,3 +77,30 @@ This file tracks the GitHub roadmap issues (#1–#21) and the contracts delivere
 - Frontend unit scripts (`logic`, `richText`, `csvImport`, `theme`, `proposalDiagnostics`, `explorer`) — PASS.
 - `scripts/accessibility-check.cjs` — first local run passed DOM checks on 36 page/viewport/motion combinations; two console findings (reduced-motion hydration in `SurveyScene.tsx`, missing favicon) were fixed and need a re-run to confirm green.
 - Capacity — not measured; script prepared and documented.
+
+## Capability verification against the product brief (§1.1, commit 964fc2c)
+
+Evidence from the working tree, tests and docs; statuses are `confirmed`, `partial`, `missing`, `blocked`.
+
+| Capability | Status | Evidence |
+| --- | --- | --- |
+| Organization, membership roles, spaces, space members, survey move between spaces | confirmed | `test_spaces.py`, `test_space_members.py`, `test_space_access.py`, `apis/space_members.py`, `SurveyViewSet.move` |
+| Separate permissions for response/identity/export/invitation/analytics | partial | A1 slice adds `permissions` overrides on `Membership` and `SpaceMembership`; defaults keep current role mapping |
+| Member email invitation / recovery flow | missing | `members` endpoint creates membership directly; `OrganizationInvites` is for survey invitation mail (AD/Entra/SMTP) |
+| Simple bilingual survey builder, Likert presets, translation workspace, publish check, localized export | confirmed | `test_authoring.py`, `test_translations.py`, `test_translation_publish.py`, `frontend/tests/authoring.cjs` |
+| Simultaneous dual-language display mode | partial | `validation_rules.secondary_text` and preview exist; a per-survey dual-display mode is not implemented |
+| Draft from published version / duplicate without data | partial | `restore` and `duplicate` implemented (`test_revisions.py`); field-level diff view missing |
+| CSV participant import, tracking, personal links, queued email invitations | partial | `bulk.py`, `directory.py`, `test_participant_bulk.py`, `test_invitation_tracking.py`; no non-mutating preview endpoint, no hashed tokens, no campaign model |
+| 4000-invitation operational states and 50% completion fixture | partial | `tracking` returns pending/started/completed; exclusive states (declined/expired/revoked) and 4000-row fixture missing |
+| Logic engine (AND/OR, page gates, routes, piping, reachability, shared fixtures) | confirmed | `test_logic.py`, `frontend/tests/logic.cjs`, `logic_cases.json` |
+| Revisions, optimistic locking, atomic reorder, stable option ids | confirmed | `test_revisions.py`, `test_reorder.py`, `test_option_identity.py` |
+| Partial responses, resume tokens, funnel, retention purge | confirmed | `test_response_sessions.py` |
+| Webhooks console (signing, retries, replay, rotation) | confirmed | `test_webhooks_console.py`, `docs/webhooks.md` |
+| Question bank and starter gallery | confirmed | `test_question_bank.py`, `templates.tsx` |
+| Metrics (NPS/CSAT/CES), explorer, cross-tab, saved views | confirmed | `test_metrics.py`, `test_response_explorer.py` |
+| Multi-rater evaluation (cycles, rater groups, competency scoring, privacy suppression, individual reports, development plans) | missing | No models, APIs or UI yet; see `docs/backlog.md` slices C and D |
+| Exam, operations form, research panel, advanced studies, billing | missing | Not started |
+| Accessibility and capacity gates | partial | `scripts/accessibility-check.cjs`, `scripts/capacity-check.py`, CI job; capacity not measured; two console findings fixed and awaiting re-run |
+| Staging deployment (domain, HTTPS, SMTP, webhook destination) | blocked | External prerequisites not supplied |
+
+Planning documents: [docs/glossary.md](docs/glossary.md), [docs/data-model.md](docs/data-model.md), [docs/permission-matrix.md](docs/permission-matrix.md), [docs/threat-model.md](docs/threat-model.md), [docs/backlog.md](docs/backlog.md).

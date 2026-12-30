@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from app.surveys.models import Webhook, WebhookDelivery
 from app.surveys.services.webhooks import send_test_event
 
-from .access import allowed_surveys, audit, organization_member, tenant
+from .access import allowed_surveys, audit, organization_member, require_permission, tenant
 
 DELIVERY_STATUSES = ('pending', 'sending', 'delivered', 'failed', 'dead')
 
@@ -66,9 +66,11 @@ def _readable_webhook(request, pk, write=False):
 
 @api_view(['POST'])
 def rotate_secret(request, pk):
-    from .extras import admin
-    org = admin(request)
-    hook = get_object_or_404(Webhook, pk=pk, survey__tenant_id=org)
+    member = organization_member(request)
+    hook = get_object_or_404(Webhook.objects.select_related('survey'), pk=pk, survey__tenant_id=member.tenant_id)
+    if not allowed_surveys(request).filter(pk=hook.survey_id).exists():
+        raise PermissionDenied('You do not have permission to perform this action.')
+    require_permission(request, 'manage_integrations', hook.survey)
     hook.secret = secrets.token_urlsafe(32)
     hook.rotated_at = timezone.now()
     hook.save(update_fields=['secret', 'rotated_at'])
@@ -103,6 +105,7 @@ def deliveries(request, pk):
 @api_view(['POST'])
 def replay_delivery(request, pk, delivery_id):
     hook = _readable_webhook(request, pk, write=True)
+    require_permission(request, 'manage_integrations', hook.survey)
     delivery = get_object_or_404(WebhookDelivery, pk=delivery_id, webhook=hook)
     if delivery.status in ('delivered', 'sending'):
         return Response(
@@ -130,5 +133,6 @@ def replay_delivery(request, pk, delivery_id):
 @api_view(['POST'])
 def test_webhook(request, pk):
     hook = _readable_webhook(request, pk, write=True)
+    require_permission(request, 'manage_integrations', hook.survey)
     outcome = send_test_event(hook)
     return Response(outcome)

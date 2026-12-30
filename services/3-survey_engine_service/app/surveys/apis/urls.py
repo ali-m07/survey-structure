@@ -19,7 +19,7 @@ router.register(r'dei-question-sets', DEIQuestionSetViewSet)
 router.register(r'views', SavedReportViewViewSet)
 
 from .views import login, me, logout
-from .extras import templates, use_template, members, member_detail, webhooks, webhook_detail
+from .extras import templates, use_template, members, member_detail, member_permissions, webhooks, webhook_detail
 from .webhooks import rotate_secret, deliveries, replay_delivery, test_webhook
 from .question_bank import (
     question_bank, question_bank_detail, question_bank_favorite,
@@ -53,6 +53,7 @@ urlpatterns = [
     path('surveys/<int:pk>/insert-bank/', insert_bank),
     path('members/', members),
     path('members/<int:pk>/', member_detail),
+    path('members/<int:pk>/permissions/', member_permissions),
     path('surveys/<int:pk>/webhooks/', webhooks),
     path('webhooks/<int:pk>/', webhook_detail),
     path('webhooks/<int:pk>/rotate-secret/', rotate_secret),

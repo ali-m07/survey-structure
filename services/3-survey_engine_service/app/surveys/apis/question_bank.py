@@ -15,7 +15,7 @@ from app.surveys.services.logic import remap_logic
 from app.surveys.services.rich_content import remap_question_piping, sanitize_question_html
 from app.surveys.services.validation import validate_structure
 from app.surveys.services import bank_gallery
-from .access import allowed_surveys, audit, editable, organization_member, tenant
+from .access import allowed_surveys, audit, editable, organization_member, require_org_permission, require_permission, tenant
 from .serializers import QuestionSerializer, SurveySerializer
 
 MAX_QUESTIONS = 50
@@ -244,6 +244,7 @@ def question_bank(request):
     org = tenant(request, request.method == 'POST')
     if request.method == 'POST':
         organization_member(request, True)
+        require_org_permission(request, 'edit_surveys')
         payload = _validate_question_bank_payload(request.data, request)
         item = QuestionBankItem.objects.create(
             tenant_id=org,
@@ -308,6 +309,8 @@ def question_bank(request):
 def question_bank_detail(request, pk):
     write = request.method in ('PATCH', 'DELETE')
     org = tenant(request, write)
+    if write:
+        require_org_permission(request, 'edit_surveys')
     item = get_object_or_404(QuestionBankItem, pk=pk, tenant_id=org)
     if request.method == 'GET':
         fav_ids = _favorite_ids(request, [item.pk])
@@ -358,6 +361,7 @@ def templates_gallery(request):
 def insert_bank(request, pk):
     org = tenant(request, True)
     survey = get_object_or_404(allowed_surveys(request, True).select_for_update(), pk=pk)
+    require_permission(request, 'edit_surveys', survey)
     editable(survey)
     from app.surveys.services.revisions import bump, check_revision, expected_revision
     check_revision(survey, expected_revision(request))

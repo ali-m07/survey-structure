@@ -16,7 +16,7 @@ from rest_framework.response import Response
 
 from app.surveys.models import Question
 from app.surveys.services.rich_content import sanitize_question_html
-from .access import allowed_surveys, audit, editable
+from .access import allowed_surveys, audit, editable, require_permission
 
 
 def collect(survey, locale, write):
@@ -142,6 +142,8 @@ def translations(request, pk, locale):
     write = request.method == "POST" and upload is None
     surveys = allowed_surveys(request, True)
     survey = get_object_or_404(surveys.select_for_update() if write else surveys, pk=pk)
+    if request.method == 'POST':
+        require_permission(request, 'edit_surveys', survey)
     editable(survey)
     data, targets = collect(survey, locale, write)
     if request.method == "GET":

@@ -16,7 +16,7 @@ from rest_framework.response import Response
 
 from app.surveys.models import Participant
 from app.surveys.services.distribution_service import DistributionService
-from .access import allowed_surveys, audit
+from .access import allowed_surveys, audit, require_permission
 
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -75,7 +75,8 @@ def _parse(upload):
 @parser_classes([MultiPartParser])
 def import_participants(request, pk):
     surveys = allowed_surveys(request, True)
-    get_object_or_404(surveys, pk=pk)
+    survey = get_object_or_404(surveys, pk=pk)
+    require_permission(request, 'view_invitations', survey)
     emails, duplicates, invalid = _parse(request.FILES.get("file"))
     with transaction.atomic():
         survey = get_object_or_404(surveys.select_for_update(), pk=pk)
@@ -112,6 +113,8 @@ def _safe_cell(value):
 @permission_classes([IsAuthenticated])
 def export_participants(request, pk):
     survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+    require_permission(request, 'export', survey)
+    require_permission(request, 'view_identity', survey)
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="survey-{survey.pk}-links.csv"'
     response["Cache-Control"] = "private, no-store"

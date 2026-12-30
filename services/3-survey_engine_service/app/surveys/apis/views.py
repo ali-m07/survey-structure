@@ -14,11 +14,12 @@ from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from django.shortcuts import get_object_or_404
 from app.surveys.models import Space, Survey, SurveyRevision, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership, SavedReportView
 from app.surveys.services.revisions import bump, check_revision, expected_revision, snapshot
 from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
-from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member
+from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member, permissions_for, require_permission
 from .space_members import ManagedSpaceSerializer
 
 class LoginThrottle(AnonRateThrottle):
@@ -86,6 +87,8 @@ class ScopedViewSet(viewsets.ModelViewSet):
 
     @transaction.atomic
     def perform_create(self, serializer):
+        for survey in self.revision_surveys(data=serializer.validated_data):
+            require_permission(self.request, 'edit_surveys', survey)
         rows = self.lock_revision(self.revision_surveys(data=serializer.validated_data))
         obj = serializer.save()
         for row in rows:
@@ -94,6 +97,8 @@ class ScopedViewSet(viewsets.ModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
+        for survey in self.revision_surveys(instance=serializer.instance, data=serializer.validated_data):
+            require_permission(self.request, 'edit_surveys', survey)
         rows = self.lock_revision(self.revision_surveys(instance=serializer.instance, data=serializer.validated_data))
         obj = serializer.save()
         for row in rows:
@@ -103,6 +108,7 @@ class ScopedViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def perform_destroy(self, instance):
         survey = instance if isinstance(instance, Survey) else getattr(instance, 'survey', None) or instance.section.survey
+        require_permission(self.request, 'edit_surveys', survey)
         rows = self.lock_revision([survey]) if isinstance(instance, (Section, Question)) else []
         if rows:
             audit(self.request, 'delete.'+instance._meta.model_name, instance)
@@ -178,7 +184,8 @@ class SurveyViewSet(ScopedViewSet):
     def tracking(self, request, pk=None):
         from django.db.models import Count, Q
         from django.shortcuts import get_object_or_404
-        survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+        survey = get_object_or_404(allowed_surveys(request), pk=pk)
+        require_permission(request, 'view_identity', survey)
         participants = survey.participants.all()
         conditions = {
             'pending': Q(started_at__isnull=True, completed_at__isnull=True),
@@ -211,6 +218,7 @@ class SurveyViewSet(ScopedViewSet):
     def generate(self, request, pk=None):
         survey = self.get_object()
         tenant(request, True)
+        require_permission(request, 'edit_surveys', survey)
         editable(survey)
         from app.surveys.services.generation import diagnose_proposal, generate_proposal
         data = request.data
@@ -229,6 +237,7 @@ class SurveyViewSet(ScopedViewSet):
     def generate_alternatives(self, request, pk=None):
         survey = self.get_object()
         tenant(request, True)
+        require_permission(request, 'edit_surveys', survey)
         editable(survey)
         from app.surveys.services.generation import generate_alternatives
         if not isinstance(request.data, dict):
@@ -248,6 +257,7 @@ class SurveyViewSet(ScopedViewSet):
         # Cancellation is cooperative: the flag is checked before and after the provider call.
         survey = self.get_object()
         tenant(request, True)
+        require_permission(request, 'edit_surveys', survey)
         editable(survey)
         from app.surveys.services.generation import clear_cancel, is_cancelled, request_cancel
         cancel = request.data.get('cancelled', True) if isinstance(request.data, dict) else True
@@ -262,6 +272,7 @@ class SurveyViewSet(ScopedViewSet):
     def apply_generated(self, request, pk=None):
         tenant(request, True)
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'edit_surveys', survey)
         editable(survey)
         check_revision(survey, expected_revision(request))
         from app.surveys.services.generation import validate_proposal
@@ -304,6 +315,7 @@ class SurveyViewSet(ScopedViewSet):
     def bulk_questions(self, request, pk=None):
         tenant(request, True)
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'edit_surveys', survey)
         editable(survey)
         check_revision(survey, expected_revision(request))
         if not isinstance(request.data, dict):
@@ -352,6 +364,7 @@ class SurveyViewSet(ScopedViewSet):
         # Serialize deletion with bulk append on the same survey. Refetch after
         # acquiring the lock so the deletion collector sees newly added rows.
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=instance.pk)
+        require_permission(self.request, 'edit_surveys', survey)
         editable(survey)
         check_revision(survey, expected_revision(self.request))
         audit(self.request, 'delete.survey', survey)
@@ -361,6 +374,7 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def move(self, request, pk=None):
         survey = self.get_queryset().select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'edit_surveys', survey)
         if not isinstance(request.data, dict) or set(request.data) != {'space'}:
             raise ValidationError({'space': 'Supply a space ID or null.'})
         if request.data['space'] is None and survey.created_by_id != str(request.user.pk) and organization_member(request).role != 'admin':
@@ -375,11 +389,13 @@ class SurveyViewSet(ScopedViewSet):
         org = tenant(self.request, True)
         space = destination_space(self.request, self.request.data.get('space'))
         obj = serializer.save(tenant_id=org, space=space, created_by_id=str(self.request.user.id))
+        require_permission(self.request, 'edit_surveys', obj)
         audit(self.request, 'create.survey', obj)
     @transaction.atomic
     def perform_update(self, serializer):
         # A concurrent move must survive a stale editor's full model save.
         serializer.instance = allowed_surveys(self.request, True).select_for_update().get(pk=serializer.instance.pk)
+        require_permission(self.request, 'edit_surveys', serializer.instance)
         editable(serializer.instance)
         check_revision(serializer.instance, expected_revision(self.request))
         obj = serializer.save()
@@ -390,6 +406,7 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def publish(self, request, pk=None):
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'publish_surveys', survey)
         editable(survey)
         check_revision(survey, expected_revision(request))
         from app.surveys.services.localization import missing_translations, validate_required_languages
@@ -413,6 +430,7 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def close(self, request, pk=None):
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'publish_surveys', survey)
         check_revision(survey, expected_revision(request))
         survey.status = 'closed'
         survey.save(update_fields=['status','updated_at'])
@@ -428,6 +446,7 @@ class SurveyViewSet(ScopedViewSet):
         from app.surveys.services.validation import questions
 
         survey = allowed_surveys(self.request, True).select_for_update().get(pk=self.get_object().pk)
+        require_permission(request, 'edit_surveys', survey)
         editable(survey)
         check_revision(survey, expected_revision(request))
         data = request.data
@@ -513,6 +532,7 @@ class SurveyViewSet(ScopedViewSet):
         from django.shortcuts import get_object_or_404
         org = tenant(request, True)
         survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
+        require_permission(request, 'publish_surveys', survey)
         revision = get_object_or_404(SurveyRevision, survey=survey, number=number)
         data = revision.snapshot
         restored = Survey.objects.create(
@@ -566,6 +586,7 @@ class SurveyViewSet(ScopedViewSet):
     @transaction.atomic
     def duplicate(self, request, pk=None):
         source = self.get_object()
+        require_permission(request, 'publish_surveys', source)
         copy = Survey.objects.create(tenant_id=source.tenant_id, space=destination_space(request, source.space_id), created_by_id=str(request.user.id), title=request.data.get('title',source.title+' (copy)'), description=source.description, settings=source.settings)
         copy.translations = source.translations
         copy.save(update_fields=["translations"])
@@ -600,15 +621,21 @@ class SurveyViewSet(ScopedViewSet):
     @action(detail=True, methods=['get'])
     def analytics(self, request, pk=None):
         from app.surveys.services.reports import analytics
-        return Response(analytics(self.get_object(),request.query_params))
+        survey = self.get_object()
+        require_permission(request, 'view_analytics', survey)
+        return Response(analytics(survey, request.query_params))
     @action(detail=True, methods=['get'], url_path='export')
     def export_data(self, request, pk=None):
         from app.surveys.services.reports import export
-        return export(self.get_object(),request.query_params)
+        survey = self.get_object()
+        require_permission(request, 'export', survey)
+        return export(survey, request.query_params)
     @action(detail=True, methods=['get'], url_path='metrics/export')
     def metrics_export(self, request, pk=None):
         from app.surveys.services.reports import metrics_export
-        return metrics_export(self.get_object(),request.query_params)
+        survey = self.get_object()
+        require_permission(request, 'export', survey)
+        return metrics_export(survey, request.query_params)
     @action(detail=True, methods=['get'])
     def history(self, request, pk=None):
         from app.surveys.models import AuditEvent
@@ -617,6 +644,7 @@ class SurveyViewSet(ScopedViewSet):
     @action(detail=True, methods=['get'])
     def statistics(self, request, pk=None):
         survey = self.get_object()
+        require_permission(request, 'view_analytics', survey)
         count = survey.participants.count()
         completed = survey.participants.filter(completed_at__isnull=False).count()
         partial = survey.response_sessions.filter(status='partial', is_test=False, expires_at__gt=timezone.now()).count()
@@ -625,16 +653,17 @@ class SurveyViewSet(ScopedViewSet):
     @action(detail=True, methods=['get'])
     def funnel(self, request, pk=None):
         from app.surveys.services.reports import funnel
-        return Response(funnel(self.get_object()))
+        survey = self.get_object()
+        require_permission(request, 'view_analytics', survey)
+        return Response(funnel(survey))
 
     # --- Response explorer (issue #16) -------------------------------------
     # Read-scoped through get_queryset: anyone who can read the survey
-    # (including viewers) may browse, cross-tabulate and export responses.
+    # (including viewers) may browse responses when they hold view_responses.
     def _can_see_participants(self, request, survey):
-        from rest_framework.exceptions import PermissionDenied
-        from .access import allowed_surveys
+        from .access import has_permission
         try:
-            return allowed_surveys(request, True).filter(pk=survey.pk).exists()
+            return has_permission(request, 'view_identity', survey)
         except PermissionDenied:
             return False
 
@@ -642,6 +671,7 @@ class SurveyViewSet(ScopedViewSet):
     def responses(self, request, pk=None):
         from app.surveys.services.reports import responses_page
         survey = self.get_object()
+        require_permission(request, 'view_responses', survey)
         can_see = self._can_see_participants(request, survey)
         return Response(responses_page(survey, request.query_params, can_see))
 
@@ -649,6 +679,7 @@ class SurveyViewSet(ScopedViewSet):
     def response_detail(self, request, pk=None, submission_id=None):
         from app.surveys.services.reports import response_detail
         survey = self.get_object()
+        require_permission(request, 'view_responses', survey)
         can_see = self._can_see_participants(request, survey)
         data = response_detail(survey, int(submission_id), can_see)
         if data is None:
@@ -658,12 +689,16 @@ class SurveyViewSet(ScopedViewSet):
     @action(detail=True, methods=['get'], url_path='responses/export')
     def responses_export(self, request, pk=None):
         from app.surveys.services.reports import responses_export
-        return responses_export(self.get_object(), request.query_params)
+        survey = self.get_object()
+        require_permission(request, 'export', survey)
+        return responses_export(survey, request.query_params)
 
     @action(detail=True, methods=['get'], url_path='cross-tab')
     def cross_tab(self, request, pk=None):
         from app.surveys.services.reports import cross_tab
-        return Response(cross_tab(self.get_object(), request.query_params))
+        survey = self.get_object()
+        require_permission(request, 'view_analytics', survey)
+        return Response(cross_tab(survey, request.query_params))
 
     @action(detail=True, methods=['get', 'post'], url_path='views')
     def views(self, request, pk=None):
@@ -885,18 +920,44 @@ class QuestionViewSet(ScopedViewSet):
 class ParticipantViewSet(ScopedViewSet):
     queryset = Participant.objects.all()
     serializer_class = ParticipantSerializer
+
+    def _permitted_survey_ids(self, surveys, member):
+        return [
+            survey.pk for survey in surveys
+            if 'view_identity' in permissions_for(member, survey.space if survey.space_id else None)
+        ]
+
     def get_queryset(self):
         # Invitation tokens must never be readable by report-only members.
-        return super().get_queryset().filter(survey__in=allowed_surveys(self.request, True))
+        qs = super().get_queryset()
+        member = organization_member(self.request)
+        return qs.filter(survey_id__in=self._permitted_survey_ids(allowed_surveys(self.request), member))
+
+    def list(self, request, *args, **kwargs):
+        survey_id = request.query_params.get('survey')
+        if survey_id not in (None, ''):
+            if not str(survey_id).isdigit():
+                raise ValidationError({'survey': 'Invalid survey.'})
+            survey = get_object_or_404(allowed_surveys(request), pk=int(survey_id))
+            require_permission(request, 'view_identity', survey)
+        else:
+            member = organization_member(request)
+            surveys = allowed_surveys(request)
+            if surveys.exists() and not self._permitted_survey_ids(surveys, member):
+                raise PermissionDenied('You do not have permission to perform this action.')
+        return super().list(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         survey = serializer.validated_data['survey']
         if survey.tenant_id != tenant(self.request, True):
             raise ValidationError('Invalid survey.')
+        require_permission(self.request, 'view_identity', survey)
         serializer.save(token=secrets.token_urlsafe(32))
     def perform_update(self, serializer):
-        if serializer.validated_data.get('survey', self.get_object().survey).tenant_id != tenant(self.request, True):
+        survey = serializer.validated_data.get('survey', self.get_object().survey)
+        if survey.tenant_id != tenant(self.request, True):
             raise ValidationError('Invalid survey.')
+        require_permission(self.request, 'view_identity', survey)
         serializer.save()
 
     @action(detail=True, methods=['post'])
@@ -912,16 +973,64 @@ class ParticipantViewSet(ScopedViewSet):
         link = DistributionService().invite(participant)
         return Response({'survey_link':link,'status':participant.delivery_status,'error':participant.delivery_error},status=200 if participant.delivery_status in ('sent','test_transport') else 502)
 
-class SubmissionViewSet(ScopedViewSet):
+class ResponseScopedViewSet(ScopedViewSet):
+    http_method_names = ['get', 'head', 'options']
+    response_permission = 'view_responses'
+    response_survey_filter = 'survey_id__in'
+
+    def _permitted_survey_ids(self, surveys, member):
+        return [
+            survey.pk for survey in surveys
+            if self.response_permission in permissions_for(member, survey.space if survey.space_id else None)
+        ]
+
+    def _check_list_permission(self, request):
+        survey_id = request.query_params.get('survey')
+        if survey_id not in (None, ''):
+            if not str(survey_id).isdigit():
+                raise ValidationError({'survey': 'Invalid survey.'})
+            survey = get_object_or_404(allowed_surveys(request), pk=int(survey_id))
+            require_permission(request, self.response_permission, survey)
+            return
+        submission_id = request.query_params.get('submission')
+        if submission_id not in (None, ''):
+            if not str(submission_id).isdigit():
+                raise ValidationError({'submission': 'Invalid submission.'})
+            submission = get_object_or_404(Submission, pk=int(submission_id), survey__in=allowed_surveys(request))
+            require_permission(request, self.response_permission, submission.survey)
+            return
+        member = organization_member(request)
+        surveys = allowed_surveys(request)
+        if surveys.exists() and not self._permitted_survey_ids(surveys, member):
+            raise PermissionDenied('You do not have permission to perform this action.')
+
+    def list(self, request, *args, **kwargs):
+        self._check_list_permission(request)
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        member = organization_member(self.request)
+        permitted = self._permitted_survey_ids(allowed_surveys(self.request), member)
+        return qs.filter(**{self.response_survey_filter: permitted})
+
+
+class SubmissionViewSet(ResponseScopedViewSet):
     queryset = Submission.objects.all()
     serializer_class = SubmissionSerializer
-    http_method_names = ['get','head','options']
 
-class AnswerViewSet(ScopedViewSet):
+class AnswerViewSet(ResponseScopedViewSet):
     queryset = Answer.objects.all()
     serializer_class = AnswerSerializer
     tenant_path = 'submission__survey__tenant_id'
-    http_method_names = ['get','head','options']
+    response_survey_filter = 'submission__survey_id__in'
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        survey_id = self.request.query_params.get('survey')
+        if survey_id not in (None, '') and str(survey_id).isdigit():
+            qs = qs.filter(submission__survey_id=int(survey_id))
+        return qs
 
 class RealTimeResponseViewSet(ScopedViewSet):
     queryset = RealTimeResponse.objects.all()

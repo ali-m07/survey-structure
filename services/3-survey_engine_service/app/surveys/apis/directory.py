@@ -14,7 +14,7 @@ from ..models import InvitationBatch, Participant
 from ..services.directory import capabilities, contacts
 from ..services.distribution_service import DistributionService, invitation_html
 from ..services.rich_content import sanitize_question_html
-from .access import allowed_surveys, audit, organization_member
+from .access import allowed_surveys, audit, organization_member, require_permission
 
 
 def eligible(survey):
@@ -31,6 +31,7 @@ def accepting(survey):
 def invitations(request, pk):
     available = allowed_surveys(request, True)
     survey = get_object_or_404(available, pk=pk)
+    require_permission(request, "view_invitations", survey)
     options = capabilities(survey.tenant_id)
     admin = organization_member(request).role == "admin"
     if request.method == "GET":

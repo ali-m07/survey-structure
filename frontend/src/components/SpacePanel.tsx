@@ -127,7 +127,13 @@ export default function SpacePanel({ spaces, surveys, selected, onSelect, reload
 }
 
 type Roster = {
-  members: { username: string; role: Role; locked: boolean }[];
+  members: {
+    username: string;
+    role: Role;
+    locked: boolean;
+    permissions?: Record<string, boolean>;
+    effective_permissions?: string[];
+  }[];
   candidates: string[];
   org_roles: Record<string, Role>;
 };
@@ -203,11 +209,12 @@ function SpaceMembers({ space, close }: { space: Space; close: () => void }) {
       {isAdmin && <Link href="/team">{t("surveys.members")}</Link>}
       {notice && <p role="status">{notice}</p>}
       <ul>
-        {roster.members.map(({ username, role, locked }) => (
+        {roster.members.map(({ username, role, locked, effective_permissions }) => (
           <li key={username}>
             {locked ? <div className={css.row}>
               <strong><bdi>{username}</bdi></strong>
               <span>{roster.org_roles[username] === "admin" ? t("roles.admin") : roleTitle(role)}</span>
+              {effective_permissions?.length ? <small>{effective_permissions.join(" · ")}</small> : null}
             </div> : <form className={css.row} onSubmit={event => {
               event.preventDefault();
               void save(username, new FormData(event.currentTarget).get("role") as Role);
@@ -217,6 +224,7 @@ function SpaceMembers({ space, close }: { space: Space; close: () => void }) {
               <button type="submit" disabled={busy}>{t("surveys.save")}</button>
               <button type="button" className={css.revoke} disabled={busy}
                 onClick={() => void save(username)}>{t("spacePanel.revoke")}</button>
+              {effective_permissions?.length ? <small>{effective_permissions.join(" · ")}</small> : null}
             </form>}
           </li>
         ))}

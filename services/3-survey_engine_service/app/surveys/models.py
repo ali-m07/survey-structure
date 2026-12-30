@@ -247,6 +247,7 @@ class Membership(models.Model):
     user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='survey_memberships')
     tenant_id = models.CharField(max_length=255, db_index=True)
     role = models.CharField(max_length=20, choices=[('admin','Admin'),('editor','Editor'),('viewer','Viewer')], default='editor')
+    permissions = models.JSONField(default=dict, blank=True)
     class Meta:
         unique_together = [('user', 'tenant_id')]
 
@@ -254,6 +255,7 @@ class SpaceMembership(models.Model):
     space = models.ForeignKey(Space, on_delete=models.CASCADE, related_name='grants')
     membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name='space_grants')
     role = models.CharField(max_length=20, choices=[('admin', 'Admin'), ('editor', 'Editor'), ('viewer', 'Viewer')])
+    permissions = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [
