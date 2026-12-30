@@ -69,6 +69,10 @@ report.
 
 ### Capacity measurement
 
+Local Docker run on 2026-12-30 with PostgreSQL and 20 concurrent clients:
+200 of 200 submissions succeeded, with 100 answers per submission. The p95
+was 2,424 ms against a 1,000 ms budget. This gate remains open for staging.
+
 Run only when explicitly selected; it is not part of CI or `--suite all`.
 It targets a running local API (default `http://127.0.0.1:8003`) and refuses a
 non-localhost base URL unless `--allow-remote` is passed:
@@ -117,6 +121,8 @@ and the recorded-commit release evidence remain open.
 
 - Database/media backup: `scripts/backup-survey.ps1`
 - Restore (requires `-ConfirmOverwrite`; overwrites the database): `scripts/restore-survey.ps1`
+- Isolated database restore check: `scripts/verify-survey-backup.ps1`. The local
+  drill restored 49 migration records into a temporary database.
 - Application rollback (migrations are not reversed): `scripts/rollback-survey.ps1`
 - Local deployment validation record: `deployment/VALIDATION.md`
 - Operating instructions: `RUNBOOK.md`

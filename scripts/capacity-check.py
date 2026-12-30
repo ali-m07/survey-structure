@@ -115,7 +115,7 @@ def db_backend_from_env():
         return "sqlite"
     if raw is not None and raw.strip().lower() in ("false", "0", "no"):
         return "postgresql"
-    return "sqlite (default; USE_SQLITE unset)"
+    return "unknown (USE_SQLITE unset on the benchmark client)"
 
 
 def local_base(base):
