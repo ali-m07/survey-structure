@@ -256,13 +256,24 @@ def transition(request, pk, operation):
     if not (reviewer if operation == 'approve' else manage):
         raise PermissionDenied()
     allowed = {'compute': ['open'], 'approve': ['computed'], 'release': ['approved'],
+               'pause': ['open'], 'resume': ['paused'], 'cancel': ['open', 'paused'],
                'revoke': ['released'], 'reopen': ['computed', 'approved', 'released', 'revoked']}
     if cycle.status not in allowed.get(operation, []):
         return Response(status=409)
     now = timezone.now()
     detail = {}
     tasks = cycle.assignments.filter(round_number=cycle.revision)
-    if operation == 'compute':
+    if operation in ('pause', 'resume', 'cancel'):
+        reason = request.data.get('reason')
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+            raise ValidationError('Reason required.')
+        detail['reason'] = reason.strip()
+        cycle.status = {'pause': 'paused', 'resume': 'open', 'cancel': 'cancelled'}[operation]
+        if operation == 'cancel':
+            from .assignment_states import PENDING, transition as transition_assignment
+            for task in tasks.select_for_update().filter(status__in=PENDING):
+                transition_assignment(task, 'revoked', request.user)
+    elif operation == 'compute':
         from ..services.evaluation_scoring import score_subject
         if tasks.exclude(status='submitted').exists():
             return Response(status=409)

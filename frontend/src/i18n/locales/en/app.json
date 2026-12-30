@@ -1,5 +1,13 @@
 {
   "directory": {"title":"Organization directory","file":"CSV or Excel file","mapping":"Map file columns","preview":"Preview import","apply":"Apply import","result":"{{rows}} rows · {{changed}} changes","previous":"Previous","next":"Next","fields":{"external_id":"External ID","name":"Name","email":"Email","unit":"Unit","title":"Job title","level":"Level","job_family":"Job family","location":"Location","direct_manager":"Direct manager ID","matrix_manager":"Matrix manager ID","project_team":"Project team","relationship_start":"Relationship start","relationship_end":"Relationship end","language":"Language"}},
+  "evaluation.pause": "Pause",
+  "evaluation.resume": "Resume",
+  "evaluation.cancelCycle": "Cancel cycle",
+  "evaluation.paused": "Paused",
+  "evaluation.cancelled": "Cancelled",
+  "evaluation.pauseConfirm": "Why pause this cycle?",
+  "evaluation.resumeConfirm": "Why resume this cycle?",
+  "evaluation.cancelCycleConfirm": "Why cancel this cycle?",
   "evaluation.behavior_code": "Observable behavior",
   "evaluation.baseline": "Starting point",
   "evaluation.target": "Desired outcome",

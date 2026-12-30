@@ -1,5 +1,13 @@
 {
   "directory": {"title":"دایرکتوری سازمان","file":"فایل CSV یا اکسل","mapping":"نگاشت ستون‌های فایل","preview":"پیش‌نمایش واردسازی","apply":"اعمال واردسازی","result":"{{rows}} ردیف · {{changed}} تغییر","previous":"قبلی","next":"بعدی","fields":{"external_id":"شناسهٔ خارجی","name":"نام","email":"ایمیل","unit":"واحد","title":"سمت","level":"سطح","job_family":"خانوادهٔ شغلی","location":"محل","direct_manager":"شناسهٔ مدیر مستقیم","matrix_manager":"شناسهٔ مدیر ماتریسی","project_team":"تیم پروژه","relationship_start":"شروع رابطه","relationship_end":"پایان رابطه","language":"زبان"}},
+  "evaluation.pause": "توقف موقت",
+  "evaluation.resume": "ادامه",
+  "evaluation.cancelCycle": "لغو چرخه",
+  "evaluation.paused": "متوقف",
+  "evaluation.cancelled": "لغوشده",
+  "evaluation.pauseConfirm": "دلیل توقف چرخه چیست؟",
+  "evaluation.resumeConfirm": "دلیل ادامه چرخه چیست؟",
+  "evaluation.cancelCycleConfirm": "دلیل لغو چرخه چیست؟",
   "evaluation.behavior_code": "رفتار قابل مشاهده",
   "evaluation.baseline": "وضعیت فعلی",
   "evaluation.target": "نتیجهٔ مطلوب",

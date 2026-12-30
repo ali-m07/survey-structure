@@ -330,10 +330,10 @@ export default function Evaluations() {
     }
   });
   function act(cycle:Cycle, action:string) {
-    const needsReason = ["revoke","reopen"].includes(action);
+    const needsReason = ["revoke","reopen","pause","resume","cancelCycle"].includes(action);
     const reason = needsReason ? window.prompt(label(action + "Confirm"))?.trim() : undefined;
     if (needsReason ? !reason : !window.confirm(label(action + "Confirm"))) return;
-    void submit(cycle.id + "/" + action + "/", {reason}, "saved");
+    void submit(cycle.id + "/" + (action === "cancelCycle" ? "cancel" : action) + "/", {reason}, "saved");
   }
 
   return <main className={css.page} dir={direction} lang={locale}>
@@ -377,7 +377,8 @@ export default function Evaluations() {
           const actions:string[] = [];
           if (cycle.can_approve) actions.push("approve");
           if (cycle.can_manage) {
-            if (cycle.status === "open") actions.push("compute");
+            if (cycle.status === "open") actions.push("compute", "pause", "cancelCycle");
+            if (cycle.status === "paused") actions.push("resume", "cancelCycle");
             if (cycle.status === "approved") actions.push("release");
             if (cycle.status === "released") actions.push("revoke");
             if (["computed","approved","released","revoked"].includes(cycle.status)) actions.push("reopen");
@@ -398,7 +399,7 @@ export default function Evaluations() {
                 {label(expanded ? "hide" : "report")}
               </button>}
               {actions.map(action => <button key={action} type="button"
-                className={["revoke","reopen"].includes(action) ? css.danger : css.primary}
+                className={["revoke","reopen","cancelCycle"].includes(action) ? css.danger : css.primary}
                 disabled={(action === "compute" && (!cycle.total || cycle.submitted < cycle.total)) ||
                   (action === "approve" && cycle.can_report && !expanded)}
                 onClick={() => act(cycle,action)}>{label(action)}</button>)}

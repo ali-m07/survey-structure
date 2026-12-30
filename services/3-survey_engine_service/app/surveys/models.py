@@ -543,6 +543,7 @@ class EvaluationCycle(models.Model):
         ('scheduled', 'Scheduled'), ('open', 'Open'), ('closed', 'Closed'),
         ('scoring', 'Scoring'), ('review', 'Review'), ('released', 'Released'),
         ('follow_up', 'Follow-up'), ('archived', 'Archived'),
+        ('paused', 'Paused'), ('cancelled', 'Cancelled'),
     ]
     IDENTITY_CHOICES = [
         ('identified', 'Identified'), ('confidential', 'Confidential'), ('anonymous', 'Anonymous'),

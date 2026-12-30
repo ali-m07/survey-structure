@@ -392,7 +392,7 @@ def cycle_subjects(request, pk):
     cycle = _cycle(request, pk)
     _member(request, True)
     _require(request, 'edit_surveys')
-    if cycle.status not in ('draft', 'scheduled'):
+    if cycle.status not in ('draft', 'nomination', 'scheduled'):
         raise ValidationError('Subjects can only be added before launch.')
     data = request.data if isinstance(request.data, dict) else {}
     name = data.get('name')
@@ -469,15 +469,40 @@ def cycle_assignments(request, pk):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def cycle_launch(request, pk):
-    cycle = _cycle(request, pk)
+    from django.utils.dateparse import parse_datetime
+
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
     _member(request, True)
     _require(request, 'publish_surveys')
-    if cycle.status not in ('draft', 'scheduled'):
-        raise ValidationError('Only draft or scheduled cycles can be launched.')
+    if cycle.status not in ('draft', 'approval', 'scheduled'):
+        raise ValidationError('This cycle cannot be launched.')
+    if not isinstance(request.data, dict):
+        raise ValidationError('Invalid schedule.')
+    for field in ('starts_at', 'ends_at'):
+        if field not in request.data:
+            continue
+        value = request.data[field]
+        try:
+            timestamp = parse_datetime(value) if isinstance(value, str) else None
+        except ValueError:
+            timestamp = None
+        if timestamp is None or timezone.is_naive(timestamp):
+            raise ValidationError({field: 'Provide a timestamp with a timezone.'})
+        setattr(cycle, field, timestamp)
+    if cycle.starts_at and cycle.ends_at and cycle.starts_at >= cycle.ends_at:
+        raise ValidationError({'ends_at': 'The end must follow the start.'})
+    now = timezone.now()
+    if cycle.ends_at and cycle.ends_at <= now:
+        raise ValidationError('The cycle end time has passed.')
+    if cycle.starts_at and cycle.starts_at > now:
+        cycle.status = 'scheduled'
+        cycle.save(update_fields=['status', 'starts_at', 'ends_at', 'updated_at'])
+        _audit(request, 'evaluation.cycle.schedule', cycle, cycle_id=cycle.pk)
+        return Response({'status': cycle.status, 'assignments': cycle.assignments.count()})
     cycle.status = 'open'
     if cycle.starts_at is None:
         cycle.starts_at = timezone.now()
-    cycle.save(update_fields=['status', 'starts_at', 'updated_at'])
+    cycle.save(update_fields=['status', 'starts_at', 'ends_at', 'updated_at'])
     _audit(request, 'evaluation.cycle.launch', cycle, cycle_id=cycle.pk)
     return Response({'status': cycle.status, 'assignments': cycle.assignments.count()})
 
@@ -489,13 +514,49 @@ def cycle_close(request, pk):
     cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
     _member(request, True)
     _require(request, 'publish_surveys')
-    if cycle.status != 'open':
-        raise ValidationError('Only open cycles can be closed.')
+    if cycle.status not in ('open', 'paused'):
+        raise ValidationError('Only open or paused cycles can be closed.')
     cycle.status = 'closed'
     cycle.ends_at = timezone.now()
     cycle.save(update_fields=['status', 'ends_at', 'updated_at'])
     expire_pending(cycle)
     _audit(request, 'evaluation.cycle.close', cycle, cycle_id=cycle.pk)
+    return Response({'status': cycle.status})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def cycle_lifecycle(request, pk, operation):
+    cycle = get_object_or_404(_tenant_cycles(request).select_for_update(), pk=pk)
+    _member(request, True)
+    _require(request, 'publish_surveys')
+    operations = {
+        'nominate': (('draft',), 'nomination'),
+        'accept_nominations': (('nomination',), 'approval'),
+        'pause': (('open',), 'paused'),
+        'resume': (('paused',), 'open'),
+        'cancel': (('draft', 'nomination', 'approval', 'scheduled', 'open', 'paused'), 'cancelled'),
+        'follow_up': (('released',), 'follow_up'),
+        'archive': (('released', 'follow_up'), 'archived'),
+    }
+    if operation not in operations:
+        raise ValidationError('Unknown lifecycle operation.')
+    sources, destination = operations[operation]
+    if cycle.status not in sources or (
+        operation == 'resume' and cycle.ends_at and cycle.ends_at <= timezone.now()
+    ):
+        return Response({'detail': 'This cycle cannot make that transition.'}, status=409)
+    reason = request.data.get('reason') if isinstance(request.data, dict) else None
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+        raise ValidationError({'reason': 'Provide a reason up to 500 characters.'})
+    previous = cycle.status
+    cycle.status = destination
+    cycle.save(update_fields=['status', 'updated_at'])
+    if operation == 'cancel':
+        expire_pending(cycle)
+    _audit(request, f'evaluation.cycle.{operation}', cycle, cycle_id=cycle.pk,
+           previous=previous, status=destination, reason=reason.strip())
     return Response({'status': cycle.status})
 
 

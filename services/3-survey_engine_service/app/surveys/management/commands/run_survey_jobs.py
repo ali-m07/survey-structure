@@ -7,6 +7,7 @@ from app.surveys.models import Participant
 from app.surveys.services.webhooks import process_due
 from app.surveys.services.distribution_service import DistributionService
 from app.surveys.apis.directory import deliver_pending
+from app.surveys.services.cycle_schedule import activate_scheduled_cycles
 from app.surveys.management.commands.purge_response_sessions import purge as purge_response_sessions
 class Command(BaseCommand):
     help='Run persisted webhook and opt-in reminder jobs.'
@@ -17,6 +18,7 @@ class Command(BaseCommand):
         if options['interval']<5: raise CommandError('Interval must be at least five seconds.')
         while True:
             try:
+                activate_scheduled_cycles()
                 deliver_pending()
                 purge_response_sessions()
                 process_due(limit=100)

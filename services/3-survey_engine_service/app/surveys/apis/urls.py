@@ -55,6 +55,7 @@ urlpatterns = [
     path('evaluation/cycles/<int:pk>/assignments/', evaluation.cycle_assignments),
     path('evaluation/cycles/<int:pk>/assignments/<int:assignment_id>/revoke/', assignment_states.assignment_revoke),
     path('evaluation/cycles/<int:pk>/launch/', evaluation.cycle_launch),
+    path('evaluation/cycles/<int:pk>/lifecycle/<str:operation>/', evaluation.cycle_lifecycle),
     path('evaluation/cycles/<int:pk>/close/', evaluation.cycle_close),
     path('evaluation/cycles/<int:pk>/score/', evaluation.cycle_score),
     path('evaluation/cycles/<int:pk>/results/', evaluation.cycle_results),
