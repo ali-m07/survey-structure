@@ -150,7 +150,11 @@ class Participant(models.Model):
     invitation_batch = models.ForeignKey("InvitationBatch", null=True, blank=True, on_delete=models.SET_NULL)
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='participants')
     email = models.EmailField()
+    # Raw tokens are issued exactly once at generation/rotation and stored only
+    # as SHA-256 digests afterwards; historical rows keep tokens until rotated.
     token = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    token_digest = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
     invited_at = models.DateTimeField(auto_now_add=True)
     delivery_status = models.CharField(max_length=20, default='pending')
     delivery_error = models.TextField(blank=True)
@@ -929,3 +933,93 @@ class AIUsageEvent(models.Model):
     class Meta:
         db_table = 'ai_usage_events'
         ordering = ['-created_at', '-id']
+
+
+class OrgInvite(models.Model):
+    """Expiring, single-use invitation to join an organization (A1-4).
+
+    The raw invite code is returned exactly once; only its SHA-256 digest is
+    stored. Accepting creates the membership with the assigned role.
+    """
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    email = models.EmailField()
+    role = models.CharField(max_length=20, default='editor')
+    code_digest = models.CharField(max_length=64, unique=True)
+    invited_by_id = models.CharField(max_length=255, null=True, blank=True)
+    accepted_by = models.ForeignKey('auth.User', null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='accepted_org_invites')
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'org_invites'
+        ordering = ['-created_at']
+
+
+class QualityFlag(models.Model):
+    """Reviewable response-quality flag (X-3). Flags never delete data;
+    automated heuristics only suggest review with a recorded reason."""
+
+    FLAG_TYPES = [
+        ('duplicate', 'Duplicate'), ('fast', 'Very fast'),
+        ('pattern', 'Straight-lining'), ('contradiction', 'Contradiction'),
+        ('robot', 'Possible bot'), ('manual', 'Manual review'),
+    ]
+    RESOLUTIONS = [('open', 'Open'), ('confirmed', 'Confirmed'),
+                   ('dismissed', 'Dismissed'), ('removed_response', 'Response removed')]
+
+    submission = models.ForeignKey('Submission', on_delete=models.CASCADE, related_name='quality_flags')
+    flag_type = models.CharField(max_length=20, choices=FLAG_TYPES)
+    reason = models.TextField(blank=True)
+    score = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=20, choices=RESOLUTIONS, default='open')
+    resolved_by = models.ForeignKey('auth.User', null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name='resolved_quality_flags')
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'quality_flags'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['submission', 'flag_type'], name='unique_flag_per_submission'),
+        ]
+
+
+class SurveyQuota(models.Model):
+    """Bounded response quota for a survey (B-5). The last slot is handed out
+    through a short-lived reservation confirmed transactionally on submit."""
+
+    survey = models.OneToOneField('Survey', on_delete=models.CASCADE, related_name='quota')
+    limit = models.PositiveIntegerField()
+    reserved = models.PositiveIntegerField(default=0)
+    completed = models.PositiveIntegerField(default=0)
+    reservation_ttl_seconds = models.PositiveIntegerField(default=300)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'survey_quotas'
+        constraints = [
+            models.CheckConstraint(check=models.Q(reserved__gte=0), name='quota_reserved_nonnegative'),
+        ]
+
+
+class QuotaReservation(models.Model):
+    """A short-lived capacity hold. Expires without effect if unconfirmed."""
+
+    quota = models.ForeignKey(SurveyQuota, on_delete=models.CASCADE, related_name='reservations')
+    response_id = models.UUIDField()
+    token = models.CharField(max_length=64, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    released_at = models.DateTimeField(null=True, blank=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'quota_reservations'
+        constraints = [
+            models.UniqueConstraint(fields=['quota', 'response_id'], name='unique_quota_response'),
+        ]

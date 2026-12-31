@@ -42,6 +42,7 @@ from . import evaluation
 from .bounces import delivery_events, participant_delivery_events, reconcile_uncertain_events
 from .org_policy import org_policy
 from . import ai_insights
+from .member_invites import member_invites, member_invite_revoke, accept_invite
 
 urlpatterns = [
     path('ai-policy/', ai_policy),
@@ -85,6 +86,7 @@ urlpatterns = [
     path('evaluation/tasks/<str:token>/decline/', evaluation.task_decline),
     path('evaluation/my-tasks/', evaluation.my_tasks),
     path('evaluation/reports/<int:subject_id>/', evaluation.subject_report),
+    path('evaluation/reports/<int:subject_id>/pdf/', evaluation.subject_report_pdf),
     path('evaluation/subjects/<int:subject_id>/actions/', evaluation.subject_actions),
     path('evaluation/actions/<int:pk>/', evaluation.action_detail),
     path('surveys/<int:pk>/comments/', comments),
@@ -107,6 +109,9 @@ urlpatterns = [
     path('members/', members),
     path('members/<int:pk>/', member_detail),
     path('members/<int:pk>/permissions/', member_permissions),
+    path('members/invites/', member_invites),
+    path('members/invites/<int:pk>/revoke/', member_invite_revoke),
+    path('auth/accept-invite/', accept_invite),
     path('surveys/<int:pk>/webhooks/', webhooks),
     path('webhooks/<int:pk>/', webhook_detail),
     path('webhooks/<int:pk>/rotate-secret/', rotate_secret),

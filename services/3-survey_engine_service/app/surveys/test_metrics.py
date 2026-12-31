@@ -247,13 +247,16 @@ class MetricAnalyticsTests(AuthoringFixture, TestCase):
         nps_segments = next(item for item in segments["questions"] if item["question_id"] == self.score.pk)
         self.assertEqual(nps_segments["kind"], "nps")
         by_label = {item["label"]: item for item in nps_segments["items"]}
+        # Central disclosure service (C-8): segments below the reporting
+        # minimum keep their sample size but never carry a number.
         self.assertEqual(by_label["North"]["n"], 3)
-        self.assertEqual(by_label["North"]["score"], -66.67)
+        self.assertIsNone(by_label["North"]["score"])
         self.assertTrue(by_label["North"]["insufficient"])
         self.assertEqual(by_label["South"]["n"], 4)
-        self.assertEqual(by_label["South"]["score"], 75.0)
+        self.assertIsNone(by_label["South"]["score"])
         self.assertTrue(by_label["South"]["insufficient"])
         self.assertEqual(nps_segments["overall"]["score"], 14.29)
+        self.assertFalse(nps_segments["overall"]["insufficient"])
         # Drill-down: the union of segment counts equals the card's sample size.
         self.assertEqual(sum(item["n"] for item in nps_segments["items"]), nps_segments["overall"]["sample_size"])
         self.assertIn("segments", next(item for item in response.data["questions"] if item["id"] == self.score.pk))

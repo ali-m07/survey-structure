@@ -26,6 +26,180 @@ type Member = {
   effective_permissions?: string[];
 };
 
+type PendingInvite = {
+  id: number;
+  email: string;
+  role: string;
+  created_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+};
+
+type IssuedInvite = {
+  invite_code: string;
+  expires_at: string;
+  email: string;
+  role: string;
+  delivery: "returned" | "emailed";
+};
+
+const INVITE_ROLES = ["admin", "editor", "viewer"] as const;
+const EXPIRY_CHOICES = [24, 48, 168] as const;
+
+function InviteCard() {
+  const { t } = useTranslation("app");
+  const [pending, setPending] = useState<PendingInvite[] | null>(null);
+  const [issued, setIssued] = useState<IssuedInvite | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      setPending(await apiClient.get<PendingInvite[]>(`${SURVEY_API}/members/invites/`));
+    } catch {
+      // Invites need manage_members; hide the card content without it.
+      setPending(null);
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const invite = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    setCopied(false);
+    try {
+      const result = await apiClient.post<IssuedInvite>(`${SURVEY_API}/members/invites/`, {
+        email: form.get("email"),
+        role: form.get("role"),
+        expires_hours: Number(form.get("expires_hours")),
+      });
+      setIssued(result);
+      await load();
+    } catch (e) {
+      setError(t("team.invites.failed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (id: number) => {
+    if (busy || !window.confirm(t("team.invites.revokeConfirm"))) return;
+    setBusy(true);
+    setError("");
+    try {
+      await apiClient.post(`${SURVEY_API}/members/invites/revoke/`, { id });
+      await load();
+    } catch (e) {
+      setError(t("team.invites.failed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async () => {
+    if (!issued) return;
+    try {
+      await navigator.clipboard.writeText(issued.invite_code);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  if (pending === null) return null;
+  return (
+    <section className="bg-white p-6 rounded space-y-3">
+      <h2 className="text-xl font-bold">{t("team.invites.title")}</h2>
+      <p className="text-sm">{t("team.invites.description")}</p>
+      <form className="space-y-2" onSubmit={invite}>
+        <label className="block">
+          {t("team.invites.email")}
+          <input name="email" type="email" required className="border p-2 block" />
+        </label>
+        <label className="block">
+          {t("team.invites.role")}
+          <select name="role" className="border p-2 block" defaultValue="editor">
+            {INVITE_ROLES.map((role) => (
+              <option key={role} value={role}>
+                {t(`roles.${role}`, { defaultValue: role })}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          {t("team.invites.expires")}
+          <select name="expires_hours" className="border p-2 block" defaultValue="48">
+            {EXPIRY_CHOICES.map((hours) => (
+              <option key={hours} value={hours}>
+                {t("team.invites.expiresHours", { count: hours })}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="border p-2" disabled={busy}>
+          {t("team.invites.create")}
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {issued && (
+        <div role="status" className="space-y-2 border p-3">
+          <p className="font-bold">{t("team.invites.onceWarning")}</p>
+          <label className="block">
+            {t("team.invites.code")}
+            <output className="block break-all border p-2 bg-gray-100 font-mono">
+              {issued.invite_code}
+            </output>
+          </label>
+          <button type="button" className="border p-2" onClick={() => void copy()}>
+            {t(copied ? "team.invites.copied" : "team.invites.copy")}
+          </button>
+          <p className="text-sm">
+            {issued.delivery === "emailed"
+              ? t("team.invites.emailed")
+              : t("team.invites.returned")}
+          </p>
+        </div>
+      )}
+      <div className="space-y-2">
+        <h3 className="font-bold">{t("team.invites.pending")}</h3>
+        {pending.length === 0 && <p className="text-sm">{t("team.invites.empty")}</p>}
+        <ul className="space-y-2">
+          {pending.map((invite) => (
+            <li key={invite.id} className="flex justify-between items-center gap-2">
+              <span>
+                <bdi dir="ltr">{invite.email}</bdi> ·{" "}
+                {t(`roles.${invite.role}`, { defaultValue: invite.role })}
+                {invite.revoked_at
+                  ? ` · ${t("team.invites.revoked")}`
+                  : invite.accepted_at
+                    ? ` · ${t("team.invites.accepted")}`
+                    : ""}
+              </span>
+              {!invite.revoked_at && !invite.accepted_at && (
+                <button
+                  type="button"
+                  className="text-red-700"
+                  disabled={busy}
+                  onClick={() => void revoke(invite.id)}
+                >
+                  {t("team.invites.revoke")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 type MfaStatus = { confirmed: boolean; recovery_codes_remaining: number };
 
 function MfaCard() {
@@ -259,6 +433,7 @@ export default function Team() {
         <h1 className="text-3xl font-bold">{t("surveys.members")}</h1>
         {error && <p role="alert">{t("common.error")}</p>}
         <MfaCard />
+        <InviteCard />
         <form
           className="bg-white p-6 rounded space-y-3"
           onSubmit={async (e) => {

@@ -16,9 +16,9 @@ class BulkParticipantTests(AuthoringFixture, TestCase):
         file = SimpleUploadedFile("contacts.csv", content.encode("utf-8"), content_type="text/csv")
         return self.client.post(self.url + "participants/import/", {"file": file}, format="multipart")
 
-    def export(self):
-        response = self.client.get(self.url + "participants/export/")
-        self.assertEqual(response.status_code, 200)
+    def export(self, query=""):
+        response = self.client.get(self.url + "participants/export/" + query)
+        self.assertEqual(response.status_code, 200, response.content)
         self.assertIn("no-store", response["Cache-Control"])
         return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
 
@@ -34,10 +34,18 @@ class BulkParticipantTests(AuthoringFixture, TestCase):
         })
         rows = self.export()
         self.assertEqual(len(rows), 4000)
-        self.assertEqual(len({row["link"] for row in rows}), 4000)
+        # The default export is a contact report: no link column, no raw token.
+        self.assertEqual(list(rows[0].keys()), ["email", "status", "started_at", "completed_at"])
+        self.assertNotIn("token=", self.client.get(self.url + "participants/export/").content.decode())
+        # The rotate-confirmed export reissues every link exactly once.
+        links = self.export("?rotate=1&confirm=1")
+        self.assertEqual(len({row["link"] for row in links}), 4000)
         person = self.survey.participants.get(email="member0@example.org")
-        self.assertEqual(rows[0]["link"], f"https://surveys.example.org/survey/{self.survey.pk}?token={person.token}")
-        self.assertEqual(rows[0]["status"], "pending")
+        self.assertIsNone(person.token)
+        self.assertIn("token=", links[0]["link"])
+        self.assertEqual(links[0]["status"], "pending")
+        # Rotation without confirmation is refused.
+        self.assertEqual(self.client.get(self.url + "participants/export/?rotate=1").status_code, 400)
         result = self.upload(content)
         self.assertEqual(result.data["created"], 0)
         self.assertEqual(result.data["existing"], 4000)

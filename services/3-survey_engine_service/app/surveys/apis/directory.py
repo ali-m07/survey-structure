@@ -15,15 +15,22 @@ from ..services.delivery_outbox import AlreadyDelivered, enqueue, process_due
 from ..services.delivery_schedule import delivery_window, validate_schedule
 from ..services.directory import capabilities, contacts
 from ..services.distribution_service import invitation_html, web_origin
+from ..services.invite_codes import token_digest
 from ..services.rich_content import sanitize_question_html
 from .access import allowed_surveys, audit, organization_member, require_permission
 from .bulk import selected_campaign
 
 
 def eligible(survey, campaign):
-    return survey.participants.filter(campaign=campaign, token__isnull=False,
-                                      declined_at=None, completed_at=None, sent_at=None,
+    """Participants a send may target: never revoked, declined or completed.
+
+    A usable link is required (raw legacy token or digest); the send path
+    rotates digest-only rows that lost their raw token.
+    """
+    return survey.participants.filter(campaign=campaign, declined_at=None,
+                                      revoked_at=None, completed_at=None, sent_at=None,
                                       delivery_status="pending"
+                                      ).filter(Q(token__isnull=False) | Q(token_digest__isnull=False)
                                       ).exclude(delivery_status__in=("bounced", "complained"))
 
 
@@ -56,7 +63,7 @@ def invitations(request, pk):
             raise ValidationError("Confirm retry and provider")
         updated = survey.participants.filter(
             campaign=campaign, invitation_batch__provider=provider, delivery_status="failed",
-            sent_at=None, token__isnull=False, declined_at=None, completed_at=None,
+            sent_at=None, declined_at=None, completed_at=None, revoked_at=None,
         ).update(delivery_status="queued")
         audit(request, "retry.invitations", survey)
         return Response({"queued": updated}, status=202)
@@ -78,8 +85,10 @@ def invitations(request, pk):
             existing = {email.casefold() for email in survey.participants.filter(campaign=campaign).values_list("email", flat=True)}
             defer = campaign is not None or request.data.get("defer_links") is True
             unique = {email.casefold(): email for email in selected}
+            # Raw tokens are never stored: only their SHA-256 digest is kept.
             rows = [Participant(survey=survey, revision=survey.published_revision, email=email,
-                                campaign=campaign, token=None if defer else secrets.token_urlsafe(32))
+                                campaign=campaign, token=None,
+                                token_digest=None if defer else token_digest(secrets.token_urlsafe(32)))
                     for key, email in unique.items() if key not in existing]
             Participant.objects.bulk_create(rows, batch_size=500)
             audit(request, "import.directory", survey)

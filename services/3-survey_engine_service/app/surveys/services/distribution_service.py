@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError as InvalidURL
 from rest_framework.exceptions import ValidationError
 from django.utils.html import escape, strip_tags
 from .directory import graph_send
+from .invite_codes import rotate_participant
 from .rich_content import sanitize_question_html
 
 
@@ -41,10 +42,20 @@ def web_origin():
 
 
 class DistributionService:
-    def generate_survey_link(self, participant):
-        if not participant.token:
-            raise ValidationError('Generate links before distribution.')
-        return f"{web_origin()}/survey/{participant.survey_id}?{urlencode({'token':participant.token})}"
+    def generate_survey_link(self, participant, raw=None):
+        """Build the personal link from a raw token.
+
+        ``raw`` is supplied when the caller just issued or rotated the token.
+        Without it, legacy rows still carry their raw token; a participant
+        with no usable token (digest-only, raw lost at issuance) is rotated
+        first so the message carries a fresh link — the raw token is used
+        transiently and never persisted. Rotation is refused for
+        participants who already started, never breaking an in-progress
+        respondent.
+        """
+        if raw is None:
+            raw = participant.token or rotate_participant(participant)
+        return f"{web_origin()}/survey/{participant.survey_id}?{urlencode({'token':raw})}"
 
     def send(self, participant, body=None, provider="ad"):
         """Perform one transport send and return ``(delivery_status, link)``.
@@ -83,6 +94,7 @@ class DistributionService:
             participant.sent_at = timezone.now()
         except Exception as exc:
             participant.delivery_status = 'failed'
+            # Never persist the raw token, only the exception class name.
             participant.delivery_error = type(exc).__name__
         type(participant).objects.filter(pk=participant.pk, delivery_status=claim).update(
             delivery_status=participant.delivery_status, delivery_error=participant.delivery_error,

@@ -1,6 +1,6 @@
 import uuid
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from .models import Question, Submission, Survey, SurveyRevision
 from .test_authoring import AuthoringFixture
@@ -141,6 +141,7 @@ class RevisionTests(AuthoringFixture, TestCase):
         self.assertEqual(self.client.post(self.url + "revisions/1/restore/").status_code, 403)
         self.assertEqual(Survey.objects.count(), 1)
 
+    @override_settings(SURVEY_WEB_URL="https://surveys.example.org/")
     def test_invitations_bind_once_at_or_after_publication(self):
         def invite(email):
             res = self.client.post("/api/v1/survey/participants/", {
@@ -148,6 +149,12 @@ class RevisionTests(AuthoringFixture, TestCase):
             }, format="json")
             self.assertEqual(res.status_code, 201, res.data)
             return self.survey.participants.get(pk=res.data['id'])
+        def raw_token(person):
+            # Personal links are secrets: the raw token only comes back once,
+            # here through the rotation endpoint.
+            res = self.client.post(f"/api/v1/survey/participants/{person.pk}/rotate/", {}, format="json")
+            self.assertEqual(res.status_code, 200, res.data)
+            return res.data["link"].split("token=")[1]
         first = invite('first@example.org')
         self.assertIsNone(first.revision)
         self.assertEqual(self.client.post(self.url + 'publish/').status_code, 200)
@@ -155,10 +162,11 @@ class RevisionTests(AuthoringFixture, TestCase):
         second = invite('second@example.org')
         self.assertEqual((first.revision, second.revision), (1, 1))
         url = f"/api/v1/survey/public/surveys/{self.survey.pk}/"
-        self.assertEqual(self.client.get(url, {'token': first.token}).status_code, 200)
+        token = raw_token(first)
+        self.assertEqual(self.client.get(url, {'token': token}).status_code, 200)
         self.survey.participants.filter(pk=first.pk).update(revision=2)
-        self.assertEqual(self.client.get(url, {'token': first.token}).status_code, 400)
-        self.assertEqual(self.client.get(url, {'token': second.token}).status_code, 200)
+        self.assertEqual(self.client.get(url, {'token': token}).status_code, 400)
+        self.assertEqual(self.client.get(url, {'token': raw_token(second)}).status_code, 200)
 
     def test_reports_and_exports_filter_submission_revision(self):
         first = Submission.objects.create(survey=self.survey, revision=1, response_id=uuid.uuid4())

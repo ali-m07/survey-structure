@@ -20,6 +20,10 @@ class CampaignTests(AuthoringFixture, TestCase):
         self.assertEqual(result.status_code, 201, result.data)
         return "?campaign=" + str(result.data["id"])
 
+    def campaign_filter(self, scope):
+        value = scope.split("campaign=")[1] if "campaign=" in scope else None
+        return {"campaign_id": value} if value else {"campaign__isnull": True}
+
     def upload(self, scope, preview=False):
         path = "import/preview/" if preview else "import/"
         file = SimpleUploadedFile("test.csv", b"email\nA@example.org\na@example.org")
@@ -36,17 +40,26 @@ class CampaignTests(AuthoringFixture, TestCase):
             self.assertEqual(self.upload(scope).data["existing"], 1)
             data = self.client.get(self.base + "tracking/" + scope).data
             self.assertEqual((data["total"], data["unlinked"]), (1, 1))
-            self.assertIsNone(data["results"][0]["token"])
-            self.assertEqual(self.client.get(self.base + "export/" + scope).status_code, 400)
+            # Tracking rows never carry a raw token (A3-3).
+            self.assertNotIn("token", data["results"][0])
+            # The default export is a contact report: no link column.
+            report = self.client.get(self.base + "export/" + scope)
+            self.assertEqual(report.status_code, 200)
+            self.assertNotIn("link", report.content.decode())
             self.assertEqual(self.client.get(self.url + "invitations/" + scope).data["eligible"], 0)
             for expected in [1, 0]:
                 result = self.client.post(self.base + "generate-links/" + scope, {}, format="json")
                 self.assertEqual(result.data["generated"], expected)
-            token = self.client.get(self.base + "tracking/" + scope).data["results"][0]["token"]
-            links.add(token)
+            person = self.survey.participants.get(**self.campaign_filter(scope))
+            self.assertIsNone(person.token)
+            self.assertIsNotNone(person.token_digest)
+            self.assertEqual(self.client.get(self.base + "tracking/" + scope).data["unlinked"], 0)
+            links.add(person.token_digest)
             self.assertEqual(self.upload(scope).data["created"], 0)
-            csv = self.client.get(self.base + "export/" + scope).content.decode()
-            self.assertIn(token, csv)
+            # The rotate-confirmed export reissues the link exactly once.
+            csv = self.client.get(self.base + "export/?rotate=1&confirm=1" + scope.replace("?", "&", 1)).content.decode()
+            self.assertIn("token=", csv)
+            self.assertNotIn(person.token_digest, csv)
             self.assertEqual(len(csv.splitlines()), 2)
         self.assertEqual(len(links), 3)
         result = self.client.post(self.url + "invitations/" + first,

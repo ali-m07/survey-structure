@@ -6,6 +6,7 @@ import io
 from django.http import HttpResponse
 from app.surveys.services.distribution_service import web_origin
 from django.db import transaction, IntegrityError
+from django.db.models import Q
 from django.contrib.auth import authenticate
 from django.utils import timezone
 from rest_framework import viewsets, status
@@ -19,6 +20,7 @@ from django.shortcuts import get_object_or_404
 from app.surveys.models import Space, Survey, SurveyRevision, Section, Question, Participant, Submission, Answer, RealTimeResponse, DEIQuestionSet, Membership, SavedReportView
 from app.surveys.services.revisions import bump, check_revision, expected_revision, snapshot
 from app.surveys.services.tracking import STATES, participants_with_state, state_counts
+from app.surveys.services.invite_codes import token_digest
 from .serializers import SpaceSerializer, SurveySerializer, SectionSerializer, QuestionSerializer, ParticipantSerializer, SubmissionSerializer, AnswerSerializer, RealTimeResponseSerializer, DEIQuestionSetSerializer
 from .access import tenant, editable, audit, allowed_spaces, allowed_surveys, organization_member, permissions_for, require_permission
 from .space_members import ManagedSpaceSerializer
@@ -217,17 +219,22 @@ class SurveyViewSet(ScopedViewSet):
     @action(detail=True, methods=['post'], url_path='participants/generate-links')
     @transaction.atomic
     def generate_links(self, request, pk=None):
+        from app.surveys.services.invite_codes import issue_participant_token
         survey = get_object_or_404(allowed_surveys(request, True).select_for_update(), pk=pk)
         require_permission(request, 'view_identity', survey)
         require_permission(request, 'view_invitations', survey)
         campaign = selected_campaign(request, survey)
         people = list(survey.participants.select_for_update().filter(
-            campaign=campaign, token=None, delivery_status='pending', completed_at=None))
+            campaign=campaign, token=None, token_digest=None,
+            delivery_status='pending', completed_at=None))
         for person in people:
-            person.token = secrets.token_urlsafe(32)
+            # New links are digest-only; the raw token is never stored.
+            raw = secrets.token_urlsafe(32)
+            person.token = None
+            person.token_digest = token_digest(raw)
             person.revision = survey.published_revision
         if people:
-            Participant.objects.bulk_update(people, ['token', 'revision'], batch_size=500)
+            Participant.objects.bulk_update(people, ['token', 'token_digest', 'revision'], batch_size=500)
             audit(request, 'campaign.generate_links', campaign or survey)
         return Response({'generated': len(people)})
 
@@ -239,7 +246,8 @@ class SurveyViewSet(ScopedViewSet):
         require_permission(request, 'view_identity', survey)
         campaign = selected_campaign(request, survey)
         participants = survey.participants.filter(campaign=campaign)
-        unlinked = participants.filter(token=None, delivery_status='pending', completed_at=None).count()
+        unlinked = participants.filter(token=None, token_digest=None,
+                                       delivery_status='pending', completed_at=None).count()
         conditions = {
             'pending': Q(started_at__isnull=True, completed_at__isnull=True),
             'started': Q(started_at__isnull=False, completed_at__isnull=True),
@@ -267,10 +275,10 @@ class SurveyViewSet(ScopedViewSet):
         if search:
             participants = participants.filter(email__icontains=search)
         start = (page - 1) * 50
+        # Raw tokens are never exposed here (A3-3): links are returned only at
+        # issuance, rotation or the rotate-confirmed export.
         fields = ['id', 'email', 'received_at', 'started_at', 'first_saved_at', 'completed_at',
                   'declined_at', 'delivery_status', 'sent_at', 'state']
-        if 'view_invitations' in permissions_for(organization_member(request), survey.space):
-            fields.append('token')
         rows = list(participants.order_by('-pk').values(*fields)[start:start + 50])
         return Response({
             **totals,
@@ -1102,7 +1110,8 @@ class ParticipantViewSet(ScopedViewSet):
         campaign = selected_campaign(self.request, survey)
         if survey.participants.filter(campaign=campaign, email__iexact=serializer.validated_data['email']).exists():
             raise ValidationError({'email': 'Already invited in this campaign.'})
-        serializer.save(token=None if campaign else secrets.token_urlsafe(32),
+        serializer.save(token=None,
+                        token_digest=None if campaign else token_digest(secrets.token_urlsafe(32)),
                         campaign=campaign, revision=survey.published_revision)
     def perform_update(self, serializer):
         survey = serializer.validated_data.get('survey', self.get_object().survey)
@@ -1128,8 +1137,8 @@ class ParticipantViewSet(ScopedViewSet):
         if participant.delivery_status in ('bounced', 'complained'):
             raise ValidationError('This address bounced or filed a complaint; it is excluded from delivery.')
         claimed = Participant.objects.filter(
-            pk=participant.pk, token__isnull=False, declined_at=None, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
-        ).update(delivery_status="sending")
+            pk=participant.pk, declined_at=None, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
+        ).filter(Q(token__isnull=False) | Q(token_digest__isnull=False)).update(delivery_status="sending")
         if not claimed:
             raise ValidationError("This invitation is already queued, sent or unavailable.")
         participant.delivery_status = "sending"
@@ -1137,6 +1146,37 @@ class ParticipantViewSet(ScopedViewSet):
         # this path sends inline; queued invitations go through the outbox.
         link = DistributionService().invite(participant)
         return Response({'survey_link':link,'status':participant.delivery_status,'error':participant.delivery_error},status=200 if participant.delivery_status in ('sent','test_transport') else 502)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def rotate(self, request, pk=None):
+        """Re-issue the personal link; the raw token is returned exactly once."""
+        from app.surveys.services.distribution_service import DistributionService
+        from app.surveys.services.invite_codes import rotate_participant
+        participant = self.get_object()
+        survey = participant.survey
+        require_permission(request, 'view_invitations', survey)
+        if survey.tenant_id != tenant(request, True):
+            raise ValidationError('Invalid survey.')
+        person = Participant.objects.select_for_update().select_related('survey').get(pk=participant.pk)
+        raw = rotate_participant(person)
+        link = DistributionService().generate_survey_link(person, raw)
+        audit(request, 'rotate.participant', person)
+        return Response({'link': link})
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def revoke(self, request, pk=None):
+        """Revoke the invitation; its link stops working immediately."""
+        participant = self.get_object()
+        survey = participant.survey
+        require_permission(request, 'view_invitations', survey)
+        if survey.tenant_id != tenant(request, True):
+            raise ValidationError('Invalid survey.')
+        Participant.objects.select_for_update().filter(pk=participant.pk).update(
+            revoked_at=timezone.now(), token=None, token_digest=None, delivery_status='revoked')
+        audit(request, 'revoke.participant', participant)
+        return Response(status=204)
 
 class ResponseScopedViewSet(ScopedViewSet):
     http_method_names = ['get', 'head', 'options']

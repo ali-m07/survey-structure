@@ -15,7 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from app.surveys.models import Participant
-from app.surveys.services.distribution_service import DistributionService
+from app.surveys.services.invite_codes import participant_link, rotate_participant, token_digest
 from .access import allowed_surveys, audit, require_permission
 
 
@@ -124,9 +124,12 @@ def import_participants(request, pk):
         present = _existing_keys(survey, emails, campaign)
         defer = campaign is not None or request.data.get("defer_links") == "1"
         existing = len(present)
+        # New participants get a raw token exactly once; only its SHA-256
+        # digest is stored (token stays NULL until a legacy row is rotated).
         contacts = [
             Participant(survey=survey, revision=survey.published_revision, email=address,
-                        campaign=campaign, token=None if defer else secrets.token_urlsafe(32))
+                        campaign=campaign, token=None,
+                        token_digest=None if defer else token_digest(secrets.token_urlsafe(32)))
             for key, address in emails.items() if key not in present
         ]
         if contacts:
@@ -193,33 +196,63 @@ def _safe_cell(value):
     return value
 
 
+def _export_status(person):
+    return ("declined" if person.declined_at else "revoked" if person.revoked_at
+            or person.delivery_status == "revoked"
+            else "completed" if person.completed_at else "started" if person.started_at else "pending")
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def export_participants(request, pk):
+    """Export the participant list (A3-3).
+
+    Without ``?rotate=1`` the CSV is a contact report: email, status and
+    timestamps, never a link. With explicit ``?rotate=1&confirm=1`` every
+    participant that has not started gets a fresh link (the re-delivery
+    path); started participants keep their link and are listed without one.
+    The links are returned once and are not recoverable afterwards.
+    """
+    from app.surveys.services.distribution_service import web_origin
+
     survey = get_object_or_404(allowed_surveys(request, True), pk=pk)
     require_permission(request, 'export', survey)
     require_permission(request, 'view_invitations', survey)
     require_permission(request, 'view_identity', survey)
+    campaign = selected_campaign(request, survey)
+    rotate = request.query_params.get("rotate") == "1"
+    confirm = request.query_params.get("confirm") == "1"
+    if rotate and not confirm:
+        raise ValidationError("Rotation invalidates every exported link. Confirm with rotate=1&confirm=1.")
     response = HttpResponse(content_type="text/csv; charset=utf-8")
-    response["Content-Disposition"] = f'attachment; filename="survey-{survey.pk}-links.csv"'
+    filename = f'survey-{survey.pk}-links.csv' if rotate else f'survey-{survey.pk}-contacts.csv'
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Cache-Control"] = "private, no-store"
     response.write("\ufeff")
     writer = csv.writer(response, quoting=csv.QUOTE_ALL)
-    writer.writerow(["email", "link", "status", "started_at", "completed_at"])
-    distribution = DistributionService()
-    campaign = selected_campaign(request, survey)
-    people = survey.participants.filter(campaign=campaign).order_by("pk")
-    if people.filter(token=None).exists():
-        raise ValidationError("Generate links before exporting this campaign.")
-    for person in people.exclude(token=None).iterator():
-        status = ("declined" if person.declined_at else "revoked" if person.delivery_status == "revoked"
-                  else "completed" if person.completed_at else "started" if person.started_at else "pending")
-        writer.writerow([
-            _safe_cell(person.email),
-            "" if status in ("declined", "revoked") else _safe_cell(distribution.generate_survey_link(person)),
-            status,
-            person.started_at.isoformat() if person.started_at else "",
-            person.completed_at.isoformat() if person.completed_at else "",
-        ])
+    writer.writerow(["email", "link", "status", "started_at", "completed_at"] if rotate
+                    else ["email", "status", "started_at", "completed_at"])
+    origin = web_origin() if rotate else None
+    people = list(survey.participants.filter(campaign=campaign).order_by("pk"))
+    rotated = 0
+    for person in people:
+        status = _export_status(person)
+        row = [_safe_cell(person.email)]
+        if rotate:
+            # No CSV-injection cell may contain a leading '=' from a token.
+            person = Participant.objects.select_for_update().select_related("survey").get(pk=person.pk)
+            if person.started_at is not None or status in ("declined", "revoked"):
+                link = ""
+            else:
+                person.token = None
+                person.token_digest = None
+                person.revoked_at = None
+                link = _safe_cell(participant_link(person.survey_id, rotate_participant(person), origin))
+                rotated += 1
+            row.append(link)
+        row.extend([status,
+                    person.started_at.isoformat() if person.started_at else "",
+                    person.completed_at.isoformat() if person.completed_at else ""])
+        writer.writerow(row)
     audit(request, "export.participants", survey)
     return response

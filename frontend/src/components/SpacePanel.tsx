@@ -6,6 +6,19 @@ import { apiClient, SURVEY_API } from "../services/api";
 import type { Survey } from "../types/survey";
 import css from "./SpacePanel.module.css";
 
+const PERMISSION_KEYS = [
+  "manage_space",
+  "manage_members",
+  "edit_surveys",
+  "publish_surveys",
+  "view_invitations",
+  "view_analytics",
+  "view_responses",
+  "view_identity",
+  "export",
+  "manage_integrations",
+] as const;
+
 type Role = Membership["role"];
 export type Space = { id: number; name: string; role: Role };
 const endpoint = SURVEY_API + "/spaces/";
@@ -148,6 +161,8 @@ function SpaceMembers({ space, close }: { space: Space; close: () => void }) {
   const [error, setError] = useState(false);
   const [notice, setNotice] = useState("");
   const [retry, setRetry] = useState(0);
+  const [permissionUser, setPermissionUser] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let current = true;
@@ -157,6 +172,31 @@ function SpaceMembers({ space, close }: { space: Space; close: () => void }) {
       .catch(() => { if (current) setError(true); });
     return () => { current = false; };
   }, [url, retry]);
+
+  const openPermissions = (username: string, permissions: Record<string, boolean> = {}) => {
+    setNotice("");
+    setDraft(Object.fromEntries(PERMISSION_KEYS.map(key => [key, Boolean(permissions[key])])));
+    setPermissionUser(username);
+  };
+
+  async function savePermissions(username: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(false);
+    setNotice("");
+    try {
+      const permissions = Object.fromEntries(PERMISSION_KEYS.map(key => [key, Boolean(draft[key])]));
+      const updated = await apiClient.post<Roster>(url, { username, role: currentRole(username), permissions });
+      setRoster(updated);
+      setPermissionUser(null);
+      setNotice(t("spacePanel.savedPermissions", { username }));
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+
+  function currentRole(username: string): Role {
+    return roster?.members.find(member => member.username === username)?.role ?? "viewer";
+  }
 
   async function save(username: string, role?: Role) {
     if (busy || !username) return;
@@ -209,23 +249,36 @@ function SpaceMembers({ space, close }: { space: Space; close: () => void }) {
       {isAdmin && <Link href="/team">{t("surveys.members")}</Link>}
       {notice && <p role="status">{notice}</p>}
       <ul>
-        {roster.members.map(({ username, role, locked, effective_permissions }) => (
+        {roster.members.map(({ username, role, locked, permissions, effective_permissions }) => (
           <li key={username}>
             {locked ? <div className={css.row}>
               <strong><bdi>{username}</bdi></strong>
               <span>{roster.org_roles[username] === "admin" ? t("roles.admin") : roleTitle(role)}</span>
               {effective_permissions?.length ? <small>{effective_permissions.join(" · ")}</small> : null}
-            </div> : <form className={css.row} onSubmit={event => {
-              event.preventDefault();
-              void save(username, new FormData(event.currentTarget).get("role") as Role);
-            }}>
+            </div> : <div className={css.row}>
               <strong><bdi>{username}</bdi></strong>
               {roles(username, role)}
-              <button type="submit" disabled={busy}>{t("surveys.save")}</button>
+              <button type="submit" form={"member-" + username} disabled={busy}>{t("surveys.save")}</button>
+              <button type="button" aria-expanded={permissionUser === username} disabled={busy}
+                onClick={() => openPermissions(username, permissions)}>{t("spacePanel.permissions")}</button>
               <button type="button" className={css.revoke} disabled={busy}
                 onClick={() => void save(username)}>{t("spacePanel.revoke")}</button>
               {effective_permissions?.length ? <small>{effective_permissions.join(" · ")}</small> : null}
-            </form>}
+            </div>}
+            <form id={"member-" + username} hidden={permissionUser !== username} className={css.row}
+              onSubmit={event => { event.preventDefault(); void savePermissions(username); }}>
+              <fieldset className={css.row}>
+                <legend>{t("spacePanel.permissionsTitle", { username })}</legend>
+                {PERMISSION_KEYS.map(key => (
+                  <label key={key}>
+                    <input type="checkbox" checked={Boolean(draft[key])}
+                      onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.checked }))} />
+                    {t(`team.permissions.key.${key}`)}
+                  </label>
+                ))}
+              </fieldset>
+              <button className={css.add} disabled={busy}>{t("surveys.save")}</button>
+            </form>
           </li>
         ))}
       </ul>

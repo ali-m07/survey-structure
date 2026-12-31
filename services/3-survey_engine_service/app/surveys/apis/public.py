@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from app.surveys.models import Survey, Participant, Submission, Answer, Question, ResponseSession
 from .serializers import SurveySerializer
+from app.surveys.services.invite_codes import participant_for_token, token_digest
 from app.surveys.services.validation import questions, path, validate_value
 from app.surveys.services.display_order import display_order
 from app.surveys.services.choices import CHOICE_TYPES, selected_ids
@@ -26,8 +27,11 @@ def available(survey, token=None):
         raise ValidationError('This survey is not accepting responses.')
     participant = None
     if token:
-        participant = survey.participants.filter(token=token).first()
-        if not participant: raise ValidationError('Invalid invitation token.')
+        participant = participant_for_token(survey, token)
+        # A revoked invitation answers exactly like an unknown token so the
+        # response never discloses that the invitation exists.
+        if not participant or participant.revoked_at:
+            raise ValidationError('Invalid invitation token.')
         if participant.declined_at or participant.delivery_status == 'revoked':
             raise ValidationError('This invitation is no longer available.')
         if participant.revision is not None and participant.revision != survey.published_revision:
@@ -97,8 +101,12 @@ class SubmissionThrottle(AnonRateThrottle):
         token = token or request.query_params.get('token')
         if isinstance(token, str) and 0 < len(token) <= 255:
             person = Participant.objects.filter(
-                survey_id=view.kwargs['pk'], token=token
+                survey_id=view.kwargs['pk'], token_digest=token_digest(token)
             ).values_list('pk', flat=True).first()
+            if person is None:
+                person = Participant.objects.filter(
+                    survey_id=view.kwargs['pk'], token=token
+                ).values_list('pk', flat=True).first()
             if person:
                 return self.cache_format % {'scope': self.scope, 'ident': f'invite-{person}'}
         return super().get_cache_key(request, view)
@@ -147,7 +155,7 @@ def create_response_session(request, pk):
     if existing:
         if existing.revision != survey.published_revision:
             raise ValidationError('This session belongs to another published revision.')
-        if existing.participant_id and existing.participant.token != token:
+        if existing.participant_id and (participant is None or participant.pk != existing.participant_id):
             raise ValidationError('Invalid invitation token.')
         if existing.status == 'completed':
             return Response(session_payload(existing))
@@ -256,7 +264,9 @@ def submit(request, pk):
     except (ValueError,TypeError,AttributeError): raise ValidationError({'response_id':'A UUID response ID is required.'})
     previous = survey.submissions.filter(response_id=response_id).first()
     if previous:
-        if previous.participant_id and previous.participant.token != token: raise ValidationError('Invalid invitation token.')
+        if previous.participant_id:
+            owner = participant_for_token(survey, token) if token else None
+            if owner is None or owner.pk != previous.participant_id: raise ValidationError('Invalid invitation token.')
         return Response({'id':previous.id,'status':'completed'})
     session = ResponseSession.objects.select_for_update().filter(survey=survey, response_id=response_id).first()
     resume_token = request.data.get('resume_token') or request.headers.get('X-Resume-Token')
@@ -265,6 +275,8 @@ def submit(request, pk):
     ):
         return Response({'detail': 'Invalid resume token.'}, status=403)
     if token is None and session and session.participant_id:
+        # Legacy rows still carry the raw token; digest-only participants
+        # cannot be re-identified without the client resending it.
         token = session.participant.token
     participant = available(survey, token)
     if session and session.revision != survey.published_revision:
