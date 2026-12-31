@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models
 from django.utils import timezone
 # Django 4.2+ has built-in JSONField
@@ -415,6 +417,93 @@ class InvitationBatch(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class OutboxEvent(models.Model):
+    """Transactional outbox: delivery rows are written in the same transaction
+    as the state change that caused them; workers claim rows atomically and
+    consumers deduplicate on (channel, dedupe_key)."""
+
+    CHANNELS = [('email', 'Email'), ('webhook', 'Webhook'), ('graph', 'Graph'), ('sms', 'SMS')]
+    STATUSES = [('pending', 'Pending'), ('claimed', 'Claimed'),
+                ('delivered', 'Delivered'), ('failed', 'Failed'), ('dead', 'Dead')]
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    channel = models.CharField(max_length=12, choices=CHANNELS)
+    dedupe_key = models.CharField(max_length=200)
+    payload = models.JSONField(default=dict)
+    status = models.CharField(max_length=10, choices=STATUSES, default='pending')
+    attempts = models.PositiveSmallIntegerField(default=0)
+    max_attempts = models.PositiveSmallIntegerField(default=5)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=20, blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'outbox_events'
+        indexes = [
+            models.Index(fields=['status', 'next_attempt_at']),
+            models.Index(fields=['channel', 'dedupe_key']),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=['channel', 'dedupe_key'], name='unique_outbox_dedupe'),
+        ]
+
+
+class DeliveryEvent(models.Model):
+    """Append-only delivery feedback (sends, bounces, complaints). Events are
+    idempotent on (channel, external_id) so provider webhooks can be replayed."""
+
+    channel = models.CharField(max_length=12)
+    external_id = models.CharField(max_length=255)
+    kind = models.CharField(max_length=20)  # sent | bounced | complained | dropped
+    email = models.EmailField(blank=True, default='')
+    detail = models.JSONField(default=dict)
+    occurred_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'delivery_events'
+        constraints = [
+            models.UniqueConstraint(fields=['channel', 'external_id'], name='unique_delivery_event'),
+        ]
+
+
+class RetentionRule(models.Model):
+    """Organization-scoped data retention. Applies_to is a list of data kinds
+    (submissions, answers, response_sessions, audit_events, delivery_events);
+    keep_days bounds storage after which a purge anonymizes or deletes."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    applies_to = models.JSONField(default=list)
+    keep_days = models.PositiveIntegerField()
+    updated_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'retention_rules'
+
+
+class AdminMFA(models.Model):
+    """TOTP second factor for organization administrators."""
+
+    user = models.OneToOneField("auth.User", on_delete=models.CASCADE, related_name='admin_mfa')
+    # Base32 TOTP secret. At-rest encryption requires an external key
+    # management prerequisite (see docs/threat-model.md).
+    secret = models.TextField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    recovery_codes = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'admin_mfa'
+
+
 class SharedReport(models.Model):
     survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='shared_reports')
     token_digest = models.CharField(max_length=64, unique=True)
@@ -790,3 +879,53 @@ class DevelopmentAction(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class OrganizationPrivacyPolicy(models.Model):
+    """Organization-wide privacy floor for evaluation cycles (C-7).
+
+    Evaluation cycles may be stricter but never weaker than these values.
+    Updating the policy does not weaken existing cycles: each cycle keeps its
+    own stored values, and cycle edits may only move to or above the floor.
+    """
+
+    tenant_id = models.CharField(max_length=255, unique=True)
+    min_group_size = models.PositiveSmallIntegerField(default=3)
+    org_report_min = models.PositiveSmallIntegerField(default=5)
+    self_included_in_others = models.BooleanField(default=False)
+    coverage_threshold = models.DecimalField(max_digits=4, decimal_places=3, default=Decimal('0.600'))
+    version = models.PositiveIntegerField(default=1)
+    updated_by_id = models.CharField(max_length=255, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'organization_privacy_policies'
+
+
+class AIUsageEvent(models.Model):
+    """Append-only log of one accepted AI provider call (X-7).
+
+    ``detail`` carries a non-sensitive summary only (counts, ids, method);
+    prompts and response content are never stored here.
+    """
+
+    FEATURE_CHOICES = [
+        ('generate', 'Generate'), ('translate', 'Translate'),
+        ('cluster', 'Cluster'), ('summarize', 'Summarize'),
+    ]
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    user = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name='ai_usage_events')
+    feature = models.CharField(max_length=30, choices=FEATURE_CHOICES)
+    provider = models.CharField(max_length=30)
+    model = models.CharField(max_length=100)
+    prompt_chars = models.PositiveIntegerField(default=0)
+    completion_chars = models.PositiveIntegerField(default=0)
+    accepted = models.BooleanField(default=True)
+    detail = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'ai_usage_events'
+        ordering = ['-created_at', '-id']
