@@ -1,5 +1,6 @@
 {
   "reportShare": {"title":"Share report","scope":"Share an unfiltered aggregate snapshot. The private link appears once. Dates use your local time.","release":"Release (optional)","expiry":"Expiry","create":"Create private link","copy":"Copy link","revoked":"Revoked","revoke":"Revoke","failed":"Could not manage links. Check access, dates and the minimum response count.","unavailable":"This report is unavailable.","loading":"Loading report…"},
+  "reportBrand": {"title":"Report branding","name":"Brand name","subtitle":"Report subtitle","accent":"Accent color","save":"Save branding","error":"Branding could not be loaded or saved.","saved":"Branding saved."},
   "reportBuilder": {"title":"Report builder","select":"Select question widgets","total":"Responses: {{count}}","average":"Average: {{value}}","download":"Download filtered summary","failed":"The summary could not be downloaded."},
   "mailSchedule": "Delivery schedule",
   "mailTimezone": "Time zone",

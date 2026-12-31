@@ -968,7 +968,10 @@ def funnel(survey, params=None):
 def export(survey,params):
     kind = params.get('format','csv')
     if kind == 'summary':
+        from .report_brand import report_brand
+
         report = analytics(survey, params)
+        report['brand'] = report_brand(survey)
         selected = params.get('widgets')
         if selected is not None:
             from rest_framework.exceptions import ValidationError

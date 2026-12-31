@@ -461,6 +461,24 @@ class SurveyViewSet(ScopedViewSet):
 
         return segments(request, pk)
 
+    @action(detail=True, methods=['get', 'patch'], url_path='report-brand')
+    @transaction.atomic
+    def report_brand(self, request, pk=None):
+        from app.surveys.services.report_brand import report_brand, validate_report_brand
+
+        surveys = allowed_surveys(request, request.method == 'PATCH')
+        if request.method == 'PATCH':
+            surveys = surveys.select_for_update()
+        survey = get_object_or_404(surveys, pk=pk)
+        require_permission(request, 'view_analytics', survey)
+        can_edit = 'edit_surveys' in permissions_for(organization_member(request), survey.space)
+        if request.method == 'PATCH':
+            require_permission(request, 'edit_surveys', survey)
+            survey.settings = {**survey.settings, 'report_brand': validate_report_brand(request.data)}
+            survey.save(update_fields=['settings', 'updated_at'])
+            audit(request, 'update.report_brand', survey)
+        return Response({**report_brand(survey), 'can_edit': can_edit})
+
     @action(detail=True, methods=['patch'], url_path='embed')
     @transaction.atomic
     def embed(self, request, pk=None):
