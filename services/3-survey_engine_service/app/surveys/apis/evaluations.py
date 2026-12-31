@@ -275,7 +275,7 @@ def report(request, pk):
             if earlier and earlier.results.get('others_100') is not None:
                 comparison = {'cycle': previous.cycle.name, 'others_100': earlier.results['others_100']}
     return Response({**run.results, 'can_plan': released, 'actions': actions, 'coaches': coaches,
-                     'comparison': comparison},
+                     'comparison': comparison, 'reviewed_feedback': run.results.get('reviewed_feedback', '')},
                     headers={'Cache-Control': 'private, no-store'})
 
 
@@ -296,6 +296,19 @@ def transition(request, pk, operation):
             raise PermissionDenied()
         goal = development.update(cycle, subject, request.data)
         event(request, cycle, 'plan', goal=goal.pk, status=goal.status, coach=goal.coach_id)
+        return Response(status=204)
+    if operation == 'reviewed-feedback':
+        if not reviewer:
+            raise PermissionDenied()
+        if cycle.status != 'computed':
+            return Response(status=409)
+        text = request.data.get('text')
+        if not isinstance(text, str) or len(text) > 4000:
+            raise ValidationError({'text': 'Enter up to 4000 characters.'})
+        run = get_object_or_404(ScoreRun, cycle=cycle, version=cycle.revision)
+        run.results = {**run.results, 'reviewed_feedback': text.strip()}
+        run.save(update_fields=['results'])
+        event(request, cycle, 'reviewed_feedback', version=run.version)
         return Response(status=204)
     if not (reviewer if operation == 'approve' else manage):
         raise PermissionDenied()

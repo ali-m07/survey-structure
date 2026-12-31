@@ -1,4 +1,7 @@
 {
+  "evaluation.reviewedFeedback": "Retour relu",
+  "evaluation.reviewedFeedbackGuidance": "Résumez les comportements observés sans nommer ni citer les évaluateurs. La personne pourra lire ce texte après publication.",
+  "evaluation.saveReviewedFeedback": "Enregistrer le retour relu",
   "evaluation.previousPeriod": "Période précédente publiée",
   "evaluation.meetsTarget": "Point fort · Niveau attendu atteint",
   "evaluation.belowTarget": "Axe de progrès · Sous le niveau attendu",

@@ -35,6 +35,7 @@ type Report = Scores & {
   scale_min?: number;
   scale_max?: number;
   comparison?: { cycle: string; others_100: number } | null;
+  reviewed_feedback?: string;
   can_plan: boolean;
   actions: Goal[];
   coaches: {user_id:number; user__username:string}[];
@@ -273,6 +274,21 @@ function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit:
         <tbody><tr>{counts.map((count, index) => <td key={index}>{numbers.format(count)}</td>)}</tr></tbody>
       </table>)}
     </article>)}
+    {cycle.can_approve ? <form key={cycle.id} onSubmit={async event => {
+      event.preventDefault();
+      const text = new FormData(event.currentTarget).get("reviewed_feedback");
+      await submit(cycle.id + "/reviewed-feedback/", {text}, "saved");
+    }}>
+      <label>{label("reviewedFeedback")}
+        <textarea name="reviewed_feedback" maxLength={4000} rows={5} dir="auto"
+          defaultValue={report.reviewed_feedback} aria-describedby="reviewed-feedback-guidance" />
+      </label>
+      <p id="reviewed-feedback-guidance">{label("reviewedFeedbackGuidance")}</p>
+      <button type="submit">{label("saveReviewedFeedback")}</button>
+    </form> : report.reviewed_feedback && <section>
+      <h4>{label("reviewedFeedback")}</h4>
+      <p dir="auto" style={{whiteSpace:"pre-wrap"}}>{report.reviewed_feedback}</p>
+    </section>}
     {report.can_plan && <>
       <h3>{label("plan")}</h3>
       {report.actions.map(goal => <details className={css.card} key={goal.id}>
@@ -365,7 +381,7 @@ export default function Evaluations() {
   const submit: Mutate = (path, body, noticeKey) => run(async () => {
     await apiClient.post(endpoint + path, body);
     setNotice(noticeKey);
-    if (path.endsWith("/plan/") && shown) {
+    if ((path.endsWith("/plan/") || path.endsWith("/reviewed-feedback/")) && shown) {
       await fetchReport(shown.id);
     } else {
       if (!path) setCreating(false);

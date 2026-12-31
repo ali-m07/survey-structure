@@ -1,4 +1,7 @@
 {
+  "evaluation.reviewedFeedback": "بازخورد بازبینی‌شده",
+  "evaluation.reviewedFeedbackGuidance": "رفتار مشاهده‌شده را بدون نام بردن یا نقل‌قول از ارزیاب‌ها خلاصه کنید. فرد پس از انتشار این متن را می‌بیند.",
+  "evaluation.saveReviewedFeedback": "ذخیرهٔ بازخورد بازبینی‌شده",
   "evaluation.previousPeriod": "دورهٔ منتشرشدهٔ قبلی",
   "evaluation.meetsTarget": "نقطه قوت · در سطح مورد انتظار",
   "evaluation.belowTarget": "فرصت رشد · پایین‌تر از سطح مورد انتظار",

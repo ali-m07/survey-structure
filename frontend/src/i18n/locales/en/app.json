@@ -1,4 +1,7 @@
 {
+  "evaluation.reviewedFeedback": "Reviewed feedback",
+  "evaluation.reviewedFeedbackGuidance": "Summarize observed behavior without naming or quoting raters. The subject sees this text after release.",
+  "evaluation.saveReviewedFeedback": "Save reviewed feedback",
   "evaluation.previousPeriod": "Prior released period",
   "evaluation.meetsTarget": "Strength · Meets the expected level",
   "evaluation.belowTarget": "Growth opportunity · Below the expected level",
