@@ -30,7 +30,7 @@ export const getServerSideProps: GetServerSideProps = async ({ params, query, re
       // An unavailable policy service leaves the survey same-origin only.
     }
   }
-  res.setHeader("Content-Security-Policy", `frame-ancestors ${sources.join(" ")}`);
+  res.setHeader("Content-Security-Policy", `object-src 'none'; base-uri 'self'; frame-ancestors ${sources.join(" ")}`);
   res.setHeader("Cache-Control", "private, no-store");
   return { props: {} };
 };

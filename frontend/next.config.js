@@ -7,6 +7,25 @@ const nextConfig = {
   i18n: { locales: ['fa', 'en', 'fr'], defaultLocale: 'fa' },
   // Preserve DRF URL slashes so POST requests do not become redirecting GETs.
   skipTrailingSlashRedirect: true,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      {
+        // Public survey pages set their own authorized frame ancestors.
+        source: "/:path((?!survey/).*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "object-src 'none'; base-uri 'self'; frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     return [
       {
