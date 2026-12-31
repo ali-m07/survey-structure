@@ -730,6 +730,12 @@ class SurveyViewSet(ScopedViewSet):
         survey = self.get_object()
         require_permission(request, 'view_analytics', survey)
         return Response(analytics(survey, request.query_params))
+    @action(detail=True, methods=['get'], url_path='analytics/comparison')
+    def analytics_compare(self, request, pk=None):
+        from app.surveys.services.analytics_comparison import analytics_comparison
+        survey = self.get_object()
+        require_permission(request, 'view_analytics', survey)
+        return Response(analytics_comparison(survey), headers={'Cache-Control': 'private, no-store'})
     @action(detail=True, methods=['get'], url_path='export')
     def export_data(self, request, pk=None):
         from app.surveys.services.reports import export
