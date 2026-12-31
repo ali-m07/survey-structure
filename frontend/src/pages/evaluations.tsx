@@ -464,6 +464,11 @@ export default function Evaluations() {
                 onClick={() => expanded ? setShown(undefined) : void run(() => fetchReport(cycle.id))}>
                 {label(expanded ? "hide" : "report")}
               </button>}
+              {cycle.can_report && <button type="button"
+                aria-label={locale === "fa" ? "دانلود گزارش PDF فارسی" : locale === "fr" ? "Télécharger le rapport PDF en persan" : "Download Persian PDF report"}
+                onClick={() => void run(() => apiClient.download(
+                  endpoint + cycle.id + "/report/?format_report=pdf", `evaluation-${cycle.id}.pdf`,
+                ))}>PDF</button>}
               {actions.map(action => <button key={action} type="button"
                 className={["revoke","reopen","cancelCycle"].includes(action) ? css.danger : css.primary}
                 disabled={(action === "compute" && (!cycle.total || cycle.submitted < cycle.total)) ||

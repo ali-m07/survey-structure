@@ -254,6 +254,11 @@ def report(request, pk):
     if not (released or reviewer and cycle.status in ('computed', 'approved')):
         raise PermissionDenied()
     run = get_object_or_404(ScoreRun, cycle=cycle, version=cycle.revision)
+    if request.query_params.get('format_report') == 'pdf':
+        from ..services.evaluation_pdf import evaluation_pdf
+
+        event(request, cycle, 'report_download', version=run.version)
+        return evaluation_pdf(cycle, subject, run.results)
     event(request, cycle, 'view')
     actions = development.Goal(subject.actions.all(), many=True).data if released else []
     coaches = list(development.coaches(cycle, subject).values('user_id', 'user__username')) if released else []
