@@ -29,6 +29,7 @@ type Overview = { spaces: Space[]; tasks: Task[]; cycles: Cycle[]; feedback: Req
   notices?: Pick<Cycle, "id" | "name" | "status">[] };
 type Scores = { self_100:number|null; others_100:number|null; gap_100:number|null; self: number | null; others: number | null; gap: number | null };
 type Report = Scores & {
+  subject_id?: number;
   competencies: (Scores & { name: string; groups: Record<string, number | null>;
     expected_role?: string; expected_level?: number | null; target_gap?: number | null;
     distributions?: Record<string, number[]> })[];
@@ -224,16 +225,25 @@ function GoalForm({goal, path, submit}: {goal?:Goal; path:string; submit:Mutate}
   </form>;
 }
 
-function Results({report, cycle, submit}: {report: Report; cycle: Cycle; submit: Mutate}) {
+function Results({report, cycle, submit, download}: {report: Report; cycle: Cycle; submit: Mutate;
+  download: (url: string, filename: string) => Promise<boolean>}) {
   const label = useLabels();
   const {locale} = useLocale();
   const numbers = new Intl.NumberFormat(locale,{maximumFractionDigits:2});
   const display = (score: number | null) => score == null ? label("hidden") : numbers.format(score);
   const fields = ["self","others","gap"] as const;
   const path = cycle.id + "/plan/";
+  const pdf = report.subject_id != null
+    ? SURVEY_API + "/evaluation/reports/" + report.subject_id + "/pdf/"
+    : null;
   return <section className={css.results}>
     <div className={css.row}>
       <h3>{label("report")} · <bdi>{cycle.subject}</bdi></h3>
+      {pdf && <button type="button"
+        aria-label={locale === "fa" ? "دانلود گزارش PDF فارسی" : locale === "fr" ? "Télécharger le rapport PDF en persan" : "Download Persian PDF report"}
+        onClick={() => void download(pdf, `evaluation-report-${report.subject_id}.pdf`)}>
+        {label("downloadPdf")}
+      </button>}
       <button type="button" onClick={() => window.print()}>{label("print")}</button>
     </div>
     <dl className={css.metrics}>{fields.map(key => <div key={key}>
@@ -475,7 +485,8 @@ export default function Evaluations() {
                   (action === "approve" && cycle.can_report && !expanded)}
                 onClick={() => act(cycle,action)}>{label(action)}</button>)}
             </div>
-            {expanded && shown && <Results report={shown.report} cycle={cycle} submit={submit}/>}
+            {expanded && shown && <Results report={shown.report} cycle={cycle} submit={submit}
+              download={(url, filename) => run(() => apiClient.download(url, filename))}/>}
           </article>;
         })}
       </fieldset>

@@ -718,6 +718,7 @@ def cycle_results(request, pk):
     if run is None:
         return Response({'detail': 'No score run yet.'}, status=404)
     if request.query_params.get('scope') == 'organization':
+        from app.surveys.services.disclosure import DisclosureContext, can_disclose_number
         people = list(cycle.subjects.values('id', 'user_id', 'email'))
         covered = {
             str(subject_id) for subject_id in cycle.subjects.filter(
@@ -735,7 +736,14 @@ def cycle_results(request, pk):
             for row in people if str(row['id']) in covered
         ]
         values = {key: Decimal(value) for key, value in scores if key and value is not None}
-        if len(values) < max(5, cycle.org_report_min):
+        # Central disclosure service (C-8): the organization aggregate is a
+        # number like any other and must clear the reporting minimum.
+        ctx = DisclosureContext(tenant_id=cycle.tenant_id, org_policy={
+            'min_group_size': cycle.min_group_size, 'org_report_min': cycle.org_report_min,
+            'coverage_threshold': str(cycle.coverage_threshold),
+            'self_included_in_others': cycle.self_included_in_others,
+        })
+        if not can_disclose_number(ctx, len(values)):
             return Response({'suppressed': True})
         return Response({
             'suppressed': False, 'participants': len(values),
@@ -940,6 +948,7 @@ def my_tasks(request):
 # --- Reports and release ----------------------------------------------------
 
 def _report_body(cycle, subject, run):
+    from app.surveys.services.disclosure import DisclosureContext, disclose_subject_report
     results = run.results if isinstance(run.results, dict) else {}
     subject_result = (results.get('subjects') or {}).get(str(subject.pk), {})
     competencies = []
@@ -962,7 +971,7 @@ def _report_body(cycle, subject, run):
             'self_gap': item.get('self_gap'),
             'target_gap': item.get('target_gap'),
         })
-    return {
+    body = {
         'cycle': cycle.pk, 'cycle_name': cycle.name, 'subject': subject.pk,
         'subject_name': subject.name, 'version': run.version,
         'scale_min': cycle.scale_min, 'scale_max': cycle.scale_max,
@@ -976,6 +985,11 @@ def _report_body(cycle, subject, run):
             'Self gap is self minus others; normalized gap is on the 0..100 scale.',
         ],
     }
+    # Central disclosure service (C-8): final gate before the body leaves
+    # the service layer; a suppressed group can never carry a number.
+    return disclose_subject_report(DisclosureContext(
+        tenant_id=cycle.tenant_id, subject_id=subject.pk, release_active=True,
+    ), body)
 
 
 def _subject_in_tenant(request, subject_id):
@@ -1048,13 +1062,41 @@ def subject_revoke(request, pk, subject_id):
 def subject_report(request, subject_id):
     subject = _subject_in_tenant(request, subject_id)
     cycle = subject.cycle
+    run, mode, blocked = _report_access(request, subject)
+    if blocked is not None:
+        return blocked
+    preview = mode == 'preview'
+    body = _report_body(cycle, subject, run)
+    body['preview'] = preview
+    body['released'] = not preview
+    headers = {'Cache-Control': 'private, no-store'}
+    if preview:
+        _audit(request, 'evaluation.report.preview', subject, cycle_id=cycle.pk, version=run.version)
+        return Response(body, headers=headers)
+    download = request.query_params.get('download') == '1'
+    if download:
+        headers['Content-Disposition'] = f'attachment; filename="report-{subject.pk}-v{run.version}.json"'
+    _audit(request, 'evaluation.report.download' if download else 'evaluation.report.view',
+           subject, cycle_id=cycle.pk, version=run.version)
+    return Response(body, headers=headers)
+
+
+def _report_access(request, subject):
+    """Resolve subject-report access: ``(run, mode, blocked)``.
+
+    Mirrors the checks of ``subject_report`` so the PDF endpoint and the JSON
+    endpoint share one authorization contract. ``mode`` is ``'preview'`` for
+    the documented reviewer preview or ``'released'`` for an active release
+    of the caller's audience; ``blocked`` carries the error response.
+    """
+    cycle = subject.cycle
     if cycle.status not in ('review', 'approved', 'released', 'follow_up', 'archived'):
-        return Response({'detail': 'No current score.'}, status=404)
+        return None, None, Response({'detail': 'No current score.'}, status=404)
     member = organization_member(request)
     preview = request.query_params.get('preview') == '1'
     run = cycle.score_runs.order_by('-version').first()
     if run is None:
-        return Response({'detail': 'No score run yet.'}, status=404)
+        return None, None, Response({'detail': 'No score run yet.'}, status=404)
     is_subject = subject.user_id == request.user.pk
     releases = cycle.releases.filter(subject=subject, released_at__isnull=False, revoked_at__isnull=True)
     if preview and not is_subject and has_permission(request, 'view_analytics') and (
@@ -1062,26 +1104,69 @@ def subject_report(request, subject_id):
             cycle.reviewer_id is None and cycle.created_by_id == str(request.user.pk)
         )
     ):
-        body = _report_body(cycle, subject, run)
-        body['preview'] = True
-        body['released'] = False
-        _audit(request, 'evaluation.report.preview', subject, cycle_id=cycle.pk, version=run.version)
-        return Response(body, headers={'Cache-Control': 'private, no-store'})
+        return run, 'preview', None
     if is_subject:
         if not releases.filter(audience='subject').exists():
-            return Response({'detail': 'This report has not been released.'}, status=403)
+            return None, None, Response({'detail': 'This report has not been released.'}, status=403)
     elif not releases.filter(audience__in=('manager', 'coach'), recipient=member).exists():
+        return None, None, Response({'detail': 'This report has not been released.'}, status=403)
+    return run, 'released', None
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def subject_report_pdf(request, subject_id):
+    """Persian individual evaluation report as an A4 PDF (D-2).
+
+    Token cycles (``space`` unset) share the exact ``subject_report``
+    authorization: an active release for the caller's audience, or the
+    documented ``?preview=1`` for the reviewer. Workspace cycles use the
+    same rights as their report view. Revoked releases never render.
+    """
+    member = organization_member(request)
+    subject = CycleSubject.objects.select_related('cycle').filter(
+        pk=subject_id, cycle__tenant_id=member.tenant_id,
+    ).first()
+    if subject is None:
+        return Response({'detail': 'Not found.'}, status=404)
+    cycle = subject.cycle
+    if cycle.space_id is None:
+        run, mode, blocked = _report_access(request, subject)
+        if blocked is not None:
+            return blocked
+        from app.surveys.services.evaluation_report_pdf import report_pdf
+        response = report_pdf(cycle, subject, _report_body(cycle, subject, run))
+        version = run.version
+    else:
+        blocked = _space_report_access(request, cycle, subject)
+        if blocked is not None:
+            return blocked
+        run = cycle.score_runs.filter(version=cycle.revision).order_by('-id').first()
+        if run is None:
+            return Response({'detail': 'No score run yet.'}, status=404)
+        from app.surveys.services.disclosure import DisclosureContext, disclose_subject_report
+        from app.surveys.services.evaluation_report_pdf import report_pdf_from_results
+        body = disclose_subject_report(
+            DisclosureContext(tenant_id=cycle.tenant_id, subject_id=subject.pk),
+            dict(run.results) if isinstance(run.results, dict) else {},
+        )
+        response = report_pdf_from_results(cycle, subject, body)
+        version = run.version
+    response['Content-Disposition'] = f'attachment; filename="evaluation-report-{subject.pk}.pdf"'
+    _audit(request, 'download.report_pdf', subject, cycle_id=cycle.pk, version=version)
+    return response
+
+
+def _space_report_access(request, cycle, subject):
+    """Workspace-cycle PDFs follow the rights of the evaluations report view."""
+    from .access import allowed_spaces
+    from .evaluations import rights
+    if not allowed_spaces(request).filter(pk=cycle.space_id).exists():
+        return Response({'detail': 'Not found.'}, status=404)
+    _, reviewer, released = rights(request, cycle, subject)
+    if not (released or reviewer and cycle.status in ('computed', 'approved')):
         return Response({'detail': 'This report has not been released.'}, status=403)
-    body = _report_body(cycle, subject, run)
-    body['preview'] = False
-    body['released'] = True
-    headers = {'Cache-Control': 'private, no-store'}
-    download = request.query_params.get('download') == '1'
-    if download:
-        headers['Content-Disposition'] = f'attachment; filename="report-{subject.pk}-v{run.version}.json"'
-    _audit(request, 'evaluation.report.download' if download else 'evaluation.report.view',
-           subject, cycle_id=cycle.pk, version=run.version)
-    return Response(body, headers=headers)
+    return None
 
 
 # --- Development actions (D-4) ----------------------------------------------

@@ -279,9 +279,26 @@ def report(request, pk):
             earlier = ScoreRun.objects.filter(cycle=previous.cycle, version=previous.cycle.revision).first()
             if earlier and earlier.results.get('others_100') is not None:
                 comparison = {'cycle': previous.cycle.name, 'others_100': earlier.results['others_100']}
-    return Response({**run.results, 'can_plan': released, 'actions': actions, 'coaches': coaches,
-                     'comparison': comparison, 'reviewed_feedback': run.results.get('reviewed_feedback', '')},
-                    headers={'Cache-Control': 'private, no-store'})
+    # Central disclosure service (C-8): the workspace report body passes
+    # through the disclosure gate before it is returned; the scorer has
+    # already hidden suppressed groups, this is the final verification.
+    # Free text (reviewed feedback) is included only through disclose_text.
+    from app.surveys.services.disclosure import (
+        DisclosureContext, disclose_subject_report, disclose_text,
+    )
+    ctx = DisclosureContext(tenant_id=cycle.tenant_id, subject_id=subject.pk,
+                            release_active=released)
+    feedback = run.results.get('reviewed_feedback', '')
+    disclosed_feedback = disclose_text(
+        ctx, [{'text': feedback, 'reviewed': True}] if isinstance(feedback, str) and feedback else [])
+    feedback = next((item['text'] for item in disclosed_feedback if 'text' in item), '')
+    body = disclose_subject_report(
+        ctx,
+        {**run.results, 'can_plan': released, 'actions': actions, 'coaches': coaches,
+         'comparison': comparison, 'reviewed_feedback': feedback,
+         'subject_id': subject.pk},
+    )
+    return Response(body, headers={'Cache-Control': 'private, no-store'})
 
 
 @api_view(['POST'])

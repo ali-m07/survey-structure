@@ -637,6 +637,15 @@ def cross_tab(survey, params):
                 'col_pct': None if suppressed or not col_total else round(100 * count / col_total, 2),
                 'suppressed': suppressed,
             })
+    # Central disclosure service (C-8): verify cell suppression and drop
+    # row/column totals that would let a suppressed cell be recovered by
+    # subtraction from the disclosed cells of the same line.
+    from app.surveys.services.disclosure import DisclosureContext, disclose_matrix
+    disclosed = disclose_matrix(DisclosureContext(tenant_id=getattr(survey, 'tenant_id', '')), {
+        'cells': cells,
+        'row_totals': {label: row_totals.get(label, 0) for label in row_labels},
+        'col_totals': {label: col_totals.get(label, 0) for label in col_labels},
+    })
     return {
         'row_question': {'id': row_question.id, 'text': row_question.question_text, 'type': row_question.question_type},
         'col_question': {'id': col_question.id, 'text': col_question.question_text, 'type': col_question.question_type},
@@ -647,13 +656,13 @@ def cross_tab(survey, params):
             'answered_col': answered_col,
             'answered_both': answered_both,
         },
-        'suppressed': any(cell['suppressed'] for cell in cells),
+        'suppressed': any(cell['suppressed'] for cell in disclosed['cells']),
         'minimum_sample_size': minimum,
         'row_labels': row_labels,
         'col_labels': col_labels,
-        'row_totals': {label: row_totals.get(label, 0) for label in row_labels},
-        'col_totals': {label: col_totals.get(label, 0) for label in col_labels},
-        'cells': cells,
+        'row_totals': disclosed['row_totals'],
+        'col_totals': disclosed['col_totals'],
+        'cells': disclosed['cells'],
     }
 
 
@@ -719,10 +728,19 @@ def analytics(survey, params):
     from django.db.models import Min, Max
     from rest_framework.exceptions import ValidationError
     from app.surveys.services import metrics as metric_rules
+    from app.surveys.services.disclosure import (
+        DisclosureContext, can_disclose_number, check_filters, disclose_metric,
+    )
 
     filters = parse_filters(survey, params)
     submissions = _apply_filters(survey, survey.submissions.all(), filters)
     all_questions = questions(survey)
+    # Central disclosure service (C-8): every metric, trend, segment and
+    # free-text insight below passes through the disclosure gate before it
+    # is returned; a filter set that isolates a segment below the reporting
+    # minimum additionally drops all free-text insights.
+    ctx = DisclosureContext(tenant_id=getattr(survey, 'tenant_id', ''))
+    isolated = check_filters(ctx, filters, submissions.count())['isolated']
 
     # Optional segment question: must be a single_choice/scale question of this survey.
     segment_question = None
@@ -774,16 +792,24 @@ def analytics(survey, params):
             'type':q.question_type,
             'count':len(values),
             'answers_with_ids':with_ids,
-            'distribution':dict(dist),
+            # Free-text answers are per-row content: below the reporting
+            # minimum (or in an isolated filtered segment) the distribution
+            # would quote answers verbatim, so it is omitted entirely.
+            'distribution':{} if (q.question_type=='text' and (isolated or not can_disclose_number(ctx, len(values)))) else dict(dist),
             'options':[{'id': option_id, 'label': label} for label, option_id in zip(q.options, q.option_ids)],
         }
         nums = [v for v in values if isinstance(v,(float,int)) and not isinstance(v,bool)]
         if q.question_type=='text':
             stop={'the','and','a','an','to','of','in','is','it','for','on','with','this','that','از','به','در','و','که','این','را','با','برای','یک','است','هم','بود','من'}
             words=Counter(word.casefold() for value in values if isinstance(value,str) for word in re.findall(r'[^\W\d_]+',value,flags=re.UNICODE) if len(word)>1 and word.casefold() not in stop)
-            item['text_insights']={'method':'keyword_frequency','keywords':[{'word':word,'count':count} for word,count in words.most_common(20)]}
-        if nums: item['average'] = sum(nums)/len(nums)
-        if q.question_type == 'nps' and nums: item['nps'] = 100*(sum(v>=9 for v in nums)-sum(v<=6 for v in nums))/len(nums)
+            if isolated or not can_disclose_number(ctx, len(values)):
+                # Free-text keywords could isolate an individual answer in a
+                # small or heavily filtered sample; show the omission only.
+                item['text_insights']={'method':'keyword_frequency','keywords':[], 'omitted': True}
+            else:
+                item['text_insights']={'method':'keyword_frequency','keywords':[{'word':word,'count':count} for word,count in words.most_common(20)]}
+        if nums and can_disclose_number(ctx, len(nums)): item['average'] = sum(nums)/len(nums)
+        if q.question_type == 'nps' and nums and can_disclose_number(ctx, len(nums)): item['nps'] = 100*(sum(v>=9 for v in nums)-sum(v<=6 for v in nums))/len(nums)
 
         config = metric_rules.metric_config(q)
         if config:
@@ -800,13 +826,16 @@ def analytics(survey, params):
             else:
                 mapped_rows = [(value, submission_id, submitted_at) for value, submission_id, submitted_at in metric_rows]
             pairs = [(submitted_at, [value]) for value, _, submitted_at in mapped_rows if submitted_at is not None]
-            item['trend'] = metric_rules.trend(
-                pairs, None, config['kind'], trend_bucket,
-                min=config['scale_min'], max=config['scale_max'],
-                direction=config['direction'] or 'higher_better',
-            )
+            item['trend'] = [
+                disclose_metric(ctx, row)
+                for row in metric_rules.trend(
+                    pairs, None, config['kind'], trend_bucket,
+                    min=config['scale_min'], max=config['scale_max'],
+                    direction=config['direction'] or 'higher_better',
+                )
+            ]
             metrics_summary.append({
-                **metric,
+                **disclose_metric(ctx, metric),
                 'question_id': q.id,
                 'text': q.question_text,
                 'type': q.question_type,
@@ -832,12 +861,12 @@ def analytics(survey, params):
                 groups = []
                 for label in labels:
                     computed = metric_rules.metric_result(q, grouped.get(label, []))
-                    groups.append({**computed, 'label': label})
+                    groups.append({**disclose_metric(ctx, computed), 'label': label})
                 segment_summary.append({
                     'question_id': q.id,
                     'text': q.question_text,
                     'kind': config['kind'],
-                    'overall': metric,
+                    'overall': disclose_metric(ctx, metric),
                     'items': groups,
                 })
                 item['segments'] = segment_summary[-1]
