@@ -3,17 +3,23 @@ from app.surveys.services.rich_content import sanitize_question_html, remap_ques
 from app.surveys.services.choices import option_ids as create_option_ids, remap_option_translations
 import secrets
 from django.contrib.auth.models import User
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from app.surveys.models import Survey, Section, Question, SurveyTemplate, Membership, Webhook, AuditEvent
+from app.surveys.models import Survey, Section, Question, SurveyTemplate, Membership, Webhook, AuditEvent, AdminMFA
 from .access import tenant, allowed_surveys, organization_member, audit, permissions_for, require_permission, require_org_permission, validate_permissions
 from .serializers import SurveySerializer
 
 def admin(request):
-    return require_org_permission(request, 'manage_members').tenant_id
+    member = require_org_permission(request, 'manage_members')
+    if getattr(settings, 'MFA_REQUIRED_FOR_ADMINS', False):
+        mfa = AdminMFA.objects.filter(user=request.user, confirmed_at__isnull=False).exists()
+        if not mfa:
+            raise PermissionDenied('Administrators must enable two-factor authentication before managing members.')
+    return member.tenant_id
 
 @api_view(['GET','POST'])
 def templates(request):

@@ -13,7 +13,7 @@ that have not been measured on the target environment.
 | Frontend types | `cd frontend && npx tsc --noEmit` | Available locally; CI runs `python scripts/run-tests.py --suite frontend` (build + type check) |
 | Browser regression | `python scripts/run-tests.py --suite browser` | Available locally and in CI (`browser` job); requires running web + API and `E2E_USERNAME`/`E2E_PASSWORD` |
 | Accessibility smoke | `python scripts/run-tests.py --suite accessibility` | Available locally and in CI (`accessibility` job); requires running web + API |
-| Capacity measurement | `python scripts/capacity-check.py ...` | Manual only, not in CI; requires a running local API. Status: **not measured** unless a run report exists under `test-results/capacity/` |
+| Capacity measurement | `python scripts/capacity-check.py ...` | Manual only, not in CI; requires a running local API. Status: **measured, budget not met** — see the capacity section (p95 1,571 ms vs 1,000 ms on 2026-12-31; earlier run 2,424 ms) |
 
 Backend suite notes: `--suite backend` runs `manage.py check`,
 `makemigrations --check --dry-run` and the survey test suite against SQLite by
@@ -69,9 +69,31 @@ report.
 
 ### Capacity measurement
 
-Local Docker run on 2026-12-30 with PostgreSQL and 20 concurrent clients:
-200 of 200 submissions succeeded, with 100 answers per submission. The p95
-was 2,424 ms against a 1,000 ms budget. This gate remains open for staging.
+Two local Docker runs with the same workload and budget (20 concurrent
+clients, 200 submissions of 100 answers each, p95 budget **1,000 ms**; the
+script's `--budget-ms` default is 500, so the flag must be passed explicitly
+for comparability). Both target `http://127.0.0.1:8003` with PostgreSQL
+inside Docker:
+
+| Run | Date | p50 | p95 | p99 | mean | errors | wall | throughput |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2026-12-30 | 1,557 ms | 2,424 ms | 2,889 ms | 1,686 ms | 0/200 | 17.81 s | 11.23 rps |
+| 2 | 2026-12-31 | 1,366 ms | **1,571 ms** | 1,616 ms | 1,330 ms | 0/200 | 13.96 s | 14.33 rps |
+
+Machine for both: 20 CPUs, Python 3.12.10, Windows 11 (Docker Desktop).
+Run 2's report is `test-results/capacity/report.json` (it overwrote run 1's
+report; run 1's numbers are preserved in this table).
+
+**Status: the 1,000 ms p95 budget is still not met (gap: 571 ms).** The gate
+remains open. Profiling of the submission endpoint found **no per-answer query
+pattern**: `submit` loads all questions once (2–3 queries for the one-section
+capacity survey), validates the 100 answers in memory and `bulk_create`s them.
+The dominant cost is the `select_for_update()` on the survey row at the top of
+`submit` (`apis/public.py`): every concurrent submission to the same survey
+serializes on that lock, so latency is queueing delay over a ~70 ms in-lock
+service time. Removing or narrowing the lock would change idempotency and
+session semantics and is deliberately out of scope; no blind refactor was
+made. Closing the gap requires either that change or a staging measurement.
 
 Run only when explicitly selected; it is not part of CI or `--suite all`.
 It targets a running local API (default `http://127.0.0.1:8003`) and refuses a
@@ -81,7 +103,7 @@ non-localhost base URL unless `--allow-remote` is passed:
 $env:CAPACITY_USERNAME = '<editor account>'
 $env:CAPACITY_PASSWORD = '<password>'
 python scripts/capacity-check.py --base http://127.0.0.1:8003 `
-  --concurrency 20 --requests 200 --budget-ms 500
+  --concurrency 20 --requests 200 --budget-ms 1000
 ```
 
 The script logs in (or accepts `--token`), creates a representative
@@ -97,11 +119,30 @@ made.
 
 Budgets and status:
 
-- p95 public submission latency target: **< 500 ms** (local measurement only).
+- p95 public submission latency target: **< 1,000 ms** (local measurement
+  only; the script default of 500 ms is not the comparison budget).
 - Error budget: **0 errors** in the measured run.
-- Measured result on this machine: **not measured** unless a report exists in
-  `test-results/capacity/report.json`. Any recorded number describes that
-  single run and environment only; do not treat it as a capacity guarantee.
+- Measured result on this machine: see the table above. Any recorded number
+  describes that single run and environment only; do not treat it as a capacity
+  guarantee.
+
+### Worker recovery (X-15)
+
+The `jobs` container (same image as the API) runs `manage.py run_survey_jobs
+--interval 30`. Recovery check on 2026-12-31 against the local stack:
+
+```powershell
+docker compose --env-file deployment/.env.local restart jobs
+docker compose --env-file deployment/.env.local ps jobs       # status: Up
+docker compose --env-file deployment/.env.local logs jobs --tail 20
+```
+
+The container returned to `Up` after the restart and the log showed a completed
+job cycle ("Survey job cycle complete."), which now also runs the retention
+purge (`purge_expired`). The service has no healthcheck of its own
+(`docker-compose.yml` defines one for `api` and `web` only); recovery is
+verified by container status plus the cycle log line. Evidence transcript in
+`logs/worker-recovery-20261231.txt`.
 
 ## 2. Staging prerequisites (pending external)
 
@@ -126,6 +167,47 @@ and the recorded-commit release evidence remain open.
 - Application rollback (migrations are not reversed): `scripts/rollback-survey.ps1`
 - Local deployment validation record: `deployment/VALIDATION.md`
 - Operating instructions: `RUNBOOK.md`
+
+### Encrypted backups (X-14)
+
+`manage.py encrypt_backup` seals a dump file with a key derived from the
+`BACKUP_ENCRYPTION_KEY` environment secret (PBKDF2-HMAC-SHA256, 200,000
+iterations, random 16-byte salt and nonce per file):
+
+```powershell
+$env:BACKUP_ENCRYPTION_KEY = '<secret>'
+docker compose --env-file deployment/.env.local exec -T api `
+  python manage.py encrypt_backup --input /app/media/survey-backup.dump
+# decrypt (writes <input>.dec):
+docker compose --env-file deployment/.env.local exec -T api `
+  python manage.py encrypt_backup --input /app/media/survey-backup.dump.enc --decrypt
+```
+
+File format: `PSBK` magic + version + mode byte + salt + nonce + ciphertext +
+tag. **Honest limitation:** the `cryptography` package is not in
+`requirements.txt` and not installed in the current image, so the only
+available mode is a `hashlib.shake_256` keystream + HMAC-SHA256 fallback. That
+is obfuscation, not certified encryption — the command refuses to run without
+an explicit `--allow-weak` flag. Certified AES-256-GCM at rest is an external
+prerequisite: add `cryptography` to `requirements.txt` and rebuild the image;
+the command then uses AES-256-GCM automatically.
+
+### Restore drill (encrypted backup path)
+
+Repeat after every schema-changing release and in staging:
+
+1. `scripts/backup-survey.ps1` → `backups/survey-<stamp>.dump` (pg_dump inside
+   the postgres container).
+2. Encrypt the dump with `manage.py encrypt_backup` (see above).
+3. Destroy the test copy of the database (never the production volume):
+   drop and recreate a scratch database, or use the isolated check in
+   `scripts/verify-survey-backup.ps1`.
+4. Decrypt with `--decrypt` and confirm the decrypted bytes match the
+   original dump (the roundtrip is covered by `test_backup_encryption.py`).
+5. Restore with `scripts/restore-survey.ps1 -BackupFile <dump>
+   -ConfirmOverwrite` (stops api/web/jobs, pg_restore, restarts).
+6. Verify row counts (e.g. `SELECT count(*) FROM surveys;` before and after)
+   and that the API health endpoint returns 200.
 
 The dated record in `deployment/VALIDATION.md` still matches the referenced
 files (`docker-compose.yml`, `deployment/Caddyfile`, `RUNBOOK.md` and the

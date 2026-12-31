@@ -39,9 +39,19 @@ from .comments import comments, comment_detail, survey_activity, survey_review
 
 from . import evaluations
 from . import evaluation
+from .bounces import delivery_events, participant_delivery_events, reconcile_uncertain_events
+from .org_policy import org_policy
+from . import ai_insights
 
 urlpatterns = [
     path('ai-policy/', ai_policy),
+    path('evaluation/org-policy/', org_policy),
+    path('surveys/<int:pk>/ai/translate/', ai_insights.translate),
+    path('surveys/<int:pk>/ai/cluster/', ai_insights.cluster),
+    path('surveys/<int:pk>/ai/summarize/', ai_insights.summarize),
+    path('delivery/events/', delivery_events),
+    path('delivery/reconcile/', reconcile_uncertain_events),
+    path('surveys/<int:pk>/participants/delivery-events/', participant_delivery_events),
     path('surveys/<int:pk>/report-shares/', report_links),
     path('surveys/<int:pk>/report-shares/<int:link>/', report_links),
     path('shared-report/', shared_report),
@@ -112,6 +122,7 @@ urlpatterns = [
     path('auth/login/', login),
     path('auth/me/', me),
     path('auth/logout/', logout),
+    path('', include('app.surveys.apis.security_urls')),
     path('', include(router.urls)),
 ]
 

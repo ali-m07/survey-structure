@@ -26,6 +26,174 @@ type Member = {
   effective_permissions?: string[];
 };
 
+type MfaStatus = { confirmed: boolean; recovery_codes_remaining: number };
+
+function MfaCard() {
+  const { t } = useTranslation("app");
+  const [status, setStatus] = useState<MfaStatus | null>(null);
+  const [secret, setSecret] = useState("");
+  const [otpauth, setOtpauth] = useState("");
+  const [confirmCode, setConfirmCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [removeCode, setRemoveCode] = useState("");
+  const [error, setError] = useState("");
+
+  const loadStatus = async () => {
+    try {
+      setStatus(await apiClient.get<MfaStatus>(`${SURVEY_API}/auth/mfa/`));
+    } catch {
+      setError(t("mfa.error"));
+    }
+  };
+  useEffect(() => {
+    void loadStatus();
+  }, []);
+
+  const enroll = async () => {
+    try {
+      const data = await apiClient.post<{ secret: string; otpauth_url: string }>(
+        `${SURVEY_API}/auth/mfa/enroll/`,
+        {},
+      );
+      setSecret(data.secret);
+      setOtpauth(data.otpauth_url);
+      setError("");
+    } catch {
+      setError(t("mfa.error"));
+    }
+  };
+
+  const confirmMfa = async () => {
+    try {
+      const data = await apiClient.post<{ recovery_codes: string[] }>(
+        `${SURVEY_API}/auth/mfa/confirm/`,
+        { code: confirmCode },
+      );
+      setRecoveryCodes(data.recovery_codes);
+      setSecret("");
+      setOtpauth("");
+      setConfirmCode("");
+      await loadStatus();
+    } catch {
+      setError(t("mfa.error"));
+    }
+  };
+
+  const remove = async () => {
+    if (!removeCode) {
+      setError(t("mfa.codeRequired"));
+      return;
+    }
+    if (!confirm(t("mfa.removeConfirm"))) return;
+    try {
+      await apiClient.request(`${SURVEY_API}/auth/mfa/`, "DELETE", {
+        code: removeCode,
+      });
+      setRemoveCode("");
+      setError("");
+      await loadStatus();
+    } catch {
+      setError(t("mfa.error"));
+    }
+  };
+
+  return (
+    <section className="bg-white p-6 rounded space-y-3">
+      <h2 className="text-xl font-bold">{t("mfa.title")}</h2>
+      <p className="text-sm">{t("mfa.description")}</p>
+      {error && <p role="alert">{error}</p>}
+      {status && !recoveryCodes.length && (
+        <p role="status">
+          {status.confirmed
+            ? t("mfa.enabled")
+            : t("mfa.disabled")}
+          {status.confirmed &&
+            ` · ${t("mfa.remaining", { count: status.recovery_codes_remaining })}`}
+        </p>
+      )}
+      {!secret && !status?.confirmed && (
+        <div>
+          <button className="border p-2" onClick={() => void enroll()}>
+            {t("mfa.enroll")}
+          </button>
+          {status?.confirmed && (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void remove();
+              }}
+            >
+              <label className="block">
+                {t("mfa.confirmCode")}
+                <input
+                  name="mfa-remove-code"
+                  className="border p-2 block"
+                  value={removeCode}
+                  onChange={(e) => setRemoveCode(e.target.value)}
+                  required
+                />
+              </label>
+              <button className="border p-2 text-red-700">
+                {t("mfa.remove")}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+      {secret && (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void confirmMfa();
+          }}
+        >
+          <label className="block">
+            {t("mfa.secret")}
+            <code className="block break-all border p-2 bg-gray-100">
+              {secret}
+            </code>
+          </label>
+          <label className="block">
+            {t("mfa.otpauth")}
+            <code className="block break-all border p-2 bg-gray-100">
+              {otpauth}
+            </code>
+          </label>
+          <label className="block">
+            {t("mfa.confirmCode")}
+            <input
+              name="mfa-confirm-code"
+              className="border p-2 block"
+              value={confirmCode}
+              onChange={(e) => setConfirmCode(e.target.value)}
+              required
+            />
+          </label>
+          <button className="border p-2">{t("mfa.confirm")}</button>
+        </form>
+      )}
+      {recoveryCodes.length > 0 && (
+        <div className="space-y-1">
+          <h3 className="font-bold">{t("mfa.recoveryCodes")}</h3>
+          <p className="text-sm">{t("mfa.recoveryHint")}</p>
+          <ul>
+            {recoveryCodes.map((code) => (
+              <li key={code}>
+                <code>{code}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {status?.confirmed && (
+        <p className="text-sm">{t("mfa.loginHint")}</p>
+      )}
+    </section>
+  );
+}
+
 export default function Team() {
   const { t } = useTranslation("app");
   const { locale, direction } = useLocale();
@@ -90,6 +258,7 @@ export default function Team() {
         <Link href="/surveys">{t("nav.surveys")}</Link>
         <h1 className="text-3xl font-bold">{t("surveys.members")}</h1>
         {error && <p role="alert">{t("common.error")}</p>}
+        <MfaCard />
         <form
           className="bg-white p-6 rounded space-y-3"
           onSubmit={async (e) => {
