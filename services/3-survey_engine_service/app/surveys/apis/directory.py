@@ -11,9 +11,10 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from ..models import InvitationBatch, Participant, Survey
+from ..services.delivery_outbox import AlreadyDelivered, enqueue, process_due
 from ..services.delivery_schedule import delivery_window, validate_schedule
 from ..services.directory import capabilities, contacts
-from ..services.distribution_service import DistributionService, invitation_html, web_origin
+from ..services.distribution_service import invitation_html, web_origin
 from ..services.rich_content import sanitize_question_html
 from .access import allowed_surveys, audit, organization_member, require_permission
 from .bulk import selected_campaign
@@ -21,7 +22,9 @@ from .bulk import selected_campaign
 
 def eligible(survey, campaign):
     return survey.participants.filter(campaign=campaign, token__isnull=False,
-                                      declined_at=None, completed_at=None, sent_at=None, delivery_status="pending")
+                                      declined_at=None, completed_at=None, sent_at=None,
+                                      delivery_status="pending"
+                                      ).exclude(delivery_status__in=("bounced", "complained"))
 
 
 def accepting(survey):
@@ -120,32 +123,68 @@ def claim_invitation(participant, batch, now):
             delivery_status="sending") == 1
 
 
+def enqueue_invitation(participant, batch):
+    """Enqueue the outbox row for one claimed invitation (idempotent).
+
+    The row is created in the same transaction as the queued → sending claim,
+    so a crash between claim and send leaves a recoverable outbox row instead
+    of a lost or duplicated invitation. A terminal (delivered/dead) row means
+    this invitation already reached its final state: the participant is
+    reconciled, never resent.
+    """
+    channel = "graph" if batch.provider == "entra" else "email"
+    try:
+        enqueue(channel, f"invite:{participant.pk}:invitation",
+                {"participant_id": participant.pk, "body": batch.html,
+                 "provider": batch.provider, "step": "invitation"},
+                participant.survey.tenant_id)
+    except AlreadyDelivered as done:
+        status = "sent" if done.event.status == "delivered" else "failed"
+        Participant.objects.filter(pk=participant.pk, delivery_status="sending").update(
+            delivery_status=status,
+            delivery_error="" if status == "sent" else "Delivery already exhausted its attempts.",
+        )
+
+
 def deliver_pending():
+    """Move queued invitations into the transactional outbox (B-6).
+
+    Each participant is claimed (queued → sending) and its outbox row is
+    enqueued in the same transaction; the outbox worker performs the actual
+    transport send and owns the participant delivery status update. Due rows
+    are drained at the end so direct callers still observe a delivery.
+    Returns the number of rows enqueued.
+    """
     pending = Participant.objects.filter(delivery_status="queued").select_related(
         "survey", "invitation_batch__owner").order_by("pk")
-    processed = 0
+    enqueued = processed = 0
     now = timezone.now()
     for participant in pending.iterator(chunk_size=100):
         batch = participant.invitation_batch
         survey = participant.survey
-        if not claim_invitation(participant, batch, now):
-            continue
+        with transaction.atomic():
+            if not claim_invitation(participant, batch, now):
+                continue
+            participant.refresh_from_db()
+            permitted = False
+            if batch and batch.survey_id == survey.pk == participant.survey_id and batch.owner.is_active:
+                scope = SimpleNamespace(user=batch.owner, headers={"X-Tenant-ID": survey.tenant_id})
+                try:
+                    permitted = allowed_surveys(scope, True).filter(pk=survey.pk).exists()
+                    if permitted:
+                        require_permission(scope, 'view_invitations', survey)
+                except PermissionDenied:
+                    permitted = False
+            if (not permitted or participant.completed_at or participant.declined_at
+                    or not accepting(participant.survey)
+                    or not capabilities(survey.tenant_id)[batch.provider]["mail"]):
+                participant.delivery_status = "skipped"
+                Participant.objects.filter(pk=participant.pk, delivery_status="sending").update(delivery_status="skipped")
+            else:
+                enqueue_invitation(participant, batch)
+                enqueued += 1
         processed += 1
-        participant.refresh_from_db()
-        permitted = False
-        if batch and batch.survey_id == survey.pk == participant.survey_id and batch.owner.is_active:
-            scope = SimpleNamespace(user=batch.owner, headers={"X-Tenant-ID": survey.tenant_id})
-            try:
-                permitted = allowed_surveys(scope, True).filter(pk=survey.pk).exists()
-                if permitted:
-                    require_permission(scope, 'view_invitations', survey)
-            except PermissionDenied:
-                permitted = False
-        if (not permitted or participant.completed_at or participant.declined_at or not accepting(participant.survey)
-                or not capabilities(survey.tenant_id)[batch.provider]["mail"]):
-            participant.delivery_status = "skipped"
-            Participant.objects.filter(pk=participant.pk, delivery_status="sending").update(delivery_status="skipped")
-        else:
-            DistributionService().invite(participant, batch.html, batch.provider)
         if processed >= 100:
             break
+    process_due(limit=100)
+    return enqueued

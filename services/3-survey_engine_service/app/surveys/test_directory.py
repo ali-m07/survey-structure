@@ -88,10 +88,12 @@ class DirectoryTests(AuthoringFixture, TestCase):
         self.assertEqual(person.delivery_status, "queued")
         with patch("app.surveys.apis.directory.timezone.now",
                    return_value=datetime(2029, 1, 2, 11, tzinfo=tz.utc)), patch(
-                       "app.surveys.apis.directory.DistributionService.invite") as dispatch:
+                       "app.surveys.services.distribution_service.graph_send") as dispatch:
             deliver_pending()
             deliver_pending()
             dispatch.assert_called_once()
+        person.refresh_from_db()
+        self.assertEqual(person.delivery_status, "sent")
 
     @patch("app.surveys.services.distribution_service.graph_send")
     def test_worker_rechecks_revoked_queue_permission(self, send):

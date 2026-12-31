@@ -130,6 +130,9 @@ if not DEBUG and SECRET_KEY == "django-insecure-survey-service-change-in-product
     raise RuntimeError("Set SECRET_KEY in production.")
 
 EMAIL_TIMEOUT = 10
+# HMAC secret for provider delivery-event ingestion (X-2). Empty disables the
+# endpoint (it answers 503 instead of faking success).
+DELIVERY_WEBHOOK_SECRET = config("DELIVERY_WEBHOOK_SECRET", default="")
 DIRECTORY_ORG = config("DIRECTORY_ORG", default="")
 AD_HOST = config("AD_HOST", default="")
 AD_BASE_DN = config("AD_BASE_DN", default="")
@@ -147,3 +150,7 @@ SURVEY_AI_URL = config('AI_BASE_URL', default='')
 SURVEY_AI_MODEL = config('AI_MODEL', default='')
 SURVEY_AI_API_KEY = config('AI_API_KEY', default='')
 SURVEY_AI_TIMEOUT = max(1, min(90, config('AI_TIMEOUT', default=90, cast=int)))
+
+# When true, an organization admin without a confirmed TOTP factor is refused
+# on member-admin endpoints (see apis/extras.py admin()).
+MFA_REQUIRED_FOR_ADMINS = config('MFA_REQUIRED_FOR_ADMINS', default=not DEBUG, cast=bool)

@@ -15,6 +15,7 @@ def invitation_html(survey, body, link):
     clean = sanitize_question_html(body)
     return f'<div dir="auto">{clean}<p><a href="{escape(link)}">{escape(survey.title)}</a></p></div>'
 
+
 def web_origin():
     raw = settings.SURVEY_WEB_URL
     try:
@@ -44,23 +45,40 @@ class DistributionService:
         if not participant.token:
             raise ValidationError('Generate links before distribution.')
         return f"{web_origin()}/survey/{participant.survey_id}?{urlencode({'token':participant.token})}"
+
+    def send(self, participant, body=None, provider="ad"):
+        """Perform one transport send and return ``(delivery_status, link)``.
+
+        Transport only: this never writes participant state, so the outbox
+        worker (services/delivery_outbox.py) can own the delivery status
+        update. Raises on failure so callers can classify the outcome.
+        """
+        link = self.generate_survey_link(participant)
+        survey = participant.survey
+        html = invitation_html(survey, body, link) if body else None
+        if provider == "entra":
+            graph_send(participant.email, survey.title, html)
+            return "sent", link
+        plain = strip_tags(body) if body else survey.description
+        sent = send_mail(survey.title, f"{plain}\n\n{link}", settings.DEFAULT_FROM_EMAIL,
+                         [participant.email], fail_silently=False, html_message=html)
+        if sent != 1:
+            raise RuntimeError("Email backend did not accept the message.")
+        return ('sent' if 'smtp' in settings.EMAIL_BACKEND else 'test_transport'), link
+
     def invite(self, participant, body=None, provider="ad"):
+        """Synchronous send that also updates participant delivery state.
+
+        Kept for the paths where a synchronous response is part of the API
+        contract (``send_invitation`` returns the link in the response) and
+        for the explicit ``send_reminders`` command; queued invitations and
+        the jobs-loop reminders go through the transactional outbox instead.
+        """
         claim = participant.delivery_status
         link = None
         try:
-            link = self.generate_survey_link(participant)
-            survey = participant.survey
-            html = invitation_html(survey, body, link) if body else None
-            if provider == "entra":
-                graph_send(participant.email, survey.title, html)
-                participant.delivery_status = "sent"
-            else:
-                plain = strip_tags(body) if body else survey.description
-                sent = send_mail(survey.title, f"{plain}\n\n{link}", settings.DEFAULT_FROM_EMAIL,
-                                 [participant.email], fail_silently=False, html_message=html)
-                if sent != 1:
-                    raise RuntimeError("Email backend did not accept the message.")
-                participant.delivery_status = 'sent' if 'smtp' in settings.EMAIL_BACKEND else 'test_transport'
+            status, link = self.send(participant, body, provider)
+            participant.delivery_status = status
             participant.delivery_error = ''
             participant.sent_at = timezone.now()
         except Exception as exc:

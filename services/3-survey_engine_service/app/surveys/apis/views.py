@@ -38,6 +38,20 @@ def login(request):
     user = authenticate(username=request.data.get('username'), password=request.data.get('password'))
     if not user:
         return Response({'detail':'Invalid credentials.'}, status=401)
+    # Second factor: users with a confirmed AdminMFA must also supply a valid
+    # TOTP code (mfa_code) or an unused recovery code (mfa_recovery). No token
+    # is issued until the factor passes; a missing or wrong code both return
+    # 401 mfa_required so the response does not reveal which part failed.
+    from app.surveys.models import AdminMFA
+    from app.surveys.services import mfa as mfa_service
+    mfa = AdminMFA.objects.filter(user=user).first()
+    if mfa and mfa.confirmed_at:
+        accepted = mfa_service.verify_totp(mfa.secret, request.data.get('mfa_code'), last_used_at=mfa.last_used_at)
+        if accepted is not None:
+            mfa.last_used_at = mfa_service.step_start(accepted)
+            mfa.save(update_fields=['last_used_at'])
+        elif not mfa_service.use_recovery_code(mfa, request.data.get('mfa_recovery')):
+            return Response({'detail':'mfa_required'}, status=401)
     token, _ = Token.objects.get_or_create(user=user)
     return Response({'token':token.key, 'user':{'id':user.id,'username':user.username}, 'tenants':list(user.survey_memberships.values('tenant_id','role'))})
 
@@ -1111,12 +1125,16 @@ class ParticipantViewSet(ScopedViewSet):
         require_permission(request, 'view_invitations', participant.survey)
         if participant.survey.status != 'active': raise ValidationError('Publish the survey before inviting respondents.')
         web_origin()
+        if participant.delivery_status in ('bounced', 'complained'):
+            raise ValidationError('This address bounced or filed a complaint; it is excluded from delivery.')
         claimed = Participant.objects.filter(
             pk=participant.pk, token__isnull=False, declined_at=None, completed_at=None, sent_at=None, delivery_status__in=["pending", "failed"]
         ).update(delivery_status="sending")
         if not claimed:
             raise ValidationError("This invitation is already queued, sent or unavailable.")
         participant.delivery_status = "sending"
+        # Synchronous by contract: the response returns the personal link, so
+        # this path sends inline; queued invitations go through the outbox.
         link = DistributionService().invite(participant)
         return Response({'survey_link':link,'status':participant.delivery_status,'error':participant.delivery_error},status=200 if participant.delivery_status in ('sent','test_transport') else 502)
 

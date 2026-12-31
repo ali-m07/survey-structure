@@ -30,6 +30,9 @@
 .pending {color:#5d5061;background:#f0edf0}
 .started {color:#89520d;background:#fff3dd}
 .completed {color:#0a654e;background:#def6eb}
+.bounced {color:#963741;background:#fdecef;font-weight:600}
+.complained {color:#8a5a00;background:#fff3dd;font-weight:600}
+.feedback {padding:10px 14px;border-radius:12px;background:#fdecef;color:#963741}
 @container(max-width:850px) {
   .person {grid-template-columns:minmax(0,1fr) auto}
   .controls {justify-content:flex-end}

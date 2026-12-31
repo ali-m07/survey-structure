@@ -22,6 +22,7 @@ type Person = {
 };
 type Campaign = { id: number; name: string };
 type Tracking = { campaigns: Campaign[]; unlinked: number; states: Record<Status, number>; completion_rate: number | null; denominator: number; excluded: number; total: number; count: number; results: Person[] };
+type DeliveryEvents = { count: number; counts: Record<"sent" | "bounced" | "complained" | "dropped", number>; results: { id: number; kind: string }[] };
 type Summary = { created: number; existing: number; duplicates: number; invalid: number; invalid_rows: number[] };
 type Preview = Omit<Summary, "created"> & {
   new: number;
@@ -53,6 +54,7 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
   const [delivery, setDelivery] = useState<{id:number; message:string}>();
   const [copied, setCopied] = useState<number>();
   const [manual, setManual] = useState<number>();
+  const [feedback, setFeedback] = useState<DeliveryEvents>();
   const fileInput = useRef<HTMLInputElement>(null);
   const pages = Math.ceil((tracking?.count || 0) / 50);
   const format = new Intl.NumberFormat(locale).format;
@@ -84,6 +86,15 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     }, search ? 300 : 0);
     return () => { current = false; window.clearTimeout(timer); };
   }, [endpoint, status, search, page, revision, sourceRevision, campaign]);
+
+  useEffect(() => {
+    let current = true;
+    // Delivery feedback (bounces, complaints) for this survey's recipients.
+    apiClient.get<DeliveryEvents>(SURVEY_API + "/surveys/" + surveyId + "/participants/delivery-events/")
+      .then(data => { if (current) setFeedback(data); })
+      .catch(() => { /* the endpoint needs view_invitations; hide the note without it */ });
+    return () => { current = false; };
+  }, [surveyId, revision, sourceRevision]);
 
   function chooseCampaign(id: string) {
     setCampaign(id);
@@ -266,6 +277,10 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
         <strong>{tracking ? format(key === "all" ? tracking.total : tracking.states[key]) : "—"}</strong>
       </button>)}
     </div>
+    {feedback && (feedback.counts.bounced > 0 || feedback.counts.complained > 0) &&
+      <p role="status" className={css.feedback}>{t("deliveryFeedback", {
+        bounced: format(feedback.counts.bounced), complained: format(feedback.counts.complained),
+      })}</p>}
     <div className={css.row}>
       <input type="search" dir="auto" aria-label={t("inviteSearch")} placeholder={t("inviteSearch")} value={search}
         onChange={event => { setSearch(event.target.value); setPage(1); }} />
@@ -278,12 +293,13 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
         {tracking.results.map(person => {
           const key = person.state;
           const link = window.location.origin + "/survey/" + surveyId + "?token=" + encodeURIComponent(person.token || "");
+          const bouncing = ["bounced", "complained"].includes(person.delivery_status);
           return <li key={person.id}>
             <div className={css.person}>
               <bdi dir="ltr">{person.email}</bdi>
               <span className={key === "completed" ? css.completed : ["opened", "in_progress"].includes(key) ? css.started : css.pending}>{t("invite_" + key)}</span>
               <div className={css.times}>
-                <span>{t("deliveryLabel")} · {t("deliveryStatus." + person.delivery_status, {defaultValue:person.delivery_status})}</span>
+                <span className={person.delivery_status === "bounced" ? css.bounced : person.delivery_status === "complained" ? css.complained : undefined}>{t("deliveryLabel")} · {t("deliveryStatus." + person.delivery_status, {defaultValue:person.delivery_status})}</span>
                 {person.received_at && <time dateTime={person.received_at}>{t("inviteReceived")} {date.format(new Date(person.received_at))}</time>}
                 {person.started_at && <time dateTime={person.started_at}>{t("inviteOpenedAt")} {date.format(new Date(person.started_at))}</time>}
                 {person.first_saved_at && <time dateTime={person.first_saved_at}>{t("inviteSaved")} {date.format(new Date(person.first_saved_at))}</time>}
@@ -291,10 +307,11 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
                 {person.completed_at && <time dateTime={person.completed_at}>{t("inviteCompletedAt")} {date.format(new Date(person.completed_at))}</time>}
               </div>
               <div className={css.controls}>
-              {active && person.token && !["expired", "revoked", "declined"].includes(key) && !person.completed_at && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
+              {active && person.token && !["expired", "revoked", "declined"].includes(key) && !person.completed_at
+                && ["pending","failed"].includes(person.delivery_status) && <button type="button" disabled={!!sending} onClick={() => void send(person)}>
                 {t(sending === person.id ? "loading" : "inviteSend")}
               </button>}
-              {person.token && !["expired","revoked","declined"].includes(key) && <button type="button" onClick={() => void copy(person.id, link)}>
+              {person.token && !["expired","revoked","declined"].includes(key) && !bouncing && <button type="button" onClick={() => void copy(person.id, link)}>
                 {t(copied === person.id ? "urlCopied" : "inviteCopy")}
               </button>}
               </div>
