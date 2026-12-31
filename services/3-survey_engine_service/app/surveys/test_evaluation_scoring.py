@@ -152,6 +152,19 @@ class PureScoringTests(SimpleTestCase):
             {"id": 20, "kind": "manager", "weight": 100, "min_raters": 1, "required": True},
         ]
 
+    def test_anonymous_manager_group_cannot_disclose_one_rater(self):
+        data = self.base_cycle(self.groups_180())
+        data['identity_mode'] = 'anonymous'
+        result = score_cycle(data, [
+            {'subject_id': 1, 'group_id': 20, 'rater_key': 'anonymous', 'answers': _answers(3)},
+        ])
+        cell = result['subjects']['1']['competencies'][0]
+        group = next(group for group in cell['groups'] if group['kind'] == 'manager')
+        self.assertIsNone(group['raters'])
+        self.assertIsNone(group['normalized'])
+        self.assertTrue(group['suppressed'])
+        self.assertTrue(result['subjects']['1']['composite']['suppressed'])
+
     def groups_360(self):
         return [
             {"id": 10, "kind": "self", "weight": 0, "min_raters": 1, "required": False},

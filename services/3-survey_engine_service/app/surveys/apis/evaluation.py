@@ -621,11 +621,20 @@ def _cycle_data(cycle):
 
 def _cycle_responses(cycle):
     rows = []
-    for response in EvaluationResponse.objects.filter(
-        subject__cycle=cycle, assignment__cycle=cycle, assignment__status='submitted',
-    ).select_related('assignment', 'subject'):
+    responses = EvaluationResponse.objects.filter(subject__cycle=cycle, group__cycle=cycle)
+    if cycle.identity_mode == 'anonymous':
+        responses = responses.filter(assignment=None, anonymous_round=cycle.revision)
+    else:
+        responses = responses.filter(
+            assignment__cycle=cycle, assignment__status='submitted',
+            assignment__round_number=cycle.revision,
+        )
+    for response in responses.select_related('assignment'):
         assignment = response.assignment
-        rater_key = assignment.rater_email or (f'user:{assignment.rater_user_id}' if assignment.rater_user_id else f'token:{assignment.pk}')
+        if assignment is None:
+            rater_key = f'anonymous:{response.pk}'
+        else:
+            rater_key = assignment.rater_email or (f'user:{assignment.rater_user_id}' if assignment.rater_user_id else f'token:{assignment.pk}')
         rows.append({
             'subject_id': response.subject_id,
             'group_id': response.group_id,
@@ -666,6 +675,30 @@ def cycle_results(request, pk):
     run = cycle.score_runs.order_by('-version').first()
     if run is None:
         return Response({'detail': 'No score run yet.'}, status=404)
+    if request.query_params.get('scope') == 'organization':
+        people = list(cycle.subjects.values('id', 'user_id', 'email'))
+        covered = {
+            str(subject_id) for subject_id in cycle.subjects.filter(
+                responses__anonymous_round=cycle.revision,
+            ).values_list('pk', flat=True)
+        } if cycle.identity_mode == 'anonymous' else {
+            str(subject_id) for subject_id in cycle.subjects.filter(
+                responses__assignment__round_number=cycle.revision,
+                responses__assignment__status='submitted',
+            ).values_list('pk', flat=True)
+        }
+        scores = [
+            (str(row['user_id']) if row['user_id'] else row['email'].strip().casefold(),
+             run.results.get('subjects', {}).get(str(row['id']), {}).get('composite', {}).get('normalized'))
+            for row in people if str(row['id']) in covered
+        ]
+        values = {key: Decimal(value) for key, value in scores if key and value is not None}
+        if len(values) < max(5, cycle.org_report_min):
+            return Response({'suppressed': True})
+        return Response({
+            'suppressed': False, 'participants': len(values),
+            'normalized_mean': str(round(sum(values.values()) / len(values), 2)),
+        }, headers={'Cache-Control': 'private, no-store'})
     return Response({'cycle': cycle.pk, 'version': run.version, 'status': run.status,
                      'computed_at': run.computed_at.isoformat(), 'results': run.results})
 
@@ -805,11 +838,20 @@ def task_submit(request, token):
     ip = None
     if cycle.identity_mode != 'anonymous':
         ip = request.META.get('REMOTE_ADDR') or None
-    EvaluationResponse.objects.create(
-        assignment=assignment, subject=assignment.subject, group=assignment.group,
-        answers=cleaned, ip_address=ip,
-    )
-    transition(assignment, 'submitted')
+    if cycle.identity_mode == 'anonymous':
+        EvaluationResponse.objects.create(
+            subject=assignment.subject, group=assignment.group, answers=cleaned,
+            submitted_at=None, anonymous_round=cycle.revision,
+        )
+        assignment.status = 'submitted'
+        assignment.opened_at = assignment.started_at = assignment.submitted_at = None
+        assignment.save(update_fields=['status', 'opened_at', 'started_at', 'submitted_at'])
+    else:
+        EvaluationResponse.objects.create(
+            assignment=assignment, subject=assignment.subject, group=assignment.group,
+            answers=cleaned, ip_address=ip,
+        )
+        transition(assignment, 'submitted')
     return Response({'status': 'submitted'}, status=201)
 
 

@@ -241,7 +241,10 @@ def _pure_group_suppressed(kind, count, group, cycle_data):
     minimum = max(int(group.get('min_raters') or 1), 1)
     if count < minimum:
         return 'insufficient_raters'
-    if kind in CONFIDENTIAL_KINDS and count < int(cycle_data.get('min_group_size', 3)):
+    protected = kind in CONFIDENTIAL_KINDS or (
+        kind != 'self' and cycle_data.get('identity_mode') == 'anonymous'
+    )
+    if protected and count < max(3, int(cycle_data.get('min_group_size', 3))):
         return 'insufficient_raters'
     return None
 
@@ -302,7 +305,8 @@ def score_cycle(cycle_data, responses):
                 else:
                     raw = sum((s['raw'] for s in scores), Decimal(0)) / count
                     normalized = sum((s['normalized'] for s in scores), Decimal(0)) / count
-                row = {'group_id': group.get('id'), 'kind': kind, 'raters': count,
+                row = {'group_id': group.get('id'), 'kind': kind,
+                       'raters': None if suppressed and cycle_data.get('identity_mode') == 'anonymous' else count,
                        'score': _q4(raw), 'normalized': _q2(normalized),
                        'suppressed': suppressed, 'reason': reason if suppressed else None}
                 group_rows.append(row)

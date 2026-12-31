@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 # Django 4.2+ has built-in JSONField
 try:
     JSONField = models.JSONField
@@ -678,18 +679,15 @@ class CycleAssignment(models.Model):
 
 
 class EvaluationResponse(models.Model):
-    """Submitted answers for one assignment.
+    """Answers; anonymous rows retain only the subject and group needed for scoring."""
 
-    ``ip_address`` is only stored for identified/confidential cycles; anonymous
-    cycles store ``None``. Anonymous assignments have no rater identity on the
-    assignment row either, so no link exists between a rater and the answers.
-    """
-
-    assignment = models.OneToOneField(CycleAssignment, on_delete=models.CASCADE, related_name='response')
+    assignment = models.OneToOneField(CycleAssignment, null=True, blank=True,
+                                      on_delete=models.CASCADE, related_name='response')
+    anonymous_round = models.PositiveIntegerField(null=True, blank=True)
     subject = models.ForeignKey(CycleSubject, on_delete=models.CASCADE, related_name='responses')
     group = models.ForeignKey(CycleGroup, on_delete=models.PROTECT, related_name='responses')
     answers = models.JSONField(default=dict)
-    submitted_at = models.DateTimeField(auto_now_add=True)
+    submitted_at = models.DateTimeField(default=timezone.now, null=True, blank=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
 
     class Meta:

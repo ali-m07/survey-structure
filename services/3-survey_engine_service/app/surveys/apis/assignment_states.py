@@ -16,6 +16,10 @@ PENDING = ('invited', 'seen', 'in_progress')
 def transition(item, status, actor=None):
     """The caller holds the lock. Opening a link is not proof of identity."""
     previous = item.status
+    if item.cycle.identity_mode == 'anonymous':
+        item.status = status
+        item.save(update_fields=['status'])
+        return
     fields = ['status', 'updated_at']
     if status in ('seen', 'in_progress') and not item.opened_at:
         item.opened_at = timezone.now()
@@ -55,6 +59,8 @@ def blocked(item):
     if item.status in ('revoked', 'expired'):
         return Response({'detail': 'This task is no longer available.'}, status=410)
     cycle = item.cycle
+    if item.round_number != cycle.revision:
+        return Response({'detail': 'This task is no longer available.'}, status=410)
     now = timezone.now()
     if cycle.status != 'open' or (cycle.starts_at and cycle.starts_at > now):
         return Response({'detail': 'This cycle is not open.'}, status=410)
