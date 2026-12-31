@@ -31,9 +31,20 @@ class AnalyticsComparisonTests(AuthoringFixture, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['waves'], [2, 1])
         self.assertEqual({item['unit'] for item in response.data['heatmap']}, {'Large'})
-        self.assertEqual(response.data['comparison'], [{
-            'question_id': question.pk, 'question': 'Experience', 'previous': 2, 'current': 4, 'delta': 2,
-        }])
+        cell = response.data['heatmap'][0]
+        self.assertEqual(cell['count'], 5)
+        self.assertEqual(cell['average'], 4.0)
+        self.assertEqual(cell['median'], 4)
+        self.assertEqual(cell['dispersion'], 0.0)
+        # Wave comparison maps only the equivalent question; the reworded one is skipped.
+        self.assertEqual(len(response.data['comparison']), 1)
+        row = response.data['comparison'][0]
+        self.assertEqual((row['question_id'], row['question']), (question.pk, 'Experience'))
+        self.assertEqual((row['previous'], row['current'], row['delta']), (2, 4, 2))
+        self.assertEqual(row['previous_stats'],
+                         {'count': 7, 'average': 2, 'median': 2, 'dispersion': 0.0})
+        self.assertEqual(row['current_stats'],
+                         {'count': 7, 'average': 4, 'median': 4, 'dispersion': 0.0})
         self.survey.settings = {'anonymous': True}
         self.survey.save(update_fields=['settings'])
         self.assertEqual(self.client.get(self.url + 'analytics/comparison/').data['heatmap'], [])

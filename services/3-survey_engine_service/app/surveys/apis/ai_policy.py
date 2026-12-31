@@ -5,7 +5,7 @@ from rest_framework.exceptions import PermissionDenied, Throttled, ValidationErr
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from ..models import AuditEvent, OrganizationAIPolicy
+from ..models import AIUsageEvent, AuditEvent, OrganizationAIPolicy
 from .access import organization_member
 
 
@@ -37,6 +37,13 @@ def ai_policy(request):
 
 @transaction.atomic
 def reserve_call(*, survey, user, operation, provider, model, output_tokens):
+    """Gate one AI provider call on the organization policy (X-7).
+
+    Disabled or over-cap calls raise before anything is logged, matching the
+    existing pattern. Accepted calls increment ``calls_used`` and append one
+    ``AIUsageEvent`` row; the caller may update ``prompt_chars``,
+    ``completion_chars``, ``accepted`` and ``detail`` once the call finished.
+    """
     policy = OrganizationAIPolicy.objects.select_for_update().filter(tenant_id=survey.tenant_id).first()
     if policy is None or not policy.enabled:
         raise PermissionDenied('AI drafting is disabled for this organization.')
@@ -51,4 +58,10 @@ def reserve_call(*, survey, user, operation, provider, model, output_tokens):
         tenant_id=survey.tenant_id, user=user, action='ai.provider.call', object_id=str(survey.pk),
         detail={'operation': operation, 'provider': provider, 'model': model,
                 'prompt_version': 1, 'output_token_limit': output_tokens},
+    )
+    feature = operation if operation in dict(AIUsageEvent.FEATURE_CHOICES) else 'generate'
+    return AIUsageEvent.objects.create(
+        tenant_id=survey.tenant_id, user=user, feature=feature,
+        provider=provider, model=model, accepted=True,
+        detail={'survey_id': survey.pk, 'operation': operation, 'output_token_limit': output_tokens},
     )

@@ -1,7 +1,7 @@
 """Aggregate numeric answers by directory unit and published survey wave."""
 from collections import defaultdict
 from math import isfinite
-from statistics import mean
+from statistics import mean, median, stdev
 
 from app.surveys.models import Answer, DirectoryPerson
 
@@ -37,6 +37,20 @@ def _definition(question):
                  ('question_type', 'question_text', 'question_html', 'translations', 'validation_rules'))
 
 
+def _dispersion(values):
+    """Sample standard deviation, or None when fewer than two distinct people."""
+    return round(stdev(values), 2) if len(values) >= 2 else None
+
+
+def _stats(values):
+    return {
+        'count': len(values),
+        'average': round(mean(values), 2),
+        'median': round(median(values), 2),
+        'dispersion': _dispersion(values),
+    }
+
+
 def analytics_comparison(survey):
     revisions = list(survey.revisions.filter(published=True).order_by('-number')[:2])
     if not revisions or survey.settings.get('anonymous') is True:
@@ -63,12 +77,14 @@ def analytics_comparison(survey):
         if wave == latest and email in units:
             unit_answers[question, units[email]].setdefault(email, value)
 
+    # Cells below the suppression threshold (MIN_RESPONDENTS distinct people)
+    # are hidden entirely; every published cell carries its explicit denominator.
     heatmap = []
     for (qid, unit), people in sorted(unit_answers.items()):
         if len(people) >= MIN_RESPONDENTS:
             heatmap.append({'unit': unit, 'question_id': qid,
                             'question': questions_by_wave[latest][qid]['question_text'],
-                            'average': round(mean(people.values()), 2)})
+                            **_stats(people.values())})
 
     comparison = []
     if len(revisions) == 2:
@@ -77,10 +93,13 @@ def analytics_comparison(survey):
             old = questions_by_wave[previous].get(qid)
             before = wave_answers[previous, qid]
             after = wave_answers[latest, qid]
+            # Only equivalent questions are compared: same id and an unchanged
+            # definition across both published revisions.
             if not old or _definition(old) != _definition(question) or min(len(before), len(after)) < MIN_RESPONDENTS:
                 continue
-            old_mean, new_mean = mean(before.values()), mean(after.values())
+            old_stats, new_stats = _stats(before.values()), _stats(after.values())
             comparison.append({'question_id': qid, 'question': question['question_text'],
-                               'previous': round(old_mean, 2), 'current': round(new_mean, 2),
-                               'delta': round(new_mean - old_mean, 2)})
+                               'previous': old_stats['average'], 'current': new_stats['average'],
+                               'delta': round(new_stats['average'] - old_stats['average'], 2),
+                               'previous_stats': old_stats, 'current_stats': new_stats})
     return {'waves': [item.number for item in revisions], 'heatmap': heatmap, 'comparison': comparison}

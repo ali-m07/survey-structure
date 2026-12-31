@@ -6,6 +6,7 @@ import { useLocale } from "../i18n/LocaleProvider";
 import Link from "next/link";
 import { useSurveys } from "../hooks/useSurvey";
 import MetricDashboard from "../components/MetricDashboard";
+import AIInsights from "../components/AIInsights";
 
 export default function Analytics() {
   const { t } = useTranslation("app");
@@ -67,6 +68,7 @@ export default function Analytics() {
         {selected && selectedSurvey && (
           <>
             <MetricDashboard surveyId={selectedSurvey.id} />
+            <AIInsights surveyId={selectedSurvey.id} />
             <p>
               <Link href={`/surveys/${selectedSurvey.id}`}>
                 {t("metrics.drillDown")}

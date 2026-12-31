@@ -31,7 +31,8 @@ from rest_framework.response import Response
 from app.surveys.models import (
     AuditEvent, Behavior, Competency, CompetencyFramework, CycleAssignment,
     CycleGroup, CycleSubject, DevelopmentAction, EvaluationCycle,
-    EvaluationResponse, Membership, ReportRelease, ScoreRun,
+    EvaluationResponse, Membership, OrganizationPrivacyPolicy, ReportRelease,
+    ScoreRun,
 )
 from app.surveys.services.evaluation_scoring import score_cycle
 from .assignment_states import blocked as _task_blocked, expire_pending, locked_task, transition
@@ -278,6 +279,38 @@ def _cycle_payload(cycle):
     }
 
 
+def _privacy_floor(tenant_id):
+    """Return the organization privacy policy or defaults when none exists."""
+    policy = OrganizationPrivacyPolicy.objects.filter(tenant_id=tenant_id).first()
+    if policy is None:
+        policy = OrganizationPrivacyPolicy(tenant_id=tenant_id)
+    return policy
+
+
+def _check_privacy_floor(org, cleaned):
+    """Reject a cycle payload weaker than the organization privacy floor (C-7).
+
+    Applies on create and on any later edit; existing cycles keep their own
+    stored values when the policy changes later.
+    """
+    policy = _privacy_floor(org)
+    failures = []
+    if cleaned['min_group_size'] < policy.min_group_size:
+        failures.append(('min_group_size',
+                         f'Must be at least the organization policy floor of {policy.min_group_size}.'))
+    if cleaned['org_report_min'] < policy.org_report_min:
+        failures.append(('org_report_min',
+                         f'Must be at least the organization policy floor of {policy.org_report_min}.'))
+    if cleaned['coverage_threshold'] < policy.coverage_threshold:
+        failures.append(('coverage_threshold',
+                         f'Must be at least the organization policy floor of {policy.coverage_threshold}.'))
+    if cleaned['self_included_in_others'] and not policy.self_included_in_others:
+        failures.append(('self_included_in_others',
+                         'The organization privacy policy does not allow including self ratings in others.'))
+    if failures:
+        raise ValidationError(dict(failures))
+
+
 def _validate_cycle(request, data):
     if not isinstance(data, dict):
         raise ValidationError('Expected an object.')
@@ -363,6 +396,7 @@ def cycles(request):
     _member(request, True)
     _require(request, 'edit_surveys')
     cleaned = _validate_cycle(request, request.data)
+    _check_privacy_floor(org, cleaned)
     if EvaluationCycle.objects.filter(tenant_id=org, name=cleaned['name']).exists():
         raise ValidationError({'name': 'A cycle with this name already exists.'})
     cycle = EvaluationCycle.objects.create(
@@ -508,6 +542,14 @@ def cycle_launch(request, pk):
     _require(request, 'publish_surveys')
     if cycle.status not in ('draft', 'approval', 'scheduled'):
         raise ValidationError('This cycle cannot be launched.')
+    # C-7: the organization privacy policy is shown before start; a cycle below
+    # the current floor (for example after the floor was raised) cannot launch.
+    _check_privacy_floor(cycle.tenant_id, {
+        'min_group_size': cycle.min_group_size,
+        'org_report_min': cycle.org_report_min,
+        'coverage_threshold': cycle.coverage_threshold,
+        'self_included_in_others': cycle.self_included_in_others,
+    })
     if not isinstance(request.data, dict):
         raise ValidationError('Invalid schedule.')
     for field in ('starts_at', 'ends_at'):
