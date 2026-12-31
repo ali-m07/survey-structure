@@ -33,6 +33,7 @@ from .directory import invitations
 from .org_directory import organization_directory
 from .translations import translations
 from .report_share import report_links, shared_report
+from .ai_policy import ai_policy
 from .space_members import space_members, remove_space_member
 from .comments import comments, comment_detail, survey_activity, survey_review
 
@@ -40,6 +41,7 @@ from . import evaluations
 from . import evaluation
 
 urlpatterns = [
+    path('ai-policy/', ai_policy),
     path('surveys/<int:pk>/report-shares/', report_links),
     path('surveys/<int:pk>/report-shares/<int:link>/', report_links),
     path('shared-report/', shared_report),

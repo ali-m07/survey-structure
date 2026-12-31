@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.exceptions import ValidationError
 
-from .models import Question, Section, Survey
+from .models import AuditEvent, OrganizationAIPolicy, Question, Section, Survey
 from .services import generation
 from .test_authoring import AuthoringFixture
 
@@ -57,12 +57,37 @@ class GenerationFixture(AuthoringFixture, TestCase):
     def setUp(self):
         super().setUp()
         cache.clear()
+        OrganizationAIPolicy.objects.create(tenant_id=self.survey.tenant_id, enabled=True)
         self.gen_url = self.url + "generate/"
         self.apply_url = self.url + "apply-generated/"
         self.alternatives_url = self.url + "generate/alternatives/"
         self.cancel_url = self.url + "generate/cancel/"
         self.brief = {"objective": "Understand why new employees struggle in month one", "audience": "New hires",
                       "language": "en", "count": 1, "types": ["text"]}
+
+
+class AIPolicyTests(GenerationFixture):
+    @override_settings(**PROVIDER)
+    def test_admin_opt_in_budget_and_model_audit(self):
+        OrganizationAIPolicy.objects.all().delete()
+        url = '/api/v1/survey/ai-policy/'
+        with patch.object(generation, 'urlopen') as provider:
+            self.assertEqual(self.client.post(self.gen_url, self.brief, format='json').status_code, 403)
+            provider.assert_not_called()
+            self.assertEqual(self.client.patch(url, {'enabled': True}, format='json').status_code, 403)
+            self.member.role = 'admin'
+            self.member.save(update_fields=['role'])
+            settings_response = self.client.patch(url, {'enabled': True, 'daily_calls': 1}, format='json')
+            self.assertEqual(settings_response.status_code, 200)
+            provider.return_value = FakeResponse(provider_body(valid_proposal()))
+            self.assertEqual(self.client.post(self.gen_url, self.brief, format='json').status_code, 200)
+            self.assertEqual(self.client.post(self.gen_url, self.brief, format='json').status_code, 429)
+            self.assertEqual(provider.call_count, 1)
+        event = AuditEvent.objects.get(action='ai.provider.call')
+        self.assertEqual(event.detail['model'], 'test-model')
+        self.assertEqual(event.detail['prompt_version'], 1)
+        self.assertNotIn(self.brief['objective'], str(event.detail))
+        self.assertEqual(self.client.get(url, HTTP_X_TENANT_ID='other').status_code, 403)
 
 
 class BriefValidationTests(GenerationFixture):

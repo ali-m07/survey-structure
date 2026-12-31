@@ -1,4 +1,8 @@
 {
+  "policyTitle": "Paramètres IA de l’organisation",
+  "policyEnable": "Autoriser la rédaction assistée et l’envoi du brief au fournisseur configuré",
+  "policyLimit": "Limite quotidienne d’appels au fournisseur",
+  "policySave": "Enregistrer les paramètres IA",
   "eyebrow": "Un point de départ réfléchi",
   "title": "Commencez par votre objectif",
   "intro": "Décrivez ce que vous souhaitez apprendre. L’IA proposera des questions à examiner et à ajouter à votre enquête.",

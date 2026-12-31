@@ -1,4 +1,8 @@
 {
+  "policyTitle": "Organization AI settings",
+  "policyEnable": "Allow AI drafting and send briefs to the configured provider",
+  "policyLimit": "Daily provider call limit",
+  "policySave": "Save AI settings",
   "eyebrow": "A thoughtful starting point",
   "title": "Start with your survey goal",
   "intro": "Describe what you want to learn. AI will suggest questions for you to review and add to this survey.",

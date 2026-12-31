@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../i18n/LocaleProvider";
-import { ApiError, API_BASE_URL, SURVEY_API } from "../services/api";
+import { ApiError, API_BASE_URL, SURVEY_API, apiClient } from "../services/api";
 import { savePendingFields } from "../services/autosave";
 import {
   diagnoseProposal,
@@ -15,6 +15,8 @@ import ProposalReview, { type AlternativesResult } from "./ProposalReview";
 import styles from "./GoalSurveyComposer.module.css";
 
 type LanguageCode = "fa" | "en" | "fr";
+type AIPolicy = { enabled: boolean; daily_calls: number; calls_used: number };
+const policyURL = `${SURVEY_API}/ai-policy/`;
 const LANGUAGES: LanguageCode[] = ["fa", "en", "fr"];
 
 type GenerateResponse = {
@@ -73,6 +75,32 @@ export default function GoalSurveyComposer({
   const { t } = useTranslation("generator");
   const router = useRouter();
   const { direction } = useLocale();
+  const [policy, setPolicy] = useState<AIPolicy | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyError, setPolicyError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    apiClient.get<AIPolicy>(policyURL).then((value) => {
+      if (live) setPolicy(value);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [surveyId]);
+
+  async function savePolicy(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!policy) return;
+    setPolicyBusy(true);
+    setPolicyError(false);
+    try {
+      setPolicy(await apiClient.patch<AIPolicy>(policyURL, {
+        enabled: policy.enabled, daily_calls: policy.daily_calls,
+      }));
+    } catch {
+      setPolicyError(true);
+    } finally {
+      setPolicyBusy(false);
+    }
+  }
   const [objective, setObjective] = useState("");
   const [audience, setAudience] = useState("");
   const [languageCode, setLanguageCode] = useState<LanguageCode>(briefLanguage(language));
@@ -298,6 +326,25 @@ export default function GoalSurveyComposer({
         </span>
       </summary>
       <div className={styles.body}>
+        {policy && (
+          <form onSubmit={savePolicy}>
+            <fieldset disabled={policyBusy}>
+              <legend>{t("policyTitle")}</legend>
+              <label>
+                <input type="checkbox" checked={policy.enabled}
+                  onChange={(event) => setPolicy({ ...policy, enabled: event.target.checked })} />
+                {t("policyEnable")}
+              </label>
+              <label className={styles.field}>
+                {t("policyLimit")}
+                <input type="number" required min={1} max={200} value={policy.daily_calls || ""}
+                  onChange={(event) => setPolicy({ ...policy, daily_calls: Number(event.target.value) })} />
+              </label>
+              <button type="submit">{t("policySave")}</button>
+              {policyError && <p role="alert">{t("failed")}</p>}
+            </fieldset>
+          </form>
+        )}
         <label className={styles.field}>
           {t("goal")}
           <textarea

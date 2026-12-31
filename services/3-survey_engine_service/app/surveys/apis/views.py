@@ -274,9 +274,16 @@ class SurveyViewSet(ScopedViewSet):
         require_permission(request, 'edit_surveys', survey)
         editable(survey)
         from app.surveys.services.generation import diagnose_proposal, generate_proposal
+        from .ai_policy import reserve_call
         data = request.data
         brief = data.get('brief') if isinstance(data, dict) and 'brief' in data else data
-        result = generate_proposal(brief, user_id=request.user.pk, survey_id=survey.pk)
+        result = generate_proposal(
+            brief, user_id=request.user.pk, survey_id=survey.pk,
+            authorize_call=lambda provider, model, limit: reserve_call(
+                survey=survey, user=request.user, operation='draft', provider=provider,
+                model=model, output_tokens=limit,
+            ),
+        )
         if result['status'] != 'ok':
             body = {'status': result['status'], 'error': result['error'], 'brief': result['brief']}
             if result.get('cancelled'):
@@ -293,6 +300,7 @@ class SurveyViewSet(ScopedViewSet):
         require_permission(request, 'edit_surveys', survey)
         editable(survey)
         from app.surveys.services.generation import generate_alternatives
+        from .ai_policy import reserve_call
         if not isinstance(request.data, dict):
             raise ValidationError('Expected an object.')
         item = request.data.get('item')
@@ -300,7 +308,13 @@ class SurveyViewSet(ScopedViewSet):
         if brief is None:
             wording = item.get('question_text') if isinstance(item, dict) and isinstance(item.get('question_text'), str) else ''
             brief = {'objective': wording[:500] or 'Survey question'}
-        result = generate_alternatives(item, brief, user_id=request.user.pk, survey_id=survey.pk)
+        result = generate_alternatives(
+            item, brief, user_id=request.user.pk, survey_id=survey.pk,
+            authorize_call=lambda provider, model, limit: reserve_call(
+                survey=survey, user=request.user, operation='rewrite', provider=provider,
+                model=model, output_tokens=limit,
+            ),
+        )
         if result['status'] != 'ok':
             return Response(result, status=503)
         return Response(result)

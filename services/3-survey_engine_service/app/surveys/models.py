@@ -302,6 +302,14 @@ class SpaceMembership(models.Model):
         ]
 
 
+class OrganizationAIPolicy(models.Model):
+    tenant_id = models.CharField(max_length=255, unique=True)
+    enabled = models.BooleanField(default=False)
+    daily_calls = models.PositiveIntegerField(default=20)
+    usage_day = models.DateField(null=True)
+    calls_used = models.PositiveIntegerField(default=0)
+
+
 class AuditEvent(models.Model):
     tenant_id = models.CharField(max_length=255, db_index=True)
     user = models.ForeignKey('auth.User', null=True, on_delete=models.SET_NULL)
