@@ -92,3 +92,23 @@ class DirectoryTests(AuthoringFixture, TestCase):
             deliver_pending()
             deliver_pending()
             dispatch.assert_called_once()
+
+    @patch("app.surveys.services.distribution_service.graph_send")
+    def test_worker_rechecks_revoked_queue_permission(self, send):
+        person = Participant.objects.create(survey=self.survey, email="a@example.org", token="personal")
+        self.assertEqual(self.post("send", count=1, confirm=True).status_code, 202)
+        self.member.permissions = {"view_invitations": False}
+        self.member.save()
+        deliver_pending()
+        person.refresh_from_db()
+        self.assertEqual(person.delivery_status, "skipped")
+        send.assert_not_called()
+
+    @patch("app.surveys.services.distribution_service.graph_send")
+    def test_provider_result_does_not_override_revocation(self, send):
+        person = Participant.objects.create(survey=self.survey, email="a@example.org", token="personal")
+        self.assertEqual(self.post("send", count=1, confirm=True).status_code, 202)
+        send.side_effect = lambda *_: Participant.objects.filter(pk=person.pk).update(delivery_status="revoked")
+        deliver_pending()
+        person.refresh_from_db()
+        self.assertEqual(person.delivery_status, "revoked")

@@ -45,6 +45,7 @@ class DistributionService:
             raise ValidationError('Generate links before distribution.')
         return f"{web_origin()}/survey/{participant.survey_id}?{urlencode({'token':participant.token})}"
     def invite(self, participant, body=None, provider="ad"):
+        claim = participant.delivery_status
         link = None
         try:
             link = self.generate_survey_link(participant)
@@ -65,5 +66,8 @@ class DistributionService:
         except Exception as exc:
             participant.delivery_status = 'failed'
             participant.delivery_error = type(exc).__name__
-        participant.save(update_fields=['delivery_status','delivery_error','sent_at'])
+        type(participant).objects.filter(pk=participant.pk, delivery_status=claim).update(
+            delivery_status=participant.delivery_status, delivery_error=participant.delivery_error,
+            sent_at=participant.sent_at,
+        )
         return link

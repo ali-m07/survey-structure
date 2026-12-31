@@ -137,12 +137,14 @@ def deliver_pending():
             scope = SimpleNamespace(user=batch.owner, headers={"X-Tenant-ID": survey.tenant_id})
             try:
                 permitted = allowed_surveys(scope, True).filter(pk=survey.pk).exists()
+                if permitted:
+                    require_permission(scope, 'view_invitations', survey)
             except PermissionDenied:
-                pass
+                permitted = False
         if (not permitted or participant.completed_at or participant.declined_at or not accepting(participant.survey)
                 or not capabilities(survey.tenant_id)[batch.provider]["mail"]):
             participant.delivery_status = "skipped"
-            participant.save(update_fields=["delivery_status"])
+            Participant.objects.filter(pk=participant.pk, delivery_status="sending").update(delivery_status="skipped")
         else:
             DistributionService().invite(participant, batch.html, batch.provider)
         if processed >= 100:

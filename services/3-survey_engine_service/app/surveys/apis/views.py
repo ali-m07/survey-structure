@@ -1116,6 +1116,7 @@ class ParticipantViewSet(ScopedViewSet):
         ).update(delivery_status="sending")
         if not claimed:
             raise ValidationError("This invitation is already queued, sent or unavailable.")
+        participant.delivery_status = "sending"
         link = DistributionService().invite(participant)
         return Response({'survey_link':link,'status':participant.delivery_status,'error':participant.delivery_error},status=200 if participant.delivery_status in ('sent','test_transport') else 502)
 
