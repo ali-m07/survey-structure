@@ -1,7 +1,7 @@
 import secrets
 import uuid
 from datetime import timedelta
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -16,6 +16,7 @@ from app.surveys.services.validation import questions, path, validate_value
 from app.surveys.services.display_order import display_order
 from app.surveys.services.choices import CHOICE_TYPES, selected_ids
 from app.surveys.services.settings_validation import partial_settings
+from app.surveys.services import quotas as quota_service
 
 def anonymous(survey, participant):
     return survey.settings.get('anonymous') is True or bool(participant and participant.is_anonymous)
@@ -162,6 +163,11 @@ def create_response_session(request, pk):
         if existing.status == 'abandoned' or existing.expires_at <= timezone.now():
             return Response({'detail': 'This response session has expired.'}, status=410)
         return Response(session_payload(existing))
+    # B-5: a bounded survey hands out a short-lived capacity slot with the
+    # session. The quota row lock only serializes quota-holding surveys.
+    quota = quota_service.lock_quota(survey)
+    if quota is not None:
+        quota_service.reserve_session_slot(quota, response_id)
     session = ResponseSession.objects.create(
         survey=survey, participant=participant, response_id=response_id,
         resume_token=secrets.token_urlsafe(32), language=language, revision=survey.published_revision,
@@ -258,7 +264,11 @@ def response_session_detail(request, pk, response_id):
 @transaction.atomic
 def submit(request, pk):
     if not isinstance(request.data,dict): raise ValidationError('Expected an object.')
-    survey = get_object_or_404(Survey.objects.select_for_update(), pk=pk)
+    # X-15: no survey-row lock here. Concurrent submissions used to serialize
+    # on the Survey row (the dominant capacity cost); uniqueness is enforced
+    # by the unique_survey_response_id constraint with an IntegrityError
+    # fallback below, and quota-holding surveys lock only their quota row.
+    survey = get_object_or_404(Survey, pk=pk)
     token = request.data.get('token') or request.query_params.get('token')
     try: response_id = str(uuid.UUID(request.data.get('response_id','')))
     except (ValueError,TypeError,AttributeError): raise ValidationError({'response_id':'A UUID response ID is required.'})
@@ -301,17 +311,33 @@ def submit(request, pk):
     language = request.data.get("language", survey.settings.get("language", "fa"))
     if language not in ("fa", "en", "fr"):
         raise ValidationError("Invalid response language.")
+    # B-5: quota-holding surveys gate capacity here and confirm the slot only
+    # after the submission row exists, all under the quota row lock.
+    quota = quota_service.lock_quota(survey)
+    if quota is not None:
+        quota_service.check_submit_capacity(quota, response_id)
     metadata = {'response_id':response_id, 'language':language}
     if survey.settings.get('randomize_options') or survey.settings.get('randomize_questions'):
         metadata['display_order'] = display_order(visible, survey.settings, response_id, authored)
     private = anonymous(survey, participant)
     if private and session:
         raise ValidationError('Anonymous submissions cannot use saved sessions.')
-    submission = Submission.objects.create(
-        survey=survey, participant=None if private else participant, response_id=response_id,
-        revision=survey.published_revision, metadata=metadata,
-        ip_address=None if private else request.META.get('REMOTE_ADDR'),
-    )
+    try:
+        submission = Submission.objects.create(
+            survey=survey, participant=None if private else participant, response_id=response_id,
+            revision=survey.published_revision, metadata=metadata,
+            ip_address=None if private else request.META.get('REMOTE_ADDR'),
+        )
+    except IntegrityError:
+        # Lost the unique_survey_response_id race with a concurrent retry of
+        # the same response_id: return the winner's row like the fast path.
+        previous = survey.submissions.filter(response_id=response_id).first()
+        if previous is None:
+            raise
+        if previous.participant_id:
+            owner = participant_for_token(survey, token) if token else None
+            if owner is None or owner.pk != previous.participant_id: raise ValidationError('Invalid invitation token.')
+        return Response({'id':previous.id,'status':'completed'})
     Answer.objects.bulk_create([
         Answer(
             submission=submission,
@@ -339,6 +365,10 @@ def submit(request, pk):
         session.completed_at = timezone.now()
         session.answers = {}
         session.save(update_fields=['status', 'completed_at', 'answers', 'participant', 'updated_at'])
+    if quota is not None:
+        quota_service.confirm_submit_slot(quota, response_id)
+    from app.surveys.services.quality import flag_submission
+    flag_submission(submission, session=session, participant=participant, survey=survey)
     from app.surveys.services.webhooks import enqueue
     enqueue(submission)
     return Response({'id':submission.id,'status':'completed'},status=201)

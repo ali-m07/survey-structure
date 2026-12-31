@@ -3,6 +3,7 @@ import AnalyticsComparison from "../../components/AnalyticsComparison";
 import SurveyEmbed from "../../components/SurveyEmbed";
 import ReportBuilder from "../../components/ReportBuilder";
 import ReportSharing from "../../components/ReportSharing";
+import QualityFlags from "../../components/QualityFlags";
 import ResponseExplorer from "../../components/ResponseExplorer";
 import ActivityTimeline from "../../components/ActivityTimeline";
 import Head from "next/head";
@@ -426,6 +427,7 @@ export default function ManageSurvey() {
             {analytics && !invalidRange && <ReportBuilder key={survey.id} base={base} filters={filters.toString()}
               questions={analytics.questions} total={analytics.total_responses} />}
             {analytics && <ReportSharing key={survey.id} base={base} />}
+            {analytics && <QualityFlags key={survey.id} base={base} />}
             {analytics && <AnalyticsComparison key={survey.id} base={base} />}
             {section === "report" && (
               <section className="border border-[#ded3df] rounded-xl p-4 space-y-3" aria-labelledby="funnel-title">

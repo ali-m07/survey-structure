@@ -848,6 +848,139 @@ class SurveyViewSet(ScopedViewSet):
         require_permission(request, 'view_analytics', survey)
         return Response(cross_tab(survey, request.query_params))
 
+    @action(detail=True, methods=['get', 'put'], url_path='quota')
+    @transaction.atomic
+    def quota(self, request, pk=None):
+        """B-5: read or configure the survey's response quota."""
+        from app.surveys.models import SurveyQuota
+        from app.surveys.services.quotas import quota_for
+        survey = self.get_object()
+        if request.method == 'GET':
+            quota = quota_for(survey)
+            if quota is None:
+                return Response({'limit': None})
+            return Response({
+                'limit': quota.limit, 'reserved': quota.reserved,
+                'completed': quota.completed,
+                'reservation_ttl_seconds': quota.reservation_ttl_seconds,
+            })
+        if not isinstance(request.data, dict):
+            raise ValidationError('Expected an object.')
+        tenant(request, True)
+        survey = get_object_or_404(allowed_surveys(request, True).select_for_update(), pk=survey.pk)
+        require_permission(request, 'publish_surveys', survey)
+        if 'limit' not in request.data:
+            raise ValidationError({'limit': 'Provide an integer between 1 and 1000000, or null to remove the quota.'})
+        limit = request.data.get('limit')
+        ttl = request.data.get('reservation_ttl_seconds', 300)
+        if limit is None:
+            existing = quota_for(survey)
+            if existing is not None:
+                audit(request, 'update.quota', existing)
+                existing.delete()
+            return Response({'limit': None})
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000000:
+            raise ValidationError({'limit': 'Provide an integer between 1 and 1000000, or null to remove the quota.'})
+        if isinstance(ttl, bool) or not isinstance(ttl, int) or not 30 <= ttl <= 3600:
+            raise ValidationError({'reservation_ttl_seconds': 'The reservation TTL must be between 30 and 3600 seconds.'})
+        quota = quota_for(survey)
+        if quota is not None and limit < quota.completed:
+            raise ValidationError({'limit': 'The limit cannot be lower than the completed response count.'})
+        quota, _ = SurveyQuota.objects.update_or_create(
+            survey=survey, defaults={'limit': limit, 'reservation_ttl_seconds': ttl},
+        )
+        audit(request, 'update.quota', quota)
+        return Response({
+            'limit': quota.limit, 'reserved': quota.reserved,
+            'completed': quota.completed,
+            'reservation_ttl_seconds': quota.reservation_ttl_seconds,
+        })
+
+    @action(detail=True, methods=['get'], url_path='quality-flags')
+    def quality_flags(self, request, pk=None):
+        """X-3: review-only response quality flags, paginated."""
+        from app.surveys.models import QualityFlag
+        survey = self.get_object()
+        require_permission(request, 'view_responses', survey)
+        status = request.query_params.get('status', 'open')
+        if status not in ('open', 'confirmed', 'dismissed', 'removed_response', 'all'):
+            raise ValidationError({'status': 'Invalid status filter.'})
+        try:
+            page = int(request.query_params.get('page', 1))
+        except ValueError:
+            page = 0
+        if not 1 <= page <= 1000000:
+            raise ValidationError({'page': 'Page must be at least 1.'})
+        flags = QualityFlag.objects.filter(submission__survey=survey)
+        if status != 'all':
+            flags = flags.filter(status=status)
+        total = flags.count()
+        start = (page - 1) * 50
+        rows = list(flags.select_related('submission', 'resolved_by').order_by('-created_at', '-pk')[start:start + 50])
+        return Response({
+            'count': total,
+            'results': [{
+                'id': flag.pk,
+                'submission': flag.submission_id,
+                'response_id': str(flag.submission.response_id) if flag.submission.response_id else None,
+                'flag_type': flag.flag_type,
+                'reason': flag.reason,
+                'score': flag.score,
+                'status': flag.status,
+                'resolved_by': flag.resolved_by.username if flag.resolved_by else None,
+                'resolved_at': flag.resolved_at.isoformat() if flag.resolved_at else None,
+                'created_at': flag.created_at.isoformat(),
+            } for flag in rows],
+        })
+
+    @action(detail=True, methods=['post'], url_path=r'quality-flags/(?P<flag_id>[0-9]+)/resolve')
+    @transaction.atomic
+    def quality_flag_resolve(self, request, pk=None, flag_id=None):
+        """X-3: confirm or dismiss a flag, or remove the flagged response."""
+        from app.surveys.models import QualityFlag
+        survey = self.get_object()
+        require_permission(request, 'view_responses', survey)
+        if not isinstance(request.data, dict):
+            raise ValidationError('Expected an object.')
+        status = request.data.get('status')
+        note = request.data.get('note', '')
+        if status not in ('confirmed', 'dismissed', 'removed_response'):
+            raise ValidationError({'status': 'status must be confirmed, dismissed or removed_response.'})
+        if note is not None and not isinstance(note, str):
+            raise ValidationError({'note': 'Note must be text.'})
+        if note:
+            note = note[:500]
+        flag = get_object_or_404(QualityFlag.objects.select_for_update(), pk=int(flag_id), submission__survey=survey)
+        flag.status = status
+        if note:
+            flag.reason = (flag.reason + '\n' if flag.reason else '') + note
+        flag.resolved_by = request.user
+        flag.resolved_at = timezone.now()
+        if status == 'removed_response':
+            # Deleting a response is a write operation and is audited. The
+            # flag is marked resolved first; deleting the submission then
+            # cascades the flag away with it.
+            tenant(request, True)
+            if not allowed_surveys(request, True).filter(pk=survey.pk).exists():
+                return Response({'detail': 'This role is read only.'}, status=403)
+            flag.save(update_fields=['status', 'reason', 'resolved_by', 'resolved_at'])
+            audit(request, 'remove.response', flag.submission)
+            audit(request, 'resolve.quality_flag', flag)
+            flag.submission.delete()
+        else:
+            flag.save(update_fields=['status', 'reason', 'resolved_by', 'resolved_at'])
+            audit(request, 'resolve.quality_flag', flag)
+        return Response({
+            'id': flag.pk, 'status': flag.status,
+            'resolved_by': flag.resolved_by.username if flag.resolved_by else None,
+            'resolved_at': flag.resolved_at.isoformat(),
+        })
+        return Response({
+            'id': flag.pk, 'status': flag.status,
+            'resolved_by': flag.resolved_by.username if flag.resolved_by else None,
+            'resolved_at': flag.resolved_at.isoformat(),
+        })
+
     @action(detail=True, methods=['get', 'post'], url_path='views')
     def views(self, request, pk=None):
         from app.surveys.models import SavedReportView

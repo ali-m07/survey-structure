@@ -13,7 +13,7 @@ that have not been measured on the target environment.
 | Frontend types | `cd frontend && npx tsc --noEmit` | Available locally; CI runs `python scripts/run-tests.py --suite frontend` (build + type check) |
 | Browser regression | `python scripts/run-tests.py --suite browser` | Available locally and in CI (`browser` job); requires running web + API and `E2E_USERNAME`/`E2E_PASSWORD` |
 | Accessibility smoke | `python scripts/run-tests.py --suite accessibility` | Available locally and in CI (`accessibility` job); requires running web + API |
-| Capacity measurement | `python scripts/capacity-check.py ...` | Manual only, not in CI; requires a running local API. Status: **measured, budget not met** — see the capacity section (p95 1,571 ms vs 1,000 ms on 2026-12-31; earlier run 2,424 ms) |
+| Capacity measurement | `python scripts/capacity-check.py ...` | Manual only, not in CI; requires a running local API. Status: **measured, budget not met** — see the capacity section (p95 1,873 ms vs 1,000 ms on 2027-01-01; earlier runs 2,424 ms, 1,571 ms) |
 
 Backend suite notes: `--suite backend` runs `manage.py check`,
 `makemigrations --check --dry-run` and the survey test suite against SQLite by
@@ -69,31 +69,57 @@ report.
 
 ### Capacity measurement
 
-Two local Docker runs with the same workload and budget (20 concurrent
+Three local Docker runs with the same workload and budget (20 concurrent
 clients, 200 submissions of 100 answers each, p95 budget **1,000 ms**; the
 script's `--budget-ms` default is 500, so the flag must be passed explicitly
-for comparability). Both target `http://127.0.0.1:8003` with PostgreSQL
+for comparability). All target `http://127.0.0.1:8003` with PostgreSQL
 inside Docker:
 
 | Run | Date | p50 | p95 | p99 | mean | errors | wall | throughput |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 2026-12-30 | 1,557 ms | 2,424 ms | 2,889 ms | 1,686 ms | 0/200 | 17.81 s | 11.23 rps |
 | 2 | 2026-12-31 | 1,366 ms | **1,571 ms** | 1,616 ms | 1,330 ms | 0/200 | 13.96 s | 14.33 rps |
+| 3 | 2027-01-01 | 1,219 ms | **1,873 ms** | 6,751 ms | 1,387 ms | 0/200 | 21.33 s | 9.38 rps |
 
-Machine for both: 20 CPUs, Python 3.12.10, Windows 11 (Docker Desktop).
-Run 2's report is `test-results/capacity/report.json` (it overwrote run 1's
-report; run 1's numbers are preserved in this table).
+Machine for all: 20 CPUs, Python 3.12.10, Windows 11 (Docker Desktop).
+The latest report is `test-results/capacity/report.json` (each run overwrites
+the previous; earlier numbers are preserved in this table).
 
-**Status: the 1,000 ms p95 budget is still not met (gap: 571 ms).** The gate
-remains open. Profiling of the submission endpoint found **no per-answer query
-pattern**: `submit` loads all questions once (2–3 queries for the one-section
-capacity survey), validates the 100 answers in memory and `bulk_create`s them.
-The dominant cost is the `select_for_update()` on the survey row at the top of
-`submit` (`apis/public.py`): every concurrent submission to the same survey
-serializes on that lock, so latency is queueing delay over a ~70 ms in-lock
-service time. Removing or narrowing the lock would change idempotency and
-session semantics and is deliberately out of scope; no blind refactor was
-made. Closing the gap requires either that change or a staging measurement.
+**Status: the 1,000 ms p95 budget is still not met (gap: 873 ms).** The gate
+remains open.
+
+What changed between run 2 and run 3, and what the measurements show:
+
+- The survey-row `select_for_update()` at the top of `submit`
+  (`apis/public.py`) is **removed** (X-15). Idempotency is preserved by the
+  pre-check fast path plus an `IntegrityError` fallback on the
+  `unique_survey_response_id` constraint; the session row keeps its own
+  lock; the quota path (B-5) locks only the `SurveyQuota` row and only when
+  a quota exists. No row lock remains in the submit hot path.
+- X-3 added in-transaction quality heuristics to the same endpoint
+  (`services/quality.py`): the duplicate heuristic fetches a bounded window
+  of recent answer rows (200 rows) per submission.
+- In-container profiling of the rebuilt image: one submit ≈ 150 ms and 24
+  queries total (duplicate window ≈ 5–16 ms in SQL, the rest is the
+  pre-existing validation + insert path). The endpoint itself is not the
+  regression.
+- The dominant constraint is the **gunicorn worker pool**: the shipped
+  `deployment/api.Dockerfile` runs `--workers 2` (sync). Twenty concurrent
+  submitters queue behind two workers, so latency ≈ (20 / 2) × service time.
+  Diagnostic evidence: the same image started with 8 workers (separate
+  container, port 8004, no file changes) measured p50 1,252 / p95 1,839 /
+  p99 3,405 ms — better, still over budget, and throughput did not scale
+  linearly, so DB-side work under concurrency also grows.
+- The earlier conclusion that the survey-row lock was the dominant cost was
+  wrong: with only two sync workers, at most two requests are ever in
+  flight, and the lock only serialized those two. Removing it is still the
+  correct change (it removes DB-level serialization and enables horizontal
+  scaling), but it cannot close this gap alone.
+
+Closing the gap requires a deployment change (more gunicorn workers —
+e.g. `--workers 16` or async/threaded workers — and/or moving the duplicate
+heuristic out of the request path into the jobs loop), then a re-measurement.
+No such change was made here; the shipped configuration was measured as-is.
 
 Run only when explicitly selected; it is not part of CI or `--suite all`.
 It targets a running local API (default `http://127.0.0.1:8003`) and refuses a
