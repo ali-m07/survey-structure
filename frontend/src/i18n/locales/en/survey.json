@@ -1,4 +1,5 @@
 {
+  "reportBuilder": {"title":"Report builder","select":"Select question widgets","total":"Responses: {{count}}","average":"Average: {{value}}","download":"Download filtered summary","failed":"The summary could not be downloaded."},
   "mailSchedule": "Delivery schedule",
   "mailTimezone": "Time zone",
   "mailHourStart": "First delivery hour",

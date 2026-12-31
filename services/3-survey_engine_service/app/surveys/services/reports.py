@@ -1,6 +1,6 @@
 import csv, io, json, re
 from collections import Counter
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from app.surveys.services.validation import questions
 from app.surveys.services.choices import CHOICE_TYPES, NONE_VALUE, OTHER_PREFIX, display_choice
 
@@ -967,6 +967,19 @@ def funnel(survey, params=None):
 
 def export(survey,params):
     kind = params.get('format','csv')
+    if kind == 'summary':
+        report = analytics(survey, params)
+        selected = params.get('widgets')
+        if selected is not None:
+            from rest_framework.exceptions import ValidationError
+            if len(selected) > 4000 or (selected and not re.fullmatch(r'\d+(?:,\d+)*', selected)):
+                raise ValidationError({'widgets': 'Use comma-separated question IDs.'})
+            question_ids = set(selected.split(','))
+            report['questions'] = [item for item in report['questions'] if str(item['id']) in question_ids]
+        response = JsonResponse(report, json_dumps_params={'ensure_ascii': False})
+        response['Content-Disposition'] = f'attachment; filename="survey-{survey.pk}-summary.json"'
+        response['Cache-Control'] = 'private, no-store'
+        return response
     locale = params.get('locale')
     if locale in (None, ''):
         locale = None
@@ -974,8 +987,11 @@ def export(survey,params):
         from rest_framework.exceptions import ValidationError
         raise ValidationError({'locale': 'Locale must be fa, en or fr.'})
     qs = questions(survey)
+    selection = filtered(survey, params)
     entries = []
-    for submission in filtered(survey,params).prefetch_related('answers'):
+    if kind != 'dictionary':
+        selection = selection.prefetch_related('answers')
+    for submission in (() if kind == 'dictionary' else selection):
         answers = list(submission.answers.all())
         values = {a.question_id:a.answer_value for a in answers}
         ids = {a.question_id:(a.selected_option_ids or []) for a in answers}
@@ -1045,6 +1061,46 @@ def export(survey,params):
                 for row, column in value.items()
             }
         return localize_scalar(question, value)
+
+    if kind in ('json', 'dictionary'):
+        data = {
+            'survey_id': survey.pk,
+            'title': localized_text(survey, 'title', survey.title),
+            'locale': locale,
+            'questions': [
+                {
+                    'id': q.pk,
+                    'question': localized_text(q, 'question_text', q.question_text),
+                    'type': q.question_type,
+                    'required': q.is_required,
+                    'options': [
+                        {'id': q.option_ids[index] if index < len(q.option_ids) else None,
+                         'label': localize_scalar(q, option)}
+                        for index, option in enumerate(q.options)
+                    ],
+                }
+                for q in qs
+            ],
+        }
+        if kind == 'json':
+            data['responses'] = [
+                {
+                    'response_id': submission.pk,
+                    'submitted_at': submission.submitted_at.isoformat(),
+                    'revision': submission.revision,
+                    'answers': {
+                        str(q.pk): {'value': display_choice(localize_value(q, values[q.pk])),
+                                    'option_ids': ids.get(q.pk, [])}
+                        for q in qs if q.pk in values
+                    },
+                }
+                for submission, values, ids in entries
+            ]
+        response = JsonResponse(data, json_dumps_params={'ensure_ascii': False})
+        name = f'survey-{survey.pk}' + ('-dictionary' if kind == 'dictionary' else '')
+        response['Content-Disposition'] = f'attachment; filename="{name}.json"'
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
     headers = (
         ['response_id','submitted_at']
@@ -1141,6 +1197,6 @@ def export(survey,params):
         response=HttpResponse(bytes([239,187,191])+output.getvalue().encode('utf-8'),content_type='text/csv; charset=utf-8')
     else:
         from rest_framework.exceptions import ValidationError
-        raise ValidationError('Supported formats: csv, xlsx, pdf.')
+        raise ValidationError('Supported formats: csv, xlsx, pdf, json, dictionary.')
     response['Content-Disposition']=f'attachment; filename="survey-{survey.id}.{kind}"'
     return response

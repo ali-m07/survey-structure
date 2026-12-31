@@ -1,4 +1,5 @@
 {
+  "reportBuilder": {"title":"گزارش‌ساز","select":"انتخاب سؤال‌های گزارش","total":"تعداد پاسخ‌ها: {{count}}","average":"میانگین: {{value}}","download":"دانلود خلاصهٔ فیلترشده","failed":"دانلود خلاصه ممکن نبود."},
   "mailSchedule": "زمان‌بندی ارسال",
   "mailTimezone": "منطقهٔ زمانی",
   "mailHourStart": "ساعت شروع ارسال",

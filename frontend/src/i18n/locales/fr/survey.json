@@ -1,4 +1,5 @@
 {
+  "reportBuilder": {"title":"Générateur de rapports","select":"Choisir les widgets de questions","total":"Réponses : {{count}}","average":"Moyenne : {{value}}","download":"Télécharger le résumé filtré","failed":"Impossible de télécharger le résumé."},
   "mailSchedule": "Planification de l’envoi",
   "mailTimezone": "Fuseau horaire",
   "mailHourStart": "Première heure d’envoi",

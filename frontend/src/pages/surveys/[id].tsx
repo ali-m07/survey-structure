@@ -1,5 +1,6 @@
 import InvitationPanel from "../../components/InvitationPanel";
 import SurveyEmbed from "../../components/SurveyEmbed";
+import ReportBuilder from "../../components/ReportBuilder";
 import ResponseExplorer from "../../components/ResponseExplorer";
 import ActivityTimeline from "../../components/ActivityTimeline";
 import Head from "next/head";
@@ -402,7 +403,7 @@ export default function ManageSurvey() {
               {t("manage.getReport")}
             </button>
             <div className="flex flex-wrap gap-4">
-              {["csv", "xlsx", "pdf"].map((format) => (
+              {["csv", "xlsx", "pdf", "json", "dictionary"].map((format) => (
                 <button
                   key={format}
                   disabled={invalidRange}
@@ -411,7 +412,7 @@ export default function ManageSurvey() {
                     action(() =>
                       apiClient.download(
                         `${base}/export/?format=${format}&${filters}`,
-                        `survey-${id}.${format}`,
+                        format === "dictionary" ? `survey-${id}-dictionary.json` : `survey-${id}.${format}`,
                       ),
                     )
                   }
@@ -420,6 +421,8 @@ export default function ManageSurvey() {
                 </button>
               ))}
             </div>
+            {analytics && !invalidRange && <ReportBuilder key={survey.id} base={base} filters={filters.toString()}
+              questions={analytics.questions} total={analytics.total_responses} />}
             {section === "report" && (
               <section className="border border-[#ded3df] rounded-xl p-4 space-y-3" aria-labelledby="funnel-title">
                 <h3 id="funnel-title" className="font-bold">{t("funnel.title")}</h3>
