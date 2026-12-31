@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 
 from django.contrib.auth.models import User
@@ -12,7 +13,8 @@ API = "/api/v1/survey/"
 def _code_for(mfa, step_offset=0):
     """Code for a fixed step relative to the current one (deterministic)."""
     current = mfa_service._counter(datetime.now(timezone.utc))
-    return mfa_service.totp_code(mfa.secret, mfa_service.step_start(current + step_offset))
+    return mfa_service.totp_code(
+        mfa_service.open_secret(mfa.secret), mfa_service.step_start(current + step_offset))
 
 
 class TotpServiceTests(TestCase):
@@ -249,3 +251,52 @@ class AdminMfaEnforcementTests(TestCase):
             )
             self.assertEqual(response.status_code, 404)  # unknown user, not an MFA 403
             self.assertNotIn("two-factor", str(response.data))
+
+
+class SecretSealingTests(TestCase):
+    """At-rest sealing of the TOTP secret (X-14)."""
+
+    def test_secret_is_sealed_and_opens(self):
+        from unittest import mock
+        from app.surveys.services import mfa as service
+        plain = service.generate_totp_secret()
+        with mock.patch.dict(os.environ, {'MFA_SECRET_KEY': 'unit-test-key'}):
+            sealed = service.seal_secret(plain)
+            self.assertTrue(sealed.startswith('enc:1:'))
+            self.assertNotIn(plain, sealed)
+            self.assertEqual(service.open_secret(sealed), plain)
+            self.assertTrue(service.mfa_protection_enabled())
+
+    def test_plaintext_rows_still_open(self):
+        from app.surveys.services import mfa as service
+        self.assertEqual(service.open_secret('JBSWY3DPEHPK3PXP'), 'JBSWY3DPEHPK3PXP')
+
+    def test_sealed_row_without_key_fails_closed(self):
+        from unittest import mock
+        from app.surveys.services import mfa as service
+        with mock.patch.dict(os.environ, {'MFA_SECRET_KEY': 'unit-test-key'}):
+            sealed = service.seal_secret('JBSWY3DPEHPK3PXP')
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(ValueError):
+                service.open_secret(sealed)
+
+    def test_enroll_verify_roundtrip_with_sealing(self):
+        from unittest import mock
+        from app.surveys.models import AdminMFA
+        from django.contrib.auth.models import User
+        user = User.objects.create_user('sealed-admin')
+        client = APIClient()
+        client.force_authenticate(user)
+        with mock.patch.dict(os.environ, {'MFA_SECRET_KEY': 'unit-test-key'}):
+            enroll = client.post('/api/v1/survey/auth/mfa/enroll/', {}, format='json')
+            self.assertEqual(enroll.status_code, 200, enroll.data)
+            secret = enroll.data['secret']
+            row = AdminMFA.objects.get(user=user)
+            self.assertNotIn(secret, row.secret)
+            self.assertTrue(row.secret.startswith('enc:1:'))
+            code = mfa_service.totp_code(secret, datetime.now(timezone.utc))
+            confirm = client.post('/api/v1/survey/auth/mfa/confirm/', {'code': code}, format='json')
+            self.assertEqual(confirm.status_code, 200, confirm.data)
+            login = client.post('/api/v1/survey/auth/login/',
+                                {'username': 'sealed-admin', 'password': 'x'}, format='json')
+            self.assertEqual(login.status_code, 401)

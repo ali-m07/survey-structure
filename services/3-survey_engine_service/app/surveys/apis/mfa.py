@@ -33,8 +33,8 @@ def mfa_enroll(request):
     secret = mfa_service.generate_totp_secret()
     mfa, _ = AdminMFA.objects.update_or_create(
         user=request.user,
-        defaults={'secret': secret, 'confirmed_at': None, 'last_used_at': None,
-                  'recovery_codes': []},
+        defaults={'secret': mfa_service.seal_secret(secret), 'confirmed_at': None,
+                  'last_used_at': None, 'recovery_codes': []},
     )
     AuditEvent.objects.create(
         tenant_id=_tenant_id(request), user=request.user, action='mfa.enroll',
@@ -53,7 +53,7 @@ def mfa_confirm(request):
         raise ValidationError('Enroll first.')
     if mfa.confirmed_at is not None:
         raise ValidationError('MFA is already confirmed.')
-    accepted = mfa_service.verify_totp(mfa.secret, code)
+    accepted = mfa_service.verify_totp(mfa_service.open_secret(mfa.secret), code)
     if accepted is None:
         raise ValidationError({'code': 'Invalid code.'})
     mfa.confirmed_at = timezone.now()
@@ -77,7 +77,7 @@ def mfa_verify(request):
     mfa = AdminMFA.objects.select_for_update().filter(user=request.user).first()
     if mfa is None or mfa.confirmed_at is None:
         raise ValidationError('MFA is not enabled.')
-    accepted = mfa_service.verify_totp(mfa.secret, code, last_used_at=mfa.last_used_at)
+    accepted = mfa_service.verify_totp(mfa_service.open_secret(mfa.secret), code, last_used_at=mfa.last_used_at)
     if accepted is None:
         raise ValidationError({'code': 'Invalid code.'})
     mfa.last_used_at = mfa_service.step_start(accepted)
@@ -112,7 +112,7 @@ def mfa_root(request):
     if mfa.confirmed_at is not None:
         # Removing a confirmed factor requires a current code.
         code = _code(request)
-        accepted = mfa_service.verify_totp(mfa.secret, code, last_used_at=mfa.last_used_at)
+        accepted = mfa_service.verify_totp(mfa_service.open_secret(mfa.secret), code, last_used_at=mfa.last_used_at)
         if accepted is None and not mfa_service.use_recovery_code(mfa, code):
             raise ValidationError({'code': 'A valid code or recovery code is required.'})
     mfa.delete()

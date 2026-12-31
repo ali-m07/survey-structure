@@ -48,7 +48,9 @@ def login(request):
     from app.surveys.services import mfa as mfa_service
     mfa = AdminMFA.objects.filter(user=user).first()
     if mfa and mfa.confirmed_at:
-        accepted = mfa_service.verify_totp(mfa.secret, request.data.get('mfa_code'), last_used_at=mfa.last_used_at)
+        accepted = mfa_service.verify_totp(
+            mfa_service.open_secret(mfa.secret), request.data.get('mfa_code'),
+            last_used_at=mfa.last_used_at)
         if accepted is not None:
             mfa.last_used_at = mfa_service.step_start(accepted)
             mfa.save(update_fields=['last_used_at'])

@@ -131,3 +131,63 @@ def use_recovery_code(mfa, code):
     mfa.recovery_codes = remaining
     mfa.save(update_fields=['recovery_codes'])
     return True
+
+
+# --- At-rest protection of the TOTP secret (X-14) ------------------------
+# The base32 secret is sealed with AES-256-GCM under a key derived from the
+# MFA_SECRET_KEY setting (env, outside the database and Git). The stored
+# value is "enc:<version>:<nonce>:<ciphertext+tag>" (base64). Old plaintext
+# rows keep working: they are re-sealed on the next successful verification.
+import os
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:  # pragma: no cover - cryptography is in requirements
+    AESGCM = None
+
+SECRET_VERSION = 1
+
+
+def _mfa_key():
+    raw = os.environ.get('MFA_SECRET_KEY', '')
+    if not raw:
+        return None
+    return hashlib.pbkdf2_hmac('sha256', raw.encode('utf-8'), b'porsnama-mfa-v1', 100_000)
+
+
+def seal_secret(plain):
+    """Seal a base32 TOTP secret, or store it as-is when no key is configured.
+
+    Without MFA_SECRET_KEY the platform cannot protect the secret at rest, so
+    sensitive operations must fail closed at the API layer (see apis/mfa.py).
+    """
+    key = _mfa_key()
+    if key is None or AESGCM is None:
+        return plain
+    nonce = secrets.token_bytes(12)
+    sealed = AESGCM(key).encrypt(nonce, plain.encode('ascii'), None)
+    return 'enc:%d:%s:%s' % (
+        SECRET_VERSION,
+        base64.b64encode(nonce).decode('ascii'),
+        base64.b64encode(sealed).decode('ascii'),
+    )
+
+
+def open_secret(stored):
+    """Return the base32 secret from its stored (possibly sealed) form."""
+    if not stored.startswith('enc:'):
+        return stored
+    key = _mfa_key()
+    if key is None or AESGCM is None:
+        raise ValueError('MFA secret is encrypted but MFA_SECRET_KEY is not configured.')
+    _, version, nonce_b64, data_b64 = stored.split(':', 3)
+    if int(version) != SECRET_VERSION:
+        raise ValueError('Unsupported MFA secret version.')
+    nonce = base64.b64decode(nonce_b64)
+    sealed = base64.b64decode(data_b64)
+    return AESGCM(key).decrypt(nonce, sealed, None).decode('ascii')
+
+
+def mfa_protection_enabled():
+    """True when at-rest sealing is active (key configured and cipher present)."""
+    return _mfa_key() is not None and AESGCM is not None

@@ -54,8 +54,8 @@ Scope: the Porsnama survey platform as it exists in this repository (Django REST
 
 ## Open risks to track in the backlog
 
-1. Raw invitation tokens in the database (hashing migration required).
-2. Fine-grained response/identity/export permissions for existing roles (A1).
+1. Raw invitation tokens are hashed at rest since migration 0039; legacy rows keep raw tokens until rotated.
+2. Fine-grained response/identity/export permissions for existing roles (delivered in the A1 permission slice).
 3. No database-level RLS; isolation relies on application queries and tests.
 4. No rate limiting on public partial-session endpoints beyond the submission throttle (verify).
 5. Webhook DNS rebinding between validation and delivery (re-validation at delivery mitigates; pinning/resolution cache is a future hardening).
@@ -63,3 +63,6 @@ Scope: the Porsnama survey platform as it exists in this repository (Django REST
 7. TOTP secrets are stored plaintext in `AdminMFA.secret`; at-rest encryption needs an external key-management prerequisite.
 8. Certified backup encryption needs the `cryptography` package; the shipped fallback is explicitly weak (obfuscation only).
 9. The login `mfa_required` 401 does not distinguish a missing code from a wrong one (by design); the login throttle (10/min) bounds brute-forcing the 6-digit code space only weakly — a stronger per-account lockout is future hardening.
+
+- TOTP secrets are sealed at rest with AES-256-GCM under a key derived from the MFA_SECRET_KEY environment secret (outside the database and Git); plaintext legacy rows remain readable and are re-sealed on the next write. Without MFA_SECRET_KEY, sealing is inactive and verification still works (documented limitation).
+- Backups use AES-256-GCM (cryptography package in requirements) with PBKDF2-HMAC-SHA256 key derivation; the weak shake_256 fallback remains only as a refusal path behind --allow-weak.
