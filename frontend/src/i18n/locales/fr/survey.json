@@ -1,4 +1,5 @@
 {
+  "reportShare": {"title":"Partager le rapport","scope":"Partagez un instantané agrégé sans filtre. Le lien privé n’est affiché qu’une fois. Les dates sont locales.","release":"Publication (facultative)","expiry":"Expiration","create":"Créer le lien privé","copy":"Copier le lien","revoked":"Révoqué","revoke":"Révoquer","failed":"Vérifiez l’accès, les dates et le nombre minimal de réponses.","unavailable":"Ce rapport est indisponible.","loading":"Chargement du rapport…"},
   "reportBuilder": {"title":"Générateur de rapports","select":"Choisir les widgets de questions","total":"Réponses : {{count}}","average":"Moyenne : {{value}}","download":"Télécharger le résumé filtré","failed":"Impossible de télécharger le résumé."},
   "mailSchedule": "Planification de l’envoi",
   "mailTimezone": "Fuseau horaire",

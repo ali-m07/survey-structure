@@ -407,6 +407,15 @@ class InvitationBatch(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class SharedReport(models.Model):
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='shared_reports')
+    token_digest = models.CharField(max_length=64, unique=True)
+    snapshot = models.JSONField()
+    release_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
+
+
 class SavedReportView(models.Model):
     """Named, reusable response-explorer filter preset scoped to one survey."""
 
