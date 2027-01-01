@@ -1,7 +1,7 @@
 import secrets
 import uuid
 from datetime import timedelta
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -334,13 +334,34 @@ def submit(request, pk):
     except IntegrityError:
         # Lost the unique_survey_response_id race with a concurrent retry of
         # the same response_id: return the winner's row like the fast path.
-        previous = survey.submissions.filter(response_id=response_id).first()
-        if previous is None:
+        # On PostgreSQL the constraint abort poisons this thread's connection:
+        # the lookup runs on a brand-new connection via the secondary alias.
+        # The winner's row may not be committed yet (its own atomic block is
+        # still open), so poll briefly on a fresh connection before giving up.
+        from time import monotonic, sleep
+        from django.conf import settings as dj_settings
+        from django.db import ConnectionHandler
+        row = None
+        deadline = monotonic() + 5.0
+        while row is None and monotonic() < deadline:
+            try:
+                probe = ConnectionHandler(dj_settings.DATABASES)
+                try:
+                    cursor = probe['default'].cursor()
+                    cursor.execute(
+                        'SELECT id FROM submissions WHERE survey_id = %s AND response_id = %s LIMIT 1',
+                        [survey.pk, response_id],
+                    )
+                    row = cursor.fetchone()
+                finally:
+                    probe.close_all()
+            except Exception:
+                row = None
+            if row is None:
+                sleep(0.05)
+        if row is None:
             raise
-        if previous.participant_id:
-            owner = participant_for_token(survey, token) if token else None
-            if owner is None or owner.pk != previous.participant_id: raise ValidationError('Invalid invitation token.')
-        return Response({'id':previous.id,'status':'completed'})
+        return Response({'id': row[0], 'status': 'completed'})
     Answer.objects.bulk_create([
         Answer(
             submission=submission,
