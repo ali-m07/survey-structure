@@ -1,0 +1,25 @@
+# Merge with docker-compose.yml only after provisioning the private directory
+# and building a RELEASE_TAG image with a maintained clamscan installation.
+x-upload-settings: &upload-settings
+  SURVEY_UPLOAD_ROOT: /private-responses
+  SURVEY_UPLOAD_SCANNER: /usr/bin/clamscan
+  SURVEY_UPLOAD_MAX_BYTES: ${SURVEY_UPLOAD_MAX_BYTES:-5242880}
+  SURVEY_UPLOAD_QUOTA_BYTES: ${SURVEY_UPLOAD_QUOTA_BYTES:-104857600}
+  SURVEY_UPLOAD_RETENTION_DAYS: ${SURVEY_UPLOAD_RETENTION_DAYS:-90}
+
+x-upload-storage: &upload-storage
+  type: bind
+  source: ${PRIVATE_RESPONSE_DIR:?Set PRIVATE_RESPONSE_DIR to a dedicated absolute private directory}
+  target: /private-responses
+  bind:
+    create_host_path: false
+
+services:
+  api:
+    environment: *upload-settings
+    volumes:
+      - *upload-storage
+  jobs:
+    environment: *upload-settings
+    volumes:
+      - *upload-storage

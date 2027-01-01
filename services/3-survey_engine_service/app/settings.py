@@ -154,3 +154,12 @@ SURVEY_AI_TIMEOUT = max(1, min(90, config('AI_TIMEOUT', default=90, cast=int)))
 # When true, an organization admin without a confirmed TOTP factor is refused
 # on member-admin endpoints (see apis/extras.py admin()).
 MFA_REQUIRED_FOR_ADMINS = config('MFA_REQUIRED_FOR_ADMINS', default=not DEBUG, cast=bool)
+
+BILLING_SIMULATION = config('BILLING_SIMULATION', default=False, cast=bool)
+
+# Private response files are unavailable until both storage and scanner are configured.
+SURVEY_UPLOAD_ROOT = config('SURVEY_UPLOAD_ROOT', default='')
+SURVEY_UPLOAD_SCANNER = config('SURVEY_UPLOAD_SCANNER', default='')
+SURVEY_UPLOAD_MAX_BYTES = config('SURVEY_UPLOAD_MAX_BYTES', default=5 * 1024 * 1024, cast=int)
+SURVEY_UPLOAD_QUOTA_BYTES = config('SURVEY_UPLOAD_QUOTA_BYTES', default=100 * 1024 * 1024, cast=int)
+SURVEY_UPLOAD_RETENTION_DAYS = config('SURVEY_UPLOAD_RETENTION_DAYS', default=90, cast=int)

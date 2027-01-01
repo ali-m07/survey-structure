@@ -74,6 +74,11 @@ def purge_expired(dry_run=False, now=None):
                 submission__survey__tenant_id=tenant,
                 submission__submitted_at__lt=cutoff,
             ).exclude(answer_text='', answer_value={})
+            if not dry_run:
+                from ..models import ResponseUpload
+                ResponseUpload.objects.filter(
+                    submission__survey__tenant_id=tenant, submission__submitted_at__lt=cutoff,
+                ).delete()
             record('answers', qs.count() if dry_run else qs.update(answer_text='', answer_value={}))
         if 'audit_events' in kinds:
             qs = AuditEvent.objects.filter(tenant_id=tenant, created_at__lt=cutoff)

@@ -1,7 +1,7 @@
 import secrets
 import uuid
 from datetime import timedelta
-from django.db import IntegrityError, connections, transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -43,7 +43,7 @@ def available(survey, token=None):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
-def public_survey(request, pk):
+def public_survey(request, pk, offline=False):
     survey = get_object_or_404(Survey, pk=pk)
     participant = available(survey, request.query_params.get('token'))
     if participant and not anonymous(survey, participant):
@@ -60,7 +60,29 @@ def public_survey(request, pk):
     if anonymous(survey, participant):
         data['settings']['partial_responses'] = {'enabled': False}
         data['settings']['anonymous'] = True
+    if offline:
+        if not offline_allowed(survey):
+            return Response({'code': 'offline_unavailable'}, status=403)
+        from django.core import signing
+        data['offline'] = {
+            'revision': survey.published_revision,
+            'ticket': signing.dumps(offline_identity(survey, participant), salt='survey.offline'),
+            'ttl_seconds': 86400,
+        }
+        return Response(data, headers={'Cache-Control': 'private, no-store'})
     return Response(data)
+
+
+def offline_allowed(survey):
+    return (survey.settings.get('offline') is True and survey.published_revision is not None
+            and not survey.settings.get('sensitive') and not survey.settings.get('exam'))
+
+
+def offline_identity(survey, participant):
+    from django.utils.crypto import salted_hmac
+    binding = salted_hmac('offline.invite', str(participant.pk), algorithm='sha256').hexdigest() if participant else None
+    return [survey.pk, survey.published_revision, binding]
+
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -154,6 +176,9 @@ def create_response_session(request, pk):
     if not isinstance(is_test, bool): raise ValidationError({'is_test': 'Must be true or false.'})
     existing = ResponseSession.objects.filter(survey=survey, response_id=response_id).first()
     if existing:
+        if Question.objects.filter(section__survey=survey, question_type='file_upload').exists():
+            from app.surveys.services.uploads import check_token
+            check_token(existing, request.headers.get('X-Resume-Token'))
         if existing.revision != survey.published_revision:
             raise ValidationError('This session belongs to another published revision.')
         if existing.participant_id and (participant is None or participant.pk != existing.participant_id):
@@ -228,15 +253,19 @@ def response_session_detail(request, pk, response_id):
     if 'answers' in data:
         answers = data['answers']
         if not isinstance(answers, dict): raise ValidationError({'answers': 'Expected an object mapping question IDs to values.'})
-        question_ids = set(Question.objects.filter(section__survey=survey).values_list('pk', flat=True))
+        question_types = dict(Question.objects.filter(section__survey=survey).values_list('pk', 'question_type'))
         cleaned = {}
         for key, value in answers.items():
             if isinstance(key, bool): raise ValidationError({'answers': 'Invalid question ID.'})
             if isinstance(key, int): question_id = key
             elif isinstance(key, str) and key.isdigit(): question_id = int(key)
             else: raise ValidationError({'answers': 'Invalid question ID.'})
-            if question_id not in question_ids:
+            if question_id not in question_types:
                 raise ValidationError({'answers': f'Question {question_id} is not part of this survey.'})
+            if question_types[question_id] == 'file_upload' and value not in (None, ''):
+                from app.surveys.services.uploads import require_enabled, owned_upload
+                require_enabled()
+                owned_upload(session, question_id, value)
             cleaned[str(question_id)] = value
         session.answers = cleaned
     if 'page' in data:
@@ -262,7 +291,7 @@ def response_session_detail(request, pk, response_id):
 @permission_classes([AllowAny])
 @throttle_classes([SubmissionThrottle])
 @transaction.atomic
-def submit(request, pk):
+def submit(request, pk, offline=False):
     if not isinstance(request.data,dict): raise ValidationError('Expected an object.')
     # X-15: no survey-row lock here. Concurrent submissions used to serialize
     # on the Survey row (the dominant capacity cost); uniqueness is enforced
@@ -278,6 +307,26 @@ def submit(request, pk):
             owner = participant_for_token(survey, token) if token else None
             if owner is None or owner.pk != previous.participant_id: raise ValidationError('Invalid invitation token.')
         return Response({'id':previous.id,'status':'completed'})
+    if offline:
+        from django.core import signing
+        survey = get_object_or_404(Survey.objects.select_for_update(), pk=pk)
+        if not offline_allowed(survey):
+            return Response({'code': 'offline_unavailable'}, status=403)
+        ticket = request.data.get('ticket')
+        if not isinstance(ticket, str) or len(ticket) > 512:
+            raise ValidationError('Invalid ticket.')
+        try:
+            identity = signing.loads(ticket, salt='survey.offline', max_age=86400)
+        except signing.SignatureExpired:
+            return Response({'code': 'ticket_expired'}, status=409)
+        except signing.BadSignature:
+            raise ValidationError('Invalid ticket.')
+        if identity[:2] != [survey.pk, survey.published_revision]:
+            return Response({'code': 'version_conflict'}, status=409)
+        try:
+            survey_open(survey)
+        except ValidationError:
+            return Response({'code': 'survey_closed'}, status=409)
     session = ResponseSession.objects.select_for_update().filter(survey=survey, response_id=response_id).first()
     resume_token = request.data.get('resume_token') or request.headers.get('X-Resume-Token')
     if session and resume_token is not None and (
@@ -289,6 +338,8 @@ def submit(request, pk):
         # cannot be re-identified without the client resending it.
         token = session.participant.token
     participant = available(survey, token)
+    if offline and identity != offline_identity(survey, participant):
+        return Response({'code': 'invitation_mismatch'}, status=403)
     if session and session.revision != survey.published_revision:
         raise ValidationError('This session belongs to another published revision.')
     if session and session.participant_id and (participant is None or participant.pk != session.participant_id):
@@ -326,42 +377,26 @@ def submit(request, pk):
     if private and session:
         raise ValidationError('Anonymous submissions cannot use saved sessions.')
     try:
-        submission = Submission.objects.create(
-            survey=survey, participant=None if private else participant, response_id=response_id,
-            revision=survey.published_revision, metadata=metadata,
-            ip_address=None if private else request.META.get('REMOTE_ADDR'),
-        )
+        with transaction.atomic():
+            submission = Submission.objects.create(
+                survey=survey, participant=None if private else participant, response_id=response_id,
+                revision=survey.published_revision, metadata=metadata,
+                ip_address=None if private else request.META.get('REMOTE_ADDR'),
+            )
     except IntegrityError:
-        # Lost the unique_survey_response_id race with a concurrent retry of
-        # the same response_id: return the winner's row like the fast path.
-        # On PostgreSQL the constraint abort poisons this thread's connection:
-        # the lookup runs on a brand-new connection via the secondary alias.
-        # The winner's row may not be committed yet (its own atomic block is
-        # still open), so poll briefly on a fresh connection before giving up.
-        from time import monotonic, sleep
-        from django.conf import settings as dj_settings
-        from django.db import ConnectionHandler
-        row = None
-        deadline = monotonic() + 5.0
-        while row is None and monotonic() < deadline:
-            try:
-                probe = ConnectionHandler(dj_settings.DATABASES)
-                try:
-                    cursor = probe['default'].cursor()
-                    cursor.execute(
-                        'SELECT id FROM submissions WHERE survey_id = %s AND response_id = %s LIMIT 1',
-                        [survey.pk, response_id],
-                    )
-                    row = cursor.fetchone()
-                finally:
-                    probe.close_all()
-            except Exception:
-                row = None
-            if row is None:
-                sleep(0.05)
-        if row is None:
+        # The savepoint rollback leaves the transaction usable. At READ COMMITTED
+        # the winning transaction is visible once the unique check unblocks.
+        previous = survey.submissions.filter(response_id=response_id).first()
+        if not previous:
             raise
-        return Response({'id': row[0], 'status': 'completed'})
+        if previous.participant_id and (not participant or previous.participant_id != participant.pk):
+            raise ValidationError('Invalid invitation token.')
+        return Response({'id': previous.id, 'status': 'completed'})
+    from app.surveys.services.billing import record_usage
+    record_usage(survey.tenant_id, 'submission', f'{survey.pk}/{response_id}')
+    if any(q.question_type == 'file_upload' for q in visible):
+        from app.surveys.services.uploads import bind_uploads
+        bind_uploads(submission, session, resume_token, allowed, values)
     Answer.objects.bulk_create([
         Answer(
             submission=submission,
