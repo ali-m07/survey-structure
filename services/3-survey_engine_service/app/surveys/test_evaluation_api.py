@@ -117,6 +117,34 @@ class EvaluationFlow(TestCase):
         self.assertEqual(result['others'], 3)
         self.assertEqual(result['competencies'][0]['self'], 4)
 
+    def test_workspace_360_honors_organization_privacy_policy(self):
+        from decimal import Decimal
+        from .models import OrganizationPrivacyPolicy
+
+        self.login('lead')
+        OrganizationPrivacyPolicy.objects.create(tenant_id='two', min_group_size=9)
+        self.assertEqual(self.client.get(self.url).data['spaces'][0]['min_group_size'], 3)
+        OrganizationPrivacyPolicy.objects.create(
+            tenant_id='one', min_group_size=4, org_report_min=8, coverage_threshold=Decimal('0.850'))
+        self.assertEqual(self.client.get(self.url).data['spaces'][0]['min_group_size'], 4)
+        self.data.update(pattern='360', peers=['p1', 'p2', 'p3'], reports=['r1', 'r2', 'r3'])
+        self.assertEqual(self.post(self.url, self.data).status_code, 400)
+        self.assertFalse(self.space.evaluations.exists())
+        for group, name in [('peers', 'p4'), ('reports', 'r4')]:
+            user = User.objects.create_user(name)
+            member = Membership.objects.create(user=user, tenant_id='one', role='viewer')
+            SpaceMembership.objects.create(space=self.space, membership=member, role='viewer')
+            self.data[group].append(name)
+        self.launch()
+        cycle = self.space.evaluations.get()
+        self.assertEqual((cycle.min_group_size, cycle.org_report_min, cycle.coverage_threshold),
+                         (4, 8, Decimal('0.850')))
+        self.assertEqual(dict(cycle.groups.values_list('kind', 'min_raters')),
+                         {'self': 1, 'manager': 1, 'peer': 4, 'direct_report': 4})
+        self.assertEqual(self.client.get(self.url).data['cycles'][0]['min_group_size'], 4)
+        self.login('p1')
+        self.assertEqual(self.client.get(self.url).data['tasks'][0]['min_group_size'], 4)
+
     def test_360(self):
         self.data.update(pattern='360', peers=['p1', 'p2', 'p3'], reports=['r1', 'r2', 'r3'])
         self.launch()

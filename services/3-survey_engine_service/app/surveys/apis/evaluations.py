@@ -1,5 +1,6 @@
 """Confidential, account-bound 180 and 360 assessments."""
 import secrets
+from decimal import Decimal
 from uuid import uuid4
 
 from django.db import transaction, IntegrityError
@@ -14,7 +15,7 @@ from rest_framework.response import Response
 from ..models import (
     AuditEvent, Behavior, Competency, CompetencyFramework, CycleAssignment,
     CycleGroup, CycleSubject, DirectoryPerson, EvaluationCycle, EvaluationResponse, Membership,
-    ReportRelease, ScoreRun,
+    OrganizationPrivacyPolicy, ReportRelease, ScoreRun,
 )
 from .access import allowed_spaces, organization_member, permissions_for
 from ..services import development
@@ -76,6 +77,19 @@ def operator_allowed(member, space):
             and 'edit_surveys' in permissions_for(member, space))
 
 
+def workspace_policy(tenant_id, lock=False):
+    """Keep the workspace defaults when an organization allows a lower floor."""
+    policies = OrganizationPrivacyPolicy.objects
+    if lock:
+        policies = policies.select_for_update()
+    policy = policies.filter(tenant_id=tenant_id).first() or OrganizationPrivacyPolicy()
+    return {
+        'min_group_size': max(3, policy.min_group_size),
+        'org_report_min': max(5, policy.org_report_min),
+        'coverage_threshold': max(Decimal('0.600'), policy.coverage_threshold),
+    }
+
+
 def assign(cycle, subject, group, user):
     return CycleAssignment.objects.create(
         cycle=cycle, subject=subject, group=group, round_number=cycle.revision,
@@ -92,8 +106,9 @@ def launch(request):
     space = get_object_or_404(allowed_spaces(request, True).select_for_update(), pk=data['space'])
     if not operator_allowed(member, space):
         raise PermissionDenied()
+    policy = workspace_policy(member.tenant_id, lock=True)
     full = data['pattern'] == '360'
-    if (full and min(len(data['peers']), len(data['reports'])) < 3) or (
+    if (full and min(len(data['peers']), len(data['reports'])) < policy['min_group_size']) or (
         not full and (data['peers'] or data['reports'])
     ):
         raise ValidationError('Invalid rater group sizes.')
@@ -138,7 +153,7 @@ def launch(request):
     cycle = EvaluationCycle.objects.create(
         tenant_id=member.tenant_id, space=space, name=data['name'], pattern=data['pattern'],
         framework=framework, created_by_id=owner, reviewer=people[data['reviewer']],
-        status='open', starts_at=timezone.now())
+        status='open', starts_at=timezone.now(), **policy)
     person = people[data['subject']]
     subject = CycleSubject.objects.create(cycle=cycle, user=person, name=person.username, email=person.email)
     groups = [('self', 0, [person.username]), ('manager', 40 if full else 100, [data['manager']])]
@@ -146,7 +161,7 @@ def launch(request):
         groups.extend([('peer', 30, data['peers']), ('direct_report', 30, data['reports'])])
     for order, (kind, weight, raters) in enumerate(groups):
         group = CycleGroup.objects.create(cycle=cycle, kind=kind, name=kind, weight=weight,
-                                          min_raters=3 if order >= 2 else 1, order=order)
+                                          min_raters=policy['min_group_size'] if order >= 2 else 1, order=order)
         for username in raters:
             assign(cycle, subject, group, people[username])
     event(request, cycle, 'launch')
@@ -177,7 +192,8 @@ def index(request):
         except IntegrityError:
             return Response({'code': 'cycle_conflict'}, status=409)
     member = organization_member(request)
-    spaces = [{'id': sp.pk, 'name': sp.name,
+    minimum = workspace_policy(member.tenant_id)['min_group_size']
+    spaces = [{'id': sp.pk, 'name': sp.name, 'min_group_size': minimum,
                'users': [row.user.username for row in directory(sp, request.user)]}
               for sp in allowed_spaces(request) if operator_allowed(member, sp)]
     visible = cycles(request)
@@ -189,7 +205,8 @@ def index(request):
         assignments = cycle.assignments.filter(round_number=cycle.revision)
         if manage or reviewer or subject.user_id == request.user.pk:
             rows.append(dict(id=cycle.pk, name=cycle.name, pattern=cycle.pattern, status=cycle.status,
-                             subject=subject.name, submitted=assignments.filter(status='submitted').count() if manage else 0,
+                             subject=subject.name, min_group_size=cycle.min_group_size,
+                             submitted=assignments.filter(status='submitted').count() if manage else 0,
                              total=assignments.count() if manage else 0, can_manage=manage,
                              can_approve=reviewer and cycle.status == 'computed',
                              can_report=released or (reviewer and cycle.status in ('computed', 'approved'))))
@@ -208,7 +225,7 @@ def index(request):
                 text = texts[0 if own else 1]
             questions.append({'code': behavior.code, 'text': text, 'anchors': behavior.anchors})
         tasks.append(dict(id=task.pk, subject=task.subject.name, role=task.group.kind,
-                          cycle_name=task.cycle.name, questions=questions))
+                          cycle_name=task.cycle.name, questions=questions, min_group_size=task.cycle.min_group_size))
     feedback = list(development.pending(request.user, visible).values(
         'id', 'subject__cycle_id', 'subject__name', 'title', 'behavior_code', 'baseline', 'target',
         'feedback_requested_at', 'evidence'))

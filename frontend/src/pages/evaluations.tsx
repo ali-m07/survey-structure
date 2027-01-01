@@ -9,12 +9,14 @@ import { useLocale } from "../i18n/LocaleProvider";
 import { ApiError, apiClient, SURVEY_API } from "../services/api";
 import css from "../styles/Evaluations.module.css";
 
-type Space = { id: number; name: string; users: string[] };
+type Space = { min_group_size?: number; id: number; name: string; users: string[] };
 type Task = {
+  min_group_size?: number;
   id: number; cycle_name: string; role: string; subject: string;
   questions: { code: string; text: string; anchors?: string[] }[];
 };
 type Cycle = {
+  min_group_size?: number;
   id: number; name: string; pattern: string; subject: string;
   status: string; submitted: number; total: number;
   can_manage: boolean; can_approve: boolean; can_report: boolean;
@@ -48,7 +50,11 @@ const groups = ["peers", "reports"] as const;
 
 function useLabels() {
   const { t } = useTranslation("app");
-  return (key: string) => t("evaluation." + key);
+  const { locale } = useLocale();
+  return (key: string, minimum = 3) => t("evaluation." + key, {
+    minimum: minimum.toLocaleString(locale),
+    required: (3 + 2 * minimum).toLocaleString(locale),
+  });
 }
 
 function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
@@ -60,9 +66,10 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
   const [choices, setChoices] = useState<Record<string, string>>(() => Object.create(null));
   const space = spaces.find(item => item.id === spaceId) ?? spaces[0];
   const multi = pattern === "360";
+  const minimum = space.min_group_size ?? 3;
   const members = (group: string) => Object.keys(choices).filter(user => choices[user] === group);
   const ready = people.every(role => members(role).length === 1) &&
-    (!multi || groups.every(group => members(group).length >= 3));
+    (!multi || groups.every(group => members(group).length >= minimum));
 
   function assign(role: string, username: string, single: boolean) {
     const next = Object.fromEntries(Object.entries(choices).filter(([user, current]) =>
@@ -142,7 +149,7 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
       </button>
     </fieldset>
     <p>{label("independent")}</p>
-    {space.users.length < (multi ? 9 : 3) && <p className={css.warning}>{label(multi ? "nine" : "three")}</p>}
+    {space.users.length < (multi ? 3 + 2 * minimum : 3) && <p className={css.warning}>{label(multi ? "nine" : "three", minimum)}</p>}
     <div className={css.grid}>
       {people.map(role => <label key={role}>{label(role)}
         <select value={members(role)[0] || ""} required onChange={event => assign(role, event.target.value, true)}>
@@ -153,7 +160,7 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
     </div>
     {multi && <div className={css.grid}>{groups.map(group =>
       <fieldset key={group} className={css.group}>
-        <legend>{label(group)} · {members(group).length}</legend>
+        <legend>{label(group, minimum)} · {members(group).length}</legend>
         <div>{space.users.map(user => <label key={user}>
           <input type="checkbox" checked={choices[user] === group}
             disabled={Object.prototype.hasOwnProperty.call(choices, user) && choices[user] !== group}
@@ -162,7 +169,7 @@ function Creation({spaces, submit}: {spaces: Space[]; submit: Mutate}) {
         </label>)}</div>
       </fieldset>
     )}</div>}
-    <p className={css.note}>{label("privacy")}</p>
+    <p className={css.note}>{label("privacy", minimum)}</p>
     <div className={css.row}>
       <span>{label("assignments")} · {2 + members("peers").length + members("reports").length}</span>
       <button className={css.primary} disabled={!ready}>{label("launch")}</button>
@@ -184,7 +191,7 @@ function AnswerForm({task, submit}: {task: Task; submit: Mutate}) {
       }));
       void submit("tasks/" + task.id + "/", {answers}, "submitted");
     }}>
-      <p className={css.note}>{label("privacy")}</p>
+      <p className={css.note}>{label("privacy", task.min_group_size)}</p>
       {task.questions.map((question,index) => <fieldset className={css.question} key={question.code}>
         <legend dir="auto">{question.text}</legend>
         <div className={css.scale}>{[1,2,3,4,5,"na"].map(value =>
@@ -256,7 +263,7 @@ function Results({report, cycle, submit, download}: {report: Report; cycle: Cycl
       </div>)}</dl>
     </details>
     <p>{label("basis")}</p>
-    <p>{label(cycle.pattern === "360" ? "weights360" : "weights180")}</p>
+    <p>{label(cycle.pattern === "360" ? "weights360" : "weights180", cycle.min_group_size)}</p>
     {report.comparison && report.others_100 != null && <p>
       {label("previousPeriod")} · <bdi>{report.comparison.cycle}</bdi>
       {" · "}{display(report.comparison.others_100)} → {display(report.others_100)} / 100
