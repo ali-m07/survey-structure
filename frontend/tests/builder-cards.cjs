@@ -26,6 +26,8 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
         id: 8, can_edit: true, title: "Test", status: "draft", revision: 1, settings: {},
         sections: [{ id: 4, title: "Section", description: "", questions }, { id: 5, title: "Other", description: "", questions: [] }],
       };
+      let imported = false;
+      let generated = false;
       await page.route("**/api/v1/survey/**", async route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
@@ -45,10 +47,19 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
         };
         else if (path.endsWith("/delivery-events/")) json = { count: 0, counts: { bounced: 0, complained: 0, sent: 0, dropped: 0 }, results: [] };
         else if (path.endsWith("/tracking/")) json = {
-          campaigns: [], states: {}, count: 0, total: 0, results: [], unlinked: 0,
+          campaigns: [], states: {}, count: 0, total: imported ? 2 : 0, results: [],
+          unlinked: imported && !generated ? 2 : 0,
           completion_rate: null, denominator: 0, excluded: 0,
         };
-        else if (path.endsWith("/import/preview/")) {
+        else if (path.endsWith("/import/")) {
+          assert.ok(request.postDataBuffer().includes("two@example.com"));
+          imported = true;
+          json = { created: 2, existing: 0, duplicates: 0, invalid: 0, invalid_rows: [] };
+        } else if (path.endsWith("/generate-links/")) {
+          assert.ok(imported);
+          generated = true;
+          json = { created: 2 };
+        } else if (path.endsWith("/import/preview/")) {
           assert.ok(request.postDataBuffer().includes("one@example.com"));
           json = { total_rows: 2, new: 2, existing: 0, duplicates: 0, invalid: 0, invalid_rows: [], sample: [] };
         } else if (path.endsWith("/move-section/")) {
@@ -134,6 +145,13 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       await page.getByRole("button", {name: "بررسی ایمیل‌ها", exact: true}).click();
       await preview;
       await page.locator('strong[role="status"]').waitFor();
+      await page.getByRole("button", {name: "افزودن مخاطبان", exact: true}).click();
+      await page.getByRole("button", {name: /ساخت لینک‌ها/}).click();
+      await page.getByRole("button", {name: /دانلود همهٔ لینک‌ها/}).waitFor();
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(
+        button => button.textContent.includes("دانلود همهٔ لینک‌ها") && !button.disabled
+      ));
+      assert.ok(generated);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await page.goto(origin + "/analytics");
       const nav = page.locator('nav').filter({ has: page.locator('a[href="/ai-insights"]') });
