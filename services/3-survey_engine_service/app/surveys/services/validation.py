@@ -15,6 +15,56 @@ def ordered_questions(survey):
 def questions(survey):
     return [q for section in ordered_questions(survey) for q in section.questions.order_by('order','id')]
 
+# Process-local cache of published survey structures (X-16). Published
+# structures are immutable: every authoring path guards with editable(survey)
+# (apis/access.py), which refuses any change while status != 'draft', and
+# publishing creates a new published_revision. Keying the cache by
+# (survey pk, published_revision) therefore needs no explicit invalidation:
+# a publish bumps the revision and the next submit populates a fresh entry.
+# Only the public read paths use this (cached_questions); admin/authoring
+# paths keep the uncached questions() so drafts always hit the database.
+# The cache is disabled under DEBUG and for the whole test process: Django's
+# test runner forces settings.DEBUG=False (DiscoverRunner passes
+# debug_mode=False to setup_test_environment), so DEBUG alone cannot keep
+# the cache out of the suite; setup_test_environment marks the process via
+# django.test.utils._TestState.saved_data for the duration of a run, and
+# test-database rollbacks reuse primary keys, which would otherwise let one
+# test resurrect a previous test's stale cache entry. Size-capped, no
+# dependencies.
+_STRUCTURE_CACHE_MAX = 64
+_structure_cache = {}
+
+def _in_test_environment():
+    try:
+        from django.test.utils import _TestState
+    except ImportError:  # pragma: no cover - django.test is always available
+        return False
+    return hasattr(_TestState, 'saved_data')
+
+def _cache_enabled():
+    from django.conf import settings
+    if getattr(settings, 'DEBUG', False):
+        return False
+    return not _in_test_environment()
+
+def cached_questions(survey):
+    """questions() for an immutable published structure, cached per process.
+
+    Same result as questions(survey): the ordered Question instances of the
+    survey. Safe only because the submit path validates against the published
+    revision and published structures never mutate; see the module notes above.
+    """
+    if not _cache_enabled() or survey.published_revision is None:
+        return questions(survey)
+    key = (survey.pk, survey.published_revision)
+    cached = _structure_cache.get(key)
+    if cached is None:
+        cached = questions(survey)
+        if len(_structure_cache) >= _STRUCTURE_CACHE_MAX:
+            _structure_cache.clear()
+        _structure_cache[key] = cached
+    return cached
+
 from .logic import matches, path, validate_flow
 
 def validate_presentation(kind, rules):

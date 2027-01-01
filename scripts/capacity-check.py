@@ -63,6 +63,9 @@ Options:
   --timeout SECONDS   Per-request timeout (default: 60)
   --output PATH       JSON report path (default: test-results/capacity/report.json)
   --allow-remote      Permit a non-localhost base URL
+  --measure-saves     Also measure partial-response session saves: create N
+                      sessions and PUT partial answers at the same concurrency,
+                      reporting save latency (p50/p95/p99) in the report
   --help              Show this help and exit
 
 Environment:
@@ -75,6 +78,9 @@ Notes:
     published unless --survey is supplied.
   - Each virtual respondent sends a distinct X-Forwarded-For address so the
     shared-IP submission throttle models distinct clients.
+  - Submission receipts (the id the API returns) are checked for uniqueness:
+    every request must produce one distinct receipt and no receipt may be
+    lost or duplicated (the response_id is unique per request).
   - The report describes only the measured run; it is not a capacity guarantee.
   - Exits non-zero when p95 exceeds --budget-ms or any submission errors occur.
 """
@@ -91,6 +97,7 @@ def parse_args(argv):
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--allow-remote", action="store_true")
+    parser.add_argument("--measure-saves", action="store_true")
     parser.add_argument("--help", action="store_true")
     return parser.parse_args(argv)
 
@@ -248,6 +255,7 @@ def run_submissions(base, survey_id, answers, requests_count, concurrency, timeo
         started = time.perf_counter()
         status = None
         error = None
+        receipt = None
         try:
             response = client.post(
                 url,
@@ -259,16 +267,78 @@ def run_submissions(base, survey_id, answers, requests_count, concurrency, timeo
                 timeout=timeout,
             )
             status = response.status_code
+            if status in (200, 201):
+                try:
+                    receipt = response.json().get("id")
+                except ValueError:
+                    receipt = None
             if status not in (200, 201):
                 error = f"HTTP {status}: {response.text[:160]}"
         except requests.RequestException as exc:
             error = str(exc)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
-        results[index] = {"status": status, "error": error, "ms": elapsed_ms}
+        results[index] = {"status": status, "error": error, "ms": elapsed_ms, "receipt": receipt}
 
     started_wall = time.perf_counter()
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         list(pool.map(submit, range(requests_count)))
+    wall_seconds = time.perf_counter() - started_wall
+    return results, wall_seconds
+
+
+def run_session_saves(base, survey_id, answers, requests_count, concurrency, timeout):
+    """Create partial-response sessions and PUT partial answers (additive
+    instrumentation, only run with --measure-saves). Each virtual respondent
+    starts one session and saves one partial answer page, so the measured
+    latency is the session-create + save pair as respondents experience it."""
+    sessions_url = f"{base}{API_PREFIX}/public/surveys/{survey_id}/sessions/"
+    thread_state = threading.local()
+    results = [None] * requests_count
+
+    def session():
+        if not hasattr(thread_state, "session"):
+            thread_state.session = requests.Session()
+        return thread_state.session
+
+    def save(index):
+        response_id = str(uuid.uuid4())
+        client = session()
+        headers = {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": f"10.{(index >> 16) & 255}.{(index >> 8) & 255}.{index & 255}",
+        }
+        started = time.perf_counter()
+        status, error = None, None
+        try:
+            created = client.post(
+                sessions_url, json={"response_id": response_id, "consent": True},
+                headers=headers, timeout=timeout,
+            )
+            status = created.status_code
+            if status == 201:
+                resume_token = created.json().get("resume_token")
+                partial = {str(row["question"]): row["value"] for row in answers[:10]}
+                saved = client.put(
+                    f"{sessions_url}{response_id}/",
+                    json={"answers": partial, "page": 1},
+                    headers={**headers, "X-Resume-Token": resume_token},
+                    timeout=timeout,
+                )
+                status = saved.status_code
+                if saved.status_code not in (200, 201):
+                    error = f"HTTP {saved.status_code}: {saved.text[:160]}"
+            elif status not in (200, 201):
+                error = f"HTTP {status}: {created.text[:160]}"
+        except requests.RequestException as exc:
+            error = str(exc)
+        results[index] = {
+            "status": status, "error": error,
+            "ms": (time.perf_counter() - started) * 1000.0,
+        }
+
+    started_wall = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        list(pool.map(save, range(requests_count)))
     wall_seconds = time.perf_counter() - started_wall
     return results, wall_seconds
 
@@ -302,6 +372,12 @@ def main(argv=None):
         results, wall_seconds = run_submissions(
             base, survey_id, answers, args.requests, args.concurrency, args.timeout
         )
+        save_results = None
+        save_wall_seconds = None
+        if args.measure_saves:
+            save_results, save_wall_seconds = run_session_saves(
+                base, survey_id, answers, args.requests, args.concurrency, args.timeout
+            )
     except Exception as exc:  # noqa: BLE001 - surface setup errors plainly
         print(f"Capacity check setup failed: {exc}", file=sys.stderr)
         return 1
@@ -313,10 +389,22 @@ def main(argv=None):
         key = str(item["status"]) if item["status"] is not None else "exception"
         status_counts[key] = status_counts.get(key, 0) + 1
     error_rate = len(failures) / len(results) if results else 0.0
+    # Receipt integrity: every successful submit must return one distinct
+    # submission id. A missing or duplicated receipt means a lost or doubled
+    # submission even when the HTTP status was 2xx.
+    receipts = [item["receipt"] for item in results if item["error"] is None]
+    unique_receipts = len(set(receipts))
+    duplicate_receipts = len(receipts) - unique_receipts
+    missing_receipts = sum(1 for item in receipts if item is None)
+    receipts_ok = (
+        len(receipts) == len(results)
+        and unique_receipts == len(receipts)
+        and missing_receipts == 0
+    )
     p50 = percentile(latencies, 50)
     p95 = percentile(latencies, 95)
     p99 = percentile(latencies, 99)
-    budget_passed = p95 is not None and p95 <= args.budget_ms and not failures
+    budget_passed = p95 is not None and p95 <= args.budget_ms and not failures and receipts_ok
     report = {
         "tool": "scripts/capacity-check.py",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -348,6 +436,13 @@ def main(argv=None):
             "status_counts": status_counts,
             "wall_seconds": round(wall_seconds, 3),
             "throughput_per_second": round(len(results) / wall_seconds, 3) if wall_seconds > 0 else None,
+            "receipts": {
+                "returned": len(receipts),
+                "unique": unique_receipts,
+                "duplicates": duplicate_receipts,
+                "missing": missing_receipts,
+                "intact": receipts_ok,
+            },
             "latency_ms": {
                 "min": round(min(latencies), 3) if latencies else None,
                 "mean": round(sum(latencies) / len(latencies), 3) if latencies else None,
@@ -367,6 +462,23 @@ def main(argv=None):
             "Publish the run's environment and commit with any capacity claim.",
         ],
     }
+    if args.measure_saves and save_results is not None:
+        save_latencies = [item["ms"] for item in save_results if item["error"] is None]
+        save_failures = [item for item in save_results if item["error"] is not None]
+        report["partial_saves"] = {
+            "requests": len(save_results),
+            "errors": len(save_failures),
+            "wall_seconds": round(save_wall_seconds, 3),
+            "latency_ms": {
+                "min": round(min(save_latencies), 3) if save_latencies else None,
+                "mean": round(sum(save_latencies) / len(save_latencies), 3) if save_latencies else None,
+                "p50": round(percentile(save_latencies, 50), 3) if save_latencies else None,
+                "p95": round(percentile(save_latencies, 95), 3) if save_latencies else None,
+                "p99": round(percentile(save_latencies, 99), 3) if save_latencies else None,
+                "max": round(max(save_latencies), 3) if save_latencies else None,
+            },
+            "note": "Each save request is a session create plus one partial-answer PUT (10 answers).",
+        }
     if status_counts.get("429"):
         report["notes"].append(
             "HTTP 429 responses were returned by the submission throttle; raise or disable the throttle for measurement runs."

@@ -12,7 +12,7 @@ from rest_framework.exceptions import ValidationError
 from app.surveys.models import Survey, Participant, Submission, Answer, Question, ResponseSession
 from .serializers import SurveySerializer
 from app.surveys.services.invite_codes import participant_for_token, token_digest
-from app.surveys.services.validation import questions, path, validate_value
+from app.surveys.services.validation import cached_questions, path, validate_value
 from app.surveys.services.display_order import display_order
 from app.surveys.services.choices import CHOICE_TYPES, selected_ids
 from app.surveys.services.settings_validation import partial_settings
@@ -299,7 +299,10 @@ def submit(request, pk):
     for row in rows:
         if not isinstance(row,dict) or not isinstance(row.get('question'),int) or row['question'] in values: raise ValidationError('Invalid or duplicate question.')
         values[row['question']] = row.get('answer_value', row.get('value',row.get('answer_text')))
-    authored = questions(survey)
+    # X-16: the submit path only serves the published revision, whose structure
+    # is immutable, so the question list comes from the process-local cache
+    # (services/validation.cached_questions). No other submit behaviour changes.
+    authored = cached_questions(survey)
     visible = list(path(authored, values))
     allowed = {q.id:q for q in visible}
     if set(values) - set(allowed): raise ValidationError('Answers contain unknown or hidden questions.')
