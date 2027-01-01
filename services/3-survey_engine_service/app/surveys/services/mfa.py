@@ -46,8 +46,7 @@ def _hotp(key, counter, digits=DIGITS):
 
 def _counter(for_time, step=STEP):
     if isinstance(for_time, datetime):
-        # Naive datetimes are treated as UTC (SQLite reads ``last_used_at``
-        # back naive even when USE_TZ is on); aware ones use their offset.
+        # Interpret legacy naive values as UTC.
         if for_time.tzinfo is None:
             for_time = for_time.replace(tzinfo=timezone.utc)
         seconds = for_time.timestamp()
@@ -65,14 +64,8 @@ def totp_code(secret, for_time, step=STEP, digits=DIGITS):
 
 
 def step_start(counter, step=STEP):
-    """Naive-UTC datetime at the start of a timestep.
-
-    This is stored in ``AdminMFA.last_used_at``. Django with ``USE_TZ=True``
-    persists datetimes in UTC but reads them back **naive** from SQLite (and
-    with PostgreSQL precision to the microsecond), so naive-UTC round-trips
-    exactly while aware datetimes get shifted; see :func:`_counter`.
-    """
-    return datetime.utcfromtimestamp(counter * step)
+    """Store an aware UTC timestep independent of Django's default timezone."""
+    return datetime.fromtimestamp(counter * step, tz=timezone.utc)
 
 
 def verify_totp(secret, code, window=1, for_time=None, last_used_at=None):

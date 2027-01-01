@@ -40,6 +40,8 @@ class TotpServiceTests(TestCase):
         code = mfa_service.totp_code(secret, now)
         accepted = mfa_service.verify_totp(secret, code, for_time=now)
         marker = mfa_service.step_start(accepted)
+        self.assertEqual(marker.tzinfo, timezone.utc)
+        self.assertEqual(mfa_service._counter(marker), accepted)
         # The same code, and codes from earlier steps, are refused afterwards.
         self.assertIsNone(mfa_service.verify_totp(secret, code, for_time=now, last_used_at=marker))
         earlier = mfa_service.totp_code(secret, now - timedelta(seconds=30))
