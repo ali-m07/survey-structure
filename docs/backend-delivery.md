@@ -17,3 +17,20 @@ All routes use /api/v1/survey/. Apply migrations through 0044 before enabling th
 Staging, backup recovery, external destinations and the 100/200-client performance budgets still require an independent deployment. Do not mark cross-stack stories closed on backend tests alone.
 
 PostgreSQL integration run through migration 0044: 605 tests discovered, 604 passed, one skipped because cryptography was installed. Includes concurrent submission, final approval, exam, usage and ownership tests.
+
+## Private response attachments (issue 19)
+
+Apply migration 0045. Keep the feature off until private storage, a maintained antivirus engine and a compatible respondent UI are available. Voice recording remains disabled. The default API image does not install ClamAV.
+
+For a controlled installation build the API and jobs image with /usr/bin/clamscan and a current signature database, and provide a dedicated persistent directory owned by the non-root survey user, mode 0700, outside any public media, static and source roots. Set PRIVATE_RESPONSE_DIR to its absolute host path and merge deployment/compose.uploads.yml after docker-compose.yml. The directory must be exclusive to this deployment. API and jobs need the same volume. Include it in protected backups. Test scanner failures and cleanup before rollout. The limits endpoint checks configuration, not signature freshness.
+
+1. GET uploads/limits/. Hide the control if disabled. By default plain UTF-8 TXT and PDF are accepted up to 5 MiB with 100 MiB per survey. File questions require an online non-anonymous form with linked partial sessions enabled.
+2. POST public/surveys/{id}/sessions/ with the response UUID and any required consent and invitation. Preserve the returned resume_token securely. Retrying a session start on file forms requires X-Resume-Token.
+3. POST multipart file and question to uploads/{survey_id}/sessions/{response_id}/ with X-Resume-Token and, for invitations, X-Invitation-Token. Only a 201 clean result may be bound. Use DELETE on the same route plus {upload_id}/ to abort before submission.
+4. Submit the normal answers array with answer_value set to {"upload_id":"<UUID>"} and the session and invitation credentials. Exports contain an opaque reference, never a public URL.
+5. An authenticated member with response and export rights can POST uploads/{upload_id}/authorize/ then POST uploads/{upload_id}/download/ with the returned ticket within 60 seconds. Rights are checked again at download.
+6. Submitted files expire after SURVEY_UPLOAD_RETENTION_DAYS (default 90) or earlier on answer redaction or submission deletion. The jobs process runs cleanup hourly when storage is configured. Review pending removals via python manage.py cleanup_response_uploads --dry-run. Rejected, abandoned and stale orphan files are covered.
+
+Tests use isolated files and controlled scanner outcomes. Production scanner operation and browser upload progress are not certified by these tests.
+
+PostgreSQL integration through 0045 ran 612 tests, 611 passed and one conditional backup test skipped. After adding draft ownership checks all 16 upload and retention tests passed against PostgreSQL.

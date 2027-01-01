@@ -1213,3 +1213,5 @@ class OwnershipPreview(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(
             fields=['survey', 'actor', 'version'], name='survey_actor_preview')]
+
+from .upload_models import ResponseUpload

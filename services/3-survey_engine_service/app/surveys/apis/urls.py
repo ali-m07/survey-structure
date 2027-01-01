@@ -162,3 +162,4 @@ urlpatterns += [
     path('public/surveys/<int:pk>/offline/', public_survey, {'offline': True}),
     path('public/surveys/<int:pk>/sync/', submit, {'offline': True}),
 ]
+urlpatterns += [path('uploads/', include('app.surveys.apis.uploads'))]

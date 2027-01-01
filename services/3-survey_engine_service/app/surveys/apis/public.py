@@ -176,6 +176,9 @@ def create_response_session(request, pk):
     if not isinstance(is_test, bool): raise ValidationError({'is_test': 'Must be true or false.'})
     existing = ResponseSession.objects.filter(survey=survey, response_id=response_id).first()
     if existing:
+        if Question.objects.filter(section__survey=survey, question_type='file_upload').exists():
+            from app.surveys.services.uploads import check_token
+            check_token(existing, request.headers.get('X-Resume-Token'))
         if existing.revision != survey.published_revision:
             raise ValidationError('This session belongs to another published revision.')
         if existing.participant_id and (participant is None or participant.pk != existing.participant_id):
@@ -250,15 +253,19 @@ def response_session_detail(request, pk, response_id):
     if 'answers' in data:
         answers = data['answers']
         if not isinstance(answers, dict): raise ValidationError({'answers': 'Expected an object mapping question IDs to values.'})
-        question_ids = set(Question.objects.filter(section__survey=survey).values_list('pk', flat=True))
+        question_types = dict(Question.objects.filter(section__survey=survey).values_list('pk', 'question_type'))
         cleaned = {}
         for key, value in answers.items():
             if isinstance(key, bool): raise ValidationError({'answers': 'Invalid question ID.'})
             if isinstance(key, int): question_id = key
             elif isinstance(key, str) and key.isdigit(): question_id = int(key)
             else: raise ValidationError({'answers': 'Invalid question ID.'})
-            if question_id not in question_ids:
+            if question_id not in question_types:
                 raise ValidationError({'answers': f'Question {question_id} is not part of this survey.'})
+            if question_types[question_id] == 'file_upload' and value not in (None, ''):
+                from app.surveys.services.uploads import require_enabled, owned_upload
+                require_enabled()
+                owned_upload(session, question_id, value)
             cleaned[str(question_id)] = value
         session.answers = cleaned
     if 'page' in data:
@@ -387,6 +394,9 @@ def submit(request, pk, offline=False):
         return Response({'id': previous.id, 'status': 'completed'})
     from app.surveys.services.billing import record_usage
     record_usage(survey.tenant_id, 'submission', f'{survey.pk}/{response_id}')
+    if any(q.question_type == 'file_upload' for q in visible):
+        from app.surveys.services.uploads import bind_uploads
+        bind_uploads(submission, session, resume_token, allowed, values)
     Answer.objects.bulk_create([
         Answer(
             submission=submission,

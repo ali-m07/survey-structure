@@ -1,4 +1,6 @@
 import time
+from django.conf import settings
+from django.core.management import call_command
 from django.core.management.base import BaseCommand,CommandError
 from app.surveys.services import webhooks
 from app.surveys.services.delivery_outbox import enqueue_due_reminders, process_due, recover_stuck
@@ -13,7 +15,16 @@ class Command(BaseCommand):
         parser.add_argument('--interval',type=int,default=30)
     def handle(self,*args,**options):
         if options['interval']<5: raise CommandError('Interval must be at least five seconds.')
+        next_cleanup = 0
         while True:
+            if settings.SURVEY_UPLOAD_ROOT and time.monotonic() >= next_cleanup:
+                try:
+                    call_command('cleanup_response_uploads', stdout=self.stdout)
+                except Exception as exc:
+                    self.stderr.write(f'Upload cleanup failed: {exc}')
+                    next_cleanup = time.monotonic() + 300
+                else:
+                    next_cleanup = time.monotonic() + 3600
             try:
                 activate_scheduled_cycles()
                 deliver_pending()
