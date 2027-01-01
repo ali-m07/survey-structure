@@ -46,8 +46,6 @@ from .member_invites import member_invites, member_invite_revoke, accept_invite
 from .ownership import unowned_list, candidates, preview, commit
 from . import exams
 from . import workflows
-from . import panel
-from . import billing
 
 urlpatterns = [
     # Audited owner assignment (A1-3)
@@ -168,34 +166,7 @@ urlpatterns = [
     path('workflows/cases/<int:pk>/attachments/', workflows.case_attachment),
     path('workflows/track/<str:tracking_code>/', workflows.case_track),
     # Research panel (X-11) — appended routes
-    path('panel/members/', panel.members),
-    path('panel/members/import/preview/', panel.members_import_preview),
-    path('panel/members/import/', panel.members_import),
-    path('panel/members/<int:pk>/', panel.member_detail),
-    path('panel/members/<int:pk>/consent/', panel.member_consent),
-    path('panel/members/<int:pk>/optout/', panel.member_optout),
-    path('panel/members/<int:pk>/invite/', panel.member_invite),
-    path('panel/members/<int:pk>/points/', panel.member_points),
-    path('panel/members/<int:pk>/points/reverse/', panel.member_points_reverse),
-    path('panel/members/<int:pk>/contact-caps/', panel.contact_caps),
-    path('panel/segments/', panel.segments),
-    path('panel/segments/<int:pk>/', panel.segment_detail),
-    path('panel/segments/<int:pk>/sample/', panel.segment_sample),
-    path('panel/invitations/', panel.invitation_logs),
-    path('panel/fraud-flags/', panel.fraud_flags),
-    path('panel/fraud-flags/<int:pk>/resolve/', panel.fraud_flag_resolve),
     # Billing and subscription (X-13) — appended routes
-    path('billing/plans/', billing.plans),
-    path('billing/subscription/', billing.subscription),
-    path('billing/subscription/change/', billing.subscription_change),
-    path('billing/subscription/cancel/', billing.subscription_cancel),
-    path('billing/subscription/admin/', billing.subscription_admin),
-    path('billing/usage/', billing.usage),
-    path('billing/usage/events/', billing.usage_events),
-    path('billing/invoices/', billing.invoices),
-    path('billing/invoices/<int:pk>/pay/', billing.invoice_pay),
-    path('billing/invoices/<int:pk>/refund/', billing.invoice_refund),
-    path('billing/alerts/', billing.alerts),
 ]
 
 urlpatterns += [path('studies/', include('app.surveys.apis.studies'))]

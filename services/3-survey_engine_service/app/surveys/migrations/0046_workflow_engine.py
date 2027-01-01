@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ("surveys", "0040_exam_bank"),
+        ("surveys", "0045_response_upload"),
     ]
 
     operations = [
