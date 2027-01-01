@@ -52,6 +52,9 @@ class QAFixture(AuthoringFixture):
 class MemberPermissionBoundaryTests(QAFixture, TestCase):
     def test_cross_tenant_membership_permissions_is_404(self):
         admin, admin_client = self.make_member("org_admin", role="admin")
+        from django.utils import timezone
+        from .models import AdminMFA
+        AdminMFA.objects.create(user=admin.user, confirmed_at=timezone.now())
         other, _ = self.make_member("far_admin", role="admin", org="b")
         response = admin_client.post(
             f"{API}members/{other.id}/permissions/",

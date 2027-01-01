@@ -1030,6 +1030,29 @@ class SurveyViewSet(ScopedViewSet):
         audit(request, 'create.saved_report_view', view)
         return Response(saved_view_payload(view), status=201)
 
+    # --- Audited owner assignment (A1-3) -------------------------------------
+
+    @action(detail=False, methods=['get'], url_path='unowned')
+    def unowned(self, request):
+        from . import ownership as ownership_api
+        return ownership_api.unowned_list(request)
+
+    @action(detail=True, methods=['get'], url_path='owner-candidates')
+    def owner_candidates(self, request, pk=None):
+        from . import ownership as ownership_api
+        return ownership_api.candidates(request, pk)
+
+    @action(detail=True, methods=['post', 'get'], url_path='ownership/preview')
+    def ownership_preview(self, request, pk=None):
+        from . import ownership as ownership_api
+        return ownership_api.preview(request, pk)
+
+    @action(detail=True, methods=['post'], url_path='ownership/commit')
+    @transaction.atomic
+    def ownership_commit(self, request, pk=None):
+        from . import ownership as ownership_api
+        return ownership_api.commit(request, pk)
+
 
 def visible_saved_views(request, survey):
     """Saved views of a survey visible to the caller (shared, own, or any for admins)."""

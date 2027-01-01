@@ -136,7 +136,7 @@ class FileQuestionRejectionTests(AuthoringFixture, TestCase):
     def test_use_template_rejects_stored_file_upload_question(self):
         """Templates are stored structures; a legacy/foreign structure with a
         disabled type must not materialize live questions."""
-        SurveyTemplate.objects.create(
+        template = SurveyTemplate.objects.create(
             tenant_id="a", name="Legacy",
             structure={"id": self.survey.pk, "title": "Legacy", "description": "",
                        "settings": {}, "sections": [
@@ -144,7 +144,7 @@ class FileQuestionRejectionTests(AuthoringFixture, TestCase):
                                {"id": 1, "question_text": "Upload?", "question_type": "file_upload",
                                 "is_required": False, "order": 0, "options": [], "validation_rules": {}}]}]},
         )
-        response = self.client.post(API + "templates/1/use/", {"title": "Copy"}, format="json")
+        response = self.client.post(API + f"templates/{template.pk}/use/", {"title": "Copy"}, format="json")
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(Question.objects.exclude(pk=self.score.pk).exists())
 
@@ -274,6 +274,9 @@ class PolicyAndRoleAuditTests(TestCase):
 
     def setUp(self):
         self.admin = User.objects.create_user("role_admin")
+        from django.utils import timezone
+        from .models import AdminMFA
+        AdminMFA.objects.create(user=self.admin, confirmed_at=timezone.now())
         Membership.objects.create(user=self.admin, tenant_id="a", role="admin")
         self.client = APIClient()
         self.client.force_authenticate(self.admin)

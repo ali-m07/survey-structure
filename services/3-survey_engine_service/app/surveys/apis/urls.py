@@ -43,8 +43,30 @@ from .bounces import delivery_events, participant_delivery_events, reconcile_unc
 from .org_policy import org_policy
 from . import ai_insights
 from .member_invites import member_invites, member_invite_revoke, accept_invite
+from .ownership import unowned_list, candidates, preview, commit
+from . import exams
 
 urlpatterns = [
+    # Audited owner assignment (A1-3)
+    path('surveys/unowned/', unowned_list),
+    path('surveys/<int:pk>/owner-candidates/', candidates),
+    path('surveys/<int:pk>/ownership/preview/', preview),
+    path('surveys/<int:pk>/ownership/commit/', commit),
+    # Exam module (X-9)
+    path('exams/surveys/<int:pk>/config/', exams.exam_config),
+    path('exams/surveys/<int:pk>/items/', exams.exam_items),
+    path('exams/items/<int:pk>/', exams.exam_item_detail),
+    path('exams/surveys/<int:pk>/attempts/start/', exams.exam_attempt_start),
+    path('exams/surveys/<int:pk>/attempts/', exams.exam_attempts),
+    path('exams/surveys/<int:pk>/release/', exams.exam_release),
+    path('exams/surveys/<int:pk>/unrelease/', exams.exam_unrelease),
+    path('exams/attempts/<int:pk>/grade/', exams.exam_attempt_grade),
+    path('exams/attempts/<int:pk>/certificate/', exams.exam_certificate_issue),
+    path('exams/attempts/<str:token>/submit/', exams.exam_attempt_submit),
+    path('exams/attempts/<str:token>/result/', exams.exam_result),
+    path('exams/attempts/<str:token>/', exams.exam_attempt_view),
+    path('exams/certificates/<str:code>/', exams.exam_certificate_verify),
+    path('exams/certificates/<str:code>/revoke/', exams.exam_certificate_revoke),
     path('ai-policy/', ai_policy),
     path('evaluation/org-policy/', org_policy),
     path('surveys/<int:pk>/ai/translate/', ai_insights.translate),
@@ -131,3 +153,12 @@ urlpatterns = [
     path('', include(router.urls)),
 ]
 
+urlpatterns += [path('studies/', include('app.surveys.apis.studies'))]
+urlpatterns += [path('operations/', include('app.surveys.apis.operations'))]
+urlpatterns += [path('panel/', include('app.surveys.apis.panel'))]
+
+urlpatterns += [path('billing/', include('app.surveys.apis.billing'))]
+urlpatterns += [
+    path('public/surveys/<int:pk>/offline/', public_survey, {'offline': True}),
+    path('public/surveys/<int:pk>/sync/', submit, {'offline': True}),
+]

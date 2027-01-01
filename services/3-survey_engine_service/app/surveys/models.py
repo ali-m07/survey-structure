@@ -1023,3 +1023,193 @@ class QuotaReservation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['quota', 'response_id'], name='unique_quota_response'),
         ]
+
+
+# --- Exam module (X-9) ---------------------------------------------------------
+
+
+class ExamItemBank(models.Model):
+    """Tenant-scoped bank of exam items (X-9)."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'exam_item_banks'
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['tenant_id', 'name'], name='unique_exam_bank_name_per_tenant'),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class ExamItem(models.Model):
+    """One banked exam item.
+
+    An item without ``options`` is an essay: the answer is free text graded
+    later by rubric. Otherwise ``correct`` holds the indices of the correct
+    options (multiple-correct aware) and the item is scored objectively at
+    submit. ``explanation`` is part of the answer key and is never served to
+    candidates before the exam config is released.
+    """
+
+    bank = models.ForeignKey(ExamItemBank, on_delete=models.CASCADE, related_name='items')
+    topic = models.CharField(max_length=100)
+    difficulty = models.PositiveSmallIntegerField()
+    objective = models.CharField(max_length=200, blank=True)
+    points = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('1.00'))
+    question_text = models.TextField()
+    options = models.JSONField(default=list, blank=True)
+    correct = models.JSONField(default=list, blank=True)
+    explanation = models.TextField(blank=True)
+    version = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'exam_items'
+        ordering = ['id']
+        constraints = [
+            models.CheckConstraint(check=models.Q(difficulty__gte=1) & models.Q(difficulty__lte=5),
+                                   name='exam_item_difficulty_1_to_5'),
+            models.CheckConstraint(check=models.Q(points__gt=0), name='exam_item_points_positive'),
+        ]
+
+    def __str__(self):
+        return f'{self.topic} item #{self.pk}'
+
+
+class ExamConfig(models.Model):
+    """Exam settings for one survey (X-9).
+
+    The exam lives as a Survey but has its own attempt flow. ``key_version``
+    is the answer-key version, independent of item edits (item edits only
+    bump ``ExamItem.version``): bumping it revokes in-flight attempts.
+    ``released_at`` gates the answer key; before it is set, correct indices
+    and explanations are never served to candidates. ``draw_*`` fields form
+    the blueprint: the bank, optional topic/difficulty filters, the draw
+    size and the repeatable seed (empty seed = random per attempt, recorded
+    on the attempt row).
+    """
+
+    SCORING_CHOICES = [('last', 'Last attempt'), ('best', 'Best attempt')]
+
+    survey = models.OneToOneField(Survey, on_delete=models.CASCADE, related_name='exam_config')
+    bank = models.ForeignKey(ExamItemBank, null=True, blank=True, on_delete=models.PROTECT,
+                             related_name='exam_configs')
+    time_limit_minutes = models.PositiveSmallIntegerField(default=60)
+    max_attempts = models.PositiveSmallIntegerField(default=1)
+    scoring = models.CharField(max_length=10, choices=SCORING_CHOICES, default='last')
+    negative_penalty = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('0'))
+    partial_credit = models.BooleanField(default=False)
+    extra_time_minutes = models.PositiveSmallIntegerField(default=0)
+    pass_score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    certificate_prefix = models.CharField(max_length=20, default='PSN')
+    key_version = models.PositiveIntegerField(default=1)
+    draw_count = models.PositiveSmallIntegerField(default=20)
+    draw_seed = models.CharField(max_length=32, blank=True, default='')
+    draw_topics = models.JSONField(default=list, blank=True)
+    draw_difficulties = models.JSONField(default=list, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'exam_configs'
+
+    def __str__(self):
+        return f'Exam config for survey {self.survey_id}'
+
+
+class ExamAttempt(models.Model):
+    """One candidate attempt at an exam.
+
+    ``attempt_token`` is the candidate's secret credential (issued once at
+    start). ``candidate_key`` groups attempts per candidate - the user id or
+    the digest of the supplied candidate token - so ``attempt_number`` stays
+    bounded by the config's ``max_attempts``; fully anonymous starts (no
+    user, no token) get a fresh key each time and cannot be bounded.
+    ``deadline_at`` is computed and enforced server-side. ``grading`` holds
+    per-item awarded points and essay rubric notes; ``raw_answers`` the
+    candidate's answers. ``key_version`` records the key the attempt was
+    started under; rotating the key revokes in-flight attempts with a reason.
+    """
+
+    STATUS_CHOICES = [
+        ('in_progress', 'In progress'), ('submitted', 'Submitted'),
+        ('graded', 'Graded'), ('released', 'Released'), ('revoked', 'Revoked'),
+    ]
+
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='exam_attempts')
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    candidate_user = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='exam_attempts')
+    candidate_key = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    candidate_name = models.CharField(max_length=120, blank=True, default='')
+    attempt_token = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='in_progress')
+    started_at = models.DateTimeField(auto_now_add=True)
+    deadline_at = models.DateTimeField()
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    graded_at = models.DateTimeField(null=True, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True, default='')
+    score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    max_score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    attempt_number = models.PositiveIntegerField()
+    key_version = models.PositiveIntegerField(default=1)
+    draw_seed = models.CharField(max_length=64, blank=True, default='')
+    display_order = models.JSONField(default=list, blank=True)
+    raw_answers = models.JSONField(default=dict, blank=True)
+    grading = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'exam_attempts'
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['survey', 'status'], name='exam_attempt_status_idx')]
+
+    def __str__(self):
+        return f'Exam attempt #{self.pk} ({self.status})'
+
+
+class ExamCertificate(models.Model):
+    """Verifiable pass certificate for one exam attempt (X-9).
+
+    ``code`` is prefix + '-' + 16 hex characters; verification is public and
+    never includes answers.
+    """
+
+    attempt = models.OneToOneField(ExamAttempt, on_delete=models.CASCADE, related_name='certificate')
+    code = models.CharField(max_length=24, unique=True)
+    issued_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = 'exam_certificates'
+        ordering = ['-issued_at']
+
+    def __str__(self):
+        return self.code
+
+from .billing_models import Subscription, UsageEntry, Settlement
+from .panel_models import PanelInvitation, PanelMember, PanelPoints
+from .operations_models import OperationCase, OperationEvent, OperationAttachment
+
+class OwnershipPreview(models.Model):
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE)
+    actor = models.ForeignKey('auth.User', on_delete=models.CASCADE)
+    version = models.CharField(max_length=64)
+    state = models.JSONField()
+    expires = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['survey', 'actor', 'version'], name='survey_actor_preview')]
