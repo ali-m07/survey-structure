@@ -1,9 +1,9 @@
+import InsightsNav from "../components/InsightsNav";
 import { useTranslation } from "react-i18next";
 import { useLocale } from "../i18n/LocaleProvider";
 import React, { useState } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
-import Link from "next/link";
 
 export default function AIInsights() {
   const { t } = useTranslation("app");
@@ -84,47 +84,17 @@ export default function AIInsights() {
     <div
       dir={direction}
       lang={locale}
-      className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100"
+      className="min-h-screen bg-[#f7f5f2] text-[#34223a]"
     >
       <Head>
         <title>{t("ai.title")}</title>
         <meta name="description" content={t("ai.description")} />
       </Head>
 
-      {/* Navigation */}
-      <nav className="bg-white shadow-md mb-8">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex justify-between items-center">
-            <Link href="/" className="text-2xl font-bold text-blue-600">
-              {t("brand")}
-            </Link>
-            <div className="flex gap-4">
-              <Link href="/" className="text-gray-700 hover:text-blue-600">
-                {t("nav.home")}
-              </Link>
-              <Link
-                href="/surveys"
-                className="text-gray-700 hover:text-blue-600"
-              >
-                {t("nav.surveys")}
-              </Link>
-              <Link
-                href="/analytics"
-                className="text-gray-700 hover:text-blue-600"
-              >
-                {t("nav.analytics")}
-              </Link>
-              <Link href="/ai-insights" className="text-blue-600 font-semibold">
-                {t("ai.title")}
-              </Link>
-            </div>
-          </div>
-        </div>
-      </nav>
-
-      <main className="container mx-auto px-4 py-8">
+      <main className="mx-auto max-w-5xl px-4 py-4 md:p-8">
+        <InsightsNav current="ai-insights" />
         <div className="mb-8">
-          <h1 className="text-4xl font-bold text-gray-900 mb-2">
+          <h1 className="text-3xl font-bold text-[#34223a] mb-2">
             {t("ai.title")}
           </h1>
           <p className="text-gray-600">{t("ai.description")}</p>
@@ -132,7 +102,7 @@ export default function AIInsights() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {/* Chat Interface */}
-          <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="bg-white rounded-2xl border border-[#e3dce5] p-5">
             <h2 className="text-2xl font-semibold text-gray-800 mb-4">
               {t("ai.chatTitle")}
             </h2>
@@ -141,14 +111,14 @@ export default function AIInsights() {
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder={t("ai.prompt")}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent mb-4"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#704478] focus:border-transparent mb-4"
                 rows={4}
               />
               <div className="flex gap-4">
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition-colors disabled:opacity-50"
+                  className="flex-1 bg-[#482c50] text-white px-4 py-2 rounded-lg hover:bg-[#704478] transition-colors disabled:opacity-50"
                 >
                   {loading ? t("ai.processing") : t("ai.send")}
                 </button>
@@ -156,7 +126,7 @@ export default function AIInsights() {
                   type="button"
                   onClick={handleSentimentAnalysis}
                   disabled={loading}
-                  className="flex-1 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50"
+                  className="flex-1 bg-[#f3ebf6] text-[#482c50] px-4 py-2 rounded-lg hover:bg-[#e8d9ee] transition-colors disabled:opacity-50"
                 >
                   {t("ai.analyze")}
                 </button>
@@ -165,14 +135,14 @@ export default function AIInsights() {
           </div>
 
           {/* Response Area */}
-          <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="bg-white rounded-2xl border border-[#e3dce5] p-5">
             <h2 className="text-2xl font-semibold text-gray-800 mb-4">
               {t("ai.response")}
             </h2>
             <div className="bg-gray-50 rounded-lg p-4 min-h-[200px]">
               {loading ? (
                 <div className="flex items-center justify-center h-full">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600"></div>
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#482c50]"></div>
                 </div>
               ) : response ? (
                 <pre className="whitespace-pre-wrap text-gray-800">
@@ -191,7 +161,7 @@ export default function AIInsights() {
             {t("ai.features")}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-purple-50 rounded-lg p-6">
+            <div className="bg-[#f5f1f7] rounded-lg p-6">
               <h3 className="text-lg font-semibold text-gray-800 mb-2">
                 {t("ai.chat")}
               </h3>
@@ -203,7 +173,7 @@ export default function AIInsights() {
               </h3>
               <p className="text-gray-600">{t("ai.sentimentDetail")}</p>
             </div>
-            <div className="bg-blue-50 rounded-lg p-6">
+            <div className="bg-[#f5f1f7] rounded-lg p-6">
               <h3 className="text-lg font-semibold text-gray-800 mb-2">
                 {t("ai.predictive")}
               </h3>

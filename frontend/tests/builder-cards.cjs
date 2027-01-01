@@ -43,8 +43,11 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       await cards.nth(1).locator("button").click();
       await page.locator("#question-2").waitFor();
       assert.equal(await page.locator("article[id^=question-]").count(), 1);
+      const reordered = page.waitForResponse(response => response.url().endsWith("/reorder/"));
       if (width > 700) {
         const target = cards.nth(0);
+        await page.waitForTimeout(650);
+        await target.scrollIntoViewIfNeeded();
         const box = await target.boundingBox();
         await cards.nth(1).locator('[draggable="true"]').dragTo(target, {
           targetPosition: { x: box.width / 2, y: 8 },
@@ -52,13 +55,24 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       } else {
         await page.locator("#question-2 button").first().click();
       }
+      await reordered;
       await page.waitForFunction(() => document.querySelector('[class*="cardTarget"] article')?.id === "question-2");
       assert.deepEqual(survey.sections[0].questions.map(q => q.id), [2, 1, 3]);
       await page.reload();
       await cards.nth(0).locator("#question-2").waitFor();
+      await page.goto(origin + "/analytics");
+      const nav = page.locator('nav').filter({ has: page.locator('a[href="/ai-insights"]') });
+      await nav.locator('a[href="/ai-insights"]').click();
+      await page.waitForURL("**/ai-insights");
+      await nav.locator('[aria-current="page"][href="/ai-insights"]').waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await nav.locator('a[href="/analytics"]').click();
+      await page.waitForURL("**/analytics");
+      await nav.locator('[aria-current="page"][href="/analytics"]').waitFor();
       await page.close();
     }
-    console.log("Desktop drag, mobile controls and reload passed");
+    console.log("Desktop drag, mobile controls, reload and insights navigation passed");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
 

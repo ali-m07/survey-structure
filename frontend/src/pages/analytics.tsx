@@ -1,3 +1,4 @@
+import InsightsNav from "../components/InsightsNav";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
@@ -34,14 +35,14 @@ export default function Analytics() {
   };
 
   return (
-    <main dir={direction} lang={locale} className="min-h-screen bg-blue-50 p-8">
+    <main dir={direction} lang={locale} className="min-h-screen bg-[#f7f5f2] p-4 text-[#34223a] md:p-8">
       <Head>
         <title>
           {t("analytics.title")} | {t("brand")}
         </title>
       </Head>
       <div className="max-w-5xl mx-auto space-y-4">
-        <Link href="/surveys">{t("nav.surveys")}</Link>
+        <InsightsNav current="analytics" />
         <h1 className="text-3xl font-bold">{t("analytics.title")}</h1>
         {error && <p role="alert">{t("common.error")}</p>}
         {loading && <p>{t("common.loading")}</p>}
@@ -80,7 +81,7 @@ export default function Analytics() {
           <p role="alert">{t("metrics.surveySelect.notFound")}</p>
         )}
         {surveys.map((s) => (
-          <article key={s.id} className="bg-white p-6 rounded shadow">
+          <article key={s.id} className="bg-white p-6 rounded-2xl border border-[#e3dce5]">
             <h2>{s.title}</h2>
             <p>
               {t("analytics.responses", { count: s.submission_count || 0 })}
