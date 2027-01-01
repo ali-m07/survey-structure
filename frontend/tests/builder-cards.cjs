@@ -13,9 +13,15 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
         id, question_type: "text", question_text: "Question " + id, options: [],
         validation_rules: {}, is_required: false, order: id - 1, section: 4,
       }));
+      const scale = require("../src/i18n/locales/fa/survey.json").studio;
+      Object.assign(questions[0], {
+        question_type: "scale",
+        options: ["stronglyDisagree", "disagree", "neitherAgreeNorDisagree", "agree", "stronglyAgree"].map(key => scale[key]),
+        option_ids: ["a", "b", "c", "d", "e"], option_translations: {},
+      });
       const survey = {
         id: 8, can_edit: true, title: "Test", status: "draft", revision: 1, settings: {},
-        sections: [{ id: 4, title: "Section", description: "", questions }],
+        sections: [{ id: 4, title: "Section", description: "", questions }, { id: 5, title: "Other", description: "", questions: [] }],
       };
       await page.route("**/api/v1/survey/**", async route => {
         const request = route.request();
@@ -29,9 +35,19 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
         if (path.endsWith("/auth/me/")) {
           json = { user: { id: 1, username: "QA" }, tenants: [{ tenant_id: "Studio", role: "admin" }] };
         } else if (path.endsWith("/surveys/8/")) json = survey;
-        else if (path.endsWith("/reorder/")) {
-          const order = request.postDataJSON().questions["4"];
-          survey.sections[0].questions = order.map(id => questions.find(q => q.id === id));
+        else if (path.endsWith("/move-section/")) {
+          survey.sections[1].questions = survey.sections[0].questions.filter(q => q.id === 2);
+          survey.sections[0].questions = survey.sections[0].questions.filter(q => q.id !== 2);
+          survey.revision++;
+          json = { section: 5, revision: survey.revision };
+        } else if (path.endsWith("/questions/1/")) {
+          Object.assign(questions[0], request.postDataJSON());
+          json = questions[0];
+        } else if (path.endsWith("/reorder/")) {
+          const order = request.postDataJSON().questions;
+          for (const section of survey.sections) {
+            section.questions = order[section.id].map(id => questions.find(q => q.id === id));
+          }
           survey.revision++;
           json = survey;
         }
@@ -40,6 +56,10 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       await page.goto(origin + "/surveys/8/edit", { timeout: 120000 });
       const cards = page.locator('[class*="cardTarget"]');
       await cards.nth(2).waitFor();
+      const preset = page.locator("#question-1 select").filter({ has: page.locator('option[value="agreement5"]') });
+      await preset.selectOption("agreement3");
+      await page.locator("#question-1 ol li").nth(2).waitFor();
+      assert.equal(await page.locator("#question-1 ol li").count(), 3);
       await cards.nth(1).locator("button").click();
       await page.locator("#question-2").waitFor();
       assert.equal(await page.locator("article[id^=question-]").count(), 1);
@@ -60,6 +80,19 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       assert.deepEqual(survey.sections[0].questions.map(q => q.id), [2, 1, 3]);
       await page.reload();
       await cards.nth(0).locator("#question-2").waitFor();
+      await page.locator("#question-2 select").filter({has: page.locator('option[value="5"]')}).selectOption("5");
+      await page.locator("#question-2 select").filter({has: page.locator('option[value="5"]')}).waitFor();
+      await page.waitForFunction(() => document.querySelector('#question-2 select option[value="5"]')?.selected);
+      assert.deepEqual(survey.sections[1].questions.map(q => q.id), [2]);
+      const undo = page.getByRole("button", {name: scale.undo, exact: true});
+      if (width > 700) await undo.click();
+      else {
+        await page.locator("#question-2").click({position: {x: 5, y: 5}});
+        await page.keyboard.press("Control+z");
+      }
+      await page.waitForFunction(() => document.querySelector('#question-2 select option[value="4"]')?.selected);
+      assert.deepEqual(survey.sections[0].questions.map(q => q.id), [2, 1, 3]);
+      assert.equal(survey.sections[1].questions.length, 0);
       await page.goto(origin + "/analytics");
       const nav = page.locator('nav').filter({ has: page.locator('a[href="/ai-insights"]') });
       await nav.locator('a[href="/ai-insights"]').click();
@@ -71,7 +104,7 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       await nav.locator('[aria-current="page"][href="/analytics"]').waitFor();
       await page.close();
     }
-    console.log("Desktop drag, mobile controls, reload and insights navigation passed");
+    console.log("Scale, reorder, section transfer, undo and insights navigation passed");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 

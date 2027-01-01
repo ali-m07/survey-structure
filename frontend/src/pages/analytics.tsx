@@ -48,12 +48,12 @@ export default function Analytics() {
         {loading && <p>{t("common.loading")}</p>}
         {!loading && !error && !surveys.length && <p>{t("surveys.empty")}</p>}
         {!loading && !error && surveys.length > 0 && (
-          <label className="flex flex-col gap-1 max-w-md">
+          <label className="grid gap-2 rounded-2xl border border-[#e3dce5] bg-white p-5">
             <span className="text-sm font-semibold">
               {t("metrics.surveySelect.label")}
             </span>
             <select
-              className="border rounded-lg p-2 bg-white"
+              className="min-h-12 w-full rounded-xl border border-[#cdbccf] bg-[#faf8fb] px-3"
               value={selected}
               onChange={(event) => choose(event.target.value)}
             >
@@ -71,7 +71,7 @@ export default function Analytics() {
             <MetricDashboard surveyId={selectedSurvey.id} />
             <AIInsights surveyId={selectedSurvey.id} />
             <p>
-              <Link href={`/surveys/${selectedSurvey.id}`}>
+              <Link className="inline-flex min-h-11 items-center rounded-xl bg-[#482c50] px-4 text-white" href={`/surveys/${selectedSurvey.id}`}>
                 {t("metrics.drillDown")}
               </Link>
             </p>
@@ -80,13 +80,14 @@ export default function Analytics() {
         {selected && !loading && !error && !selectedSurvey && (
           <p role="alert">{t("metrics.surveySelect.notFound")}</p>
         )}
-        {surveys.map((s) => (
+        {!selected && surveys.map((s) => (
           <article key={s.id} className="bg-white p-6 rounded-2xl border border-[#e3dce5]">
-            <h2>{s.title}</h2>
+            <h2 className="text-lg font-semibold">{s.title}</h2>
             <p>
               {t("analytics.responses", { count: s.submission_count || 0 })}
             </p>
-            <Link href={`/surveys/${s.id}`}>{t("analytics.open")}</Link>
+            <button type="button" className="mt-3 min-h-11 rounded-xl bg-[#f3ebf6] px-4 font-semibold text-[#482c50]"
+              onClick={() => choose(String(s.id))}>{t("analytics.open")}</button>
           </article>
         ))}
       </div>

@@ -408,6 +408,10 @@ export default function Builder() {
     );
     if (result && Array.isArray(result.sections)) {
       revisionRef.current = result.revision;
+      const section = result.sections.find(item =>
+        item.questions.some(question => question.id === selectedQuestion),
+      );
+      if (section) setSelectedSection(section.id);
       setSurvey(result);
     } else {
       await load();
@@ -672,8 +676,6 @@ export default function Builder() {
         0,
         payload.questionId,
       );
-      if (selectedQuestion === payload.questionId)
-        setSelectedSection(target.sectionId);
       void changeOrder(next, t("studio.movedQuestion"));
       return;
     }
@@ -686,8 +688,6 @@ export default function Builder() {
       if (fromIndex < 0) return;
       source.splice(fromIndex, 1);
       destination.push(payload.questionId);
-      if (selectedQuestion === payload.questionId)
-        setSelectedSection(target.id);
       const sectionTitle =
         survey.sections.find((section) => section.id === target.id)?.title ||
         t("newSection");
@@ -2107,20 +2107,16 @@ function OptionsEditor({
       <h3>{t("options")}</h3>
       {isScale && (
         <div className="mb-4">
-          <p className="mb-2 text-sm font-medium">{t("studio.likertPresets")}</p>
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t("studio.likertPresets")}>
-            {scalePresets.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                aria-pressed={currentPreset?.id === preset.id}
-                className="min-h-11 rounded-xl border border-[#cdbccf] bg-white px-3 py-2 hover:bg-[#f3ebf6] aria-pressed:border-[#663877] aria-pressed:bg-[#663877] aria-pressed:text-white"
-                onClick={() => {
-                  if (currentPreset?.id === preset.id) {
-                    setCustomize(false);
-                    return;
-                  }
-                  if (!currentPreset && !window.confirm(t("studio.replaceCustomOptions"))) return;
+          <label className="grid gap-2 text-sm font-semibold">
+            {t("studio.likertPresets")}
+            <select value={customize ? "custom" : currentPreset?.id || "custom"} className="min-h-12"
+              onChange={event => {
+                const preset = scalePresets.find(item => item.id === event.target.value);
+                if (!preset) {
+                  setCustomize(true);
+                  return;
+                }
+                if (!currentPreset && !window.confirm(t("studio.replaceCustomOptions"))) return;
                   const nextOptions = presetOptions(preset, locale);
                   const nextIds = scaleOptionIds(
                     draftRef.current, draftIdsRef.current, currentPreset?.keys,
@@ -2141,15 +2137,16 @@ function OptionsEditor({
                     }),
                   );
                   change(nextOptions, nextIds, nextTranslations, true);
-                }}
-              >
-                {currentPreset?.id === preset.id && <span aria-hidden="true">✓ </span>}{preset.label}
-              </button>
-            ))}
-          </div>
+              }}>
+              {scalePresets.map(preset => (
+                <option key={preset.id} value={preset.id}>{preset.label}</option>
+              ))}
+              <option value="custom">{extra("customScale")}</option>
+            </select>
+          </label>
           {currentPreset && (
             <>
-              <ol className="my-3 flex list-none flex-wrap gap-2 p-0" aria-label={currentPreset.label}>
+              <ol className="my-3 grid list-none grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-2 p-0" aria-label={currentPreset.label}>
                 {draft.map((option, index) => (
                   <li key={draftIds[index]} className="flex min-w-20 flex-1 flex-col items-center gap-1 rounded-xl bg-[#f7f4fa] p-2 text-center text-xs leading-5 text-[#482753]">
                     <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-full border border-[#d9c7df] bg-white font-semibold">
