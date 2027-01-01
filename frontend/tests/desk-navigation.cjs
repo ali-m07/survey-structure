@@ -17,6 +17,7 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
    });
    await page.goto(origin+"/workspace",{timeout:120000});
    await page.locator("aside nav a").first().waitFor({timeout:60000});
+   await page.locator("aside nav button[aria-controls=workspace-extra]").click();
    for(const name of ["operations","field","studies","exams","billing","panel","ownership"]){
     const adminOnly=["billing","panel","ownership"].includes(name);
     assert.equal(await page.locator('aside a[href="/'+name+'"]').count(),adminOnly&&role==="viewer"?0:1,name);

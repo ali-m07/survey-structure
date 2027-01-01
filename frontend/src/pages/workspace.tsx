@@ -69,6 +69,7 @@ export default function Workspace() {
   }), [visible]);
 
   const label = (fa:string,en:string,fr:string) => locale==="fa"?fa:locale==="fr"?fr:en;
+  const [expanded, setExpanded] = useState(false);
   const destinations = [
     { href: "/workspace", label: t("workspace.dashboard"), icon: "home" as const, active: true },
     { href: "/surveys", label: t("nav.surveys"), icon: "surveys" as const },
@@ -102,11 +103,19 @@ export default function Workspace() {
             </select>
           </div>
           <nav className={styles.nav} aria-label={t("workspace.tools")}>
-            {destinations.map((item) => (
+            {destinations.slice(0, 5).map((item) => (
               <Link key={item.href} href={item.href} className={item.active ? styles.navActive : undefined} aria-current={item.active ? "page" : undefined}>
                 <Icon name={item.icon} /><span>{item.label}</span>
               </Link>
             ))}
+            <button className={styles.more} aria-expanded={expanded} aria-controls="workspace-extra" onClick={() => setExpanded(!expanded)}>
+              {label("ابزارهای بیشتر", "More tools", "Autres outils")} <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+            </button>
+            <div id="workspace-extra" hidden={!expanded}>
+              {destinations.slice(5).map(item => (
+                <Link key={item.href} href={item.href}><Icon name={item.icon} /><span>{item.label}</span></Link>
+              ))}
+            </div>
           </nav>
           <div className={styles.sidebarBottom}>
             <div className={styles.userCard}>

@@ -80,6 +80,18 @@
   font-size: 14px;
   transition: background .16s ease, color .16s ease;
 }
+.more {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  padding:10px 14px;
+  min-height:44px;
+  color:inherit;
+  border-radius:10px;
+  font-size:14px;
+}
+.more:hover, .more:focus-visible { background:#ffffff19; }
 .nav a:hover {
   background: #48354e;
   color: white;
@@ -333,13 +345,17 @@
   .brandMark { width: 34px; height: 34px; }
   .workspacePicker,
   .sidebarBottom { display: none; }
-  .nav { display: flex; gap: 5px; margin-top: 14px; overflow-x: auto; padding-bottom: 2px; }
+  .nav { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; margin-top: 14px; }
+  .nav a, .more { justify-content:center; text-align:center; padding:8px 4px; min-height:44px; }
+  .nav a { flex-direction:column; gap:4px; }
+  .nav > div { grid-column:1/-1; }
+  .nav > div:not([hidden]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
   .nav a { flex: none; min-height: 40px; padding-inline: 10px; font-size: 12px; }
   .nav svg { width: 16px; height: 16px; }
   .main { padding: 15px 16px 18px; }
   .welcome { padding: 28px 0 22px; gap: 19px; }
   .actions { width: 100%; }
-  .actions a { flex: 1; }
+  .actions a { flex: 1 1 150px; }
   .stats { gap: 8px; }
   .stats article { min-height: 105px; padding: 13px 10px; gap: 7px; }
   .stats article > span { font-size: 10px; }
