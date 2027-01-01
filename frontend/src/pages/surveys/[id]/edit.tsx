@@ -153,6 +153,7 @@ export default function Builder() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   const scrollRequest = useRef(0);
+  const newQuestionId = useRef<number>();
   const lastScrolledQuestion = useRef<number>();
   useEffect(() => {
     if (
@@ -170,6 +171,12 @@ export default function Builder() {
       if (!editor) return;
       scrollRequest.current = 0;
       lastScrolledQuestion.current = selectedQuestion;
+      if (newQuestionId.current === selectedQuestion) {
+        newQuestionId.current = undefined;
+        const wording = editor.querySelector<HTMLInputElement | HTMLTextAreaElement>("input[type=text], input:not([type]), textarea");
+        wording?.focus({ preventScroll: true });
+        wording?.select();
+      }
       editor.scrollIntoView({
         block: "start",
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -764,6 +771,7 @@ export default function Builder() {
           headers,
         ),
       );
+      newQuestionId.current = question.id;
       setSelectedSection(section!.id);
       setSelectedQuestion(question.id);
     });
@@ -1858,12 +1866,22 @@ export default function Builder() {
                             </article>
                           ),
                       )}
-                      <button
-                        className="border border-dashed p-3 rounded-xl w-full"
-                        onClick={() => createQuestion("text")}
-                      >
-                        {t("addQuestion")}
-                      </button>
+                      <div role="group" aria-label={t("addQuestion")} className="rounded-2xl border border-dashed border-[#bda9c4] bg-white p-4">
+                        <h3 className="mb-3 font-semibold">{t("addQuestion")}</h3>
+                        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                          {(["single_choice", "multiple_choice", "scale", "text"] as const).map(type => (
+                            <button
+                              key={type}
+                              type="button"
+                              disabled={busy || locked}
+                              onClick={() => createQuestion(type)}
+                              className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-[#d8cadd] px-2 py-3 text-sm font-medium text-[#512e5c] hover:bg-[#f3ebf6] focus-visible:ring-2 focus-visible:ring-[#663877] disabled:opacity-50"
+                            >
+                              <span aria-hidden="true">+</span>{t("type_" + type)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </section>
                   ),
               )}
@@ -2066,7 +2084,7 @@ function OptionsEditor({
                 key={preset.id}
                 type="button"
                 aria-pressed={currentPreset?.id === preset.id}
-                className="min-h-10 rounded-lg border border-[#cdbccf] bg-white px-3 py-2 hover:bg-[#f3ebf6] aria-pressed:border-[#663877] aria-pressed:bg-[#f3ebf6]"
+                className="min-h-11 rounded-xl border border-[#cdbccf] bg-white px-3 py-2 hover:bg-[#f3ebf6] aria-pressed:border-[#663877] aria-pressed:bg-[#663877] aria-pressed:text-white"
                 onClick={() => {
                   if (currentPreset?.id === preset.id) {
                     setCustomize(false);
@@ -2095,7 +2113,7 @@ function OptionsEditor({
                   change(nextOptions, nextIds, nextTranslations, true);
                 }}
               >
-                {preset.label}
+                {currentPreset?.id === preset.id && <span aria-hidden="true">✓ </span>}{preset.label}
               </button>
             ))}
           </div>
