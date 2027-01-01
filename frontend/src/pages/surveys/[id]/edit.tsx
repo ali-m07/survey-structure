@@ -1590,17 +1590,45 @@ export default function Builder() {
                       {!section.questions.length && (
                         <p className="text-gray-600">{t("noQuestions")}</p>
                       )}
-                      {section.questions.map(
-                        (q, qi) =>
-                          activeQuestion?.id === q.id && (
+                      {section.questions.map((q, qi) => {
+                        const active = activeQuestion?.id === q.id;
+                        const target = { kind: "question" as const, id: q.id, sectionId: section.id };
+                        const marker = dropTarget?.kind === "question" && dropTarget.id === q.id
+                          ? dropTarget.position === "before" ? styles.dropBefore : styles.dropAfter
+                          : "";
+                        const grip = (
+                          <span className={styles.cardGrip} title={t("studio.dragHandle")}
+                            draggable={!busy && !locked}
+                            onDragStart={event => startDrag(event, {
+                              kind: "question", sectionId: section.id, questionId: q.id,
+                            })}
+                            onDragEnd={endDrag} aria-hidden="true">⋮⋮</span>
+                        );
+                        return (
+                          <div key={q.id} className={styles.cardTarget + " " + marker}
+                            onDragOver={event => handleDragOver(event, target)}
+                            onDragLeave={clearDropTarget}
+                            onDrop={event => handleDrop(event, target)}>
+                            {!active ? (
+                              <div className={styles.questionSummary}>
+                                {grip}
+                                <button type="button" onClick={() => action(async () => {
+                                  navigateToQuestion(section.id, q.id);
+                                })}>
+                                  <span>{qi + 1}</span>
+                                  <bdi>{q.question_text || t("studio.untitledQuestion")}</bdi>
+                                  <small>{t("type_" + q.question_type)}</small>
+                                </button>
+                              </div>
+                            ) : (
                             <article
-                              key={q.id}
                               id={`question-${q.id}`}
                               className={`${styles.question} ${activeQuestion?.id === q.id ? styles.selected : ""}`}
                               onFocus={() => setSelectedQuestion(q.id)}
                             >
                               <div className="flex flex-wrap gap-3">
                                 <span>
+                                  {grip}
                                   {t("studio.questionNumber", {
                                     number: qi + 1,
                                     id: q.id,
@@ -1864,8 +1892,10 @@ export default function Builder() {
                                 }
                               />
                             </article>
-                          ),
-                      )}
+                            )}
+                          </div>
+                        );
+                      })}
                       <div role="group" aria-label={t("addQuestion")} className="rounded-2xl border border-dashed border-[#bda9c4] bg-white p-4">
                         <h3 className="mb-3 font-semibold">{t("addQuestion")}</h3>
                         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
