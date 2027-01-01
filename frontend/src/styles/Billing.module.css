@@ -1,0 +1,18 @@
+.page{margin:auto;width:min(960px,94%);padding:32px 0 64px;color:#34233f;line-height:1.65}
+.page header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;overflow-wrap:anywhere}
+.page h2{margin:0;font-size:1.25rem}
+.page section,.page details{margin-block:18px;border:1px solid #e7deeb;background:white;padding:clamp(14px,3vw,26px);border-radius:18px}
+.page progress{width:100%;accent-color:#543363}
+.page button,.page summary{font:inherit;cursor:pointer;font-weight:650}
+.page button{background:#492656;border-radius:10px;color:white;padding:9px 18px;border:0}
+.page button:disabled{opacity:.6;cursor:wait}
+.page form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));align-items:end;gap:14px;margin-top:20px}
+.page label{display:grid;gap:4px;font-size:.9rem;min-width:0}
+.page input,.page select{font:inherit;width:100%;color:inherit;border:1px solid #b5a2bf;background:white;padding:10px;min-width:0;border-radius:10px;box-sizing:border-box}
+.scroll{overflow:auto;margin-block:18px}
+.page table{width:100%;text-align:start;border-collapse:collapse}
+.page th,.page td{text-align:start;padding:12px 9px;border-bottom:1px solid #ebe5ee;white-space:nowrap}
+.page th{background:#f8f4fa}
+.page [role=alert]{color:#971d35}
+.page [role=status]{color:#60440d;background:#fdf6dd;border-radius:10px;padding:12px}
+@media print{.page button,.page details,.page a{display:none}.scroll{overflow:visible}}

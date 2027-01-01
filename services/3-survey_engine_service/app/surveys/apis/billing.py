@@ -30,6 +30,14 @@ def access(request):
 @transaction.atomic
 def billing(request):
     tenant = access(request)
+    controls = {
+        'can_manage': request.user.is_superuser,
+        'can_simulate': request.user.is_superuser and getattr(settings, 'BILLING_SIMULATION', False),
+    }
+    headers = {'Cache-Control': 'private, no-store'}
+    requested = request.query_params.get('period')
+    if requested is not None and not re.fullmatch(MONTH, requested):
+        raise ValidationError('Invalid period.')
     account = Subscription.objects.select_for_update().filter(pk=tenant).first()
     if request.method == 'PUT':
         plan = Plan(data=request.data)
@@ -51,11 +59,10 @@ def billing(request):
         AuditEvent.objects.create(tenant_id=tenant, action='billing.plan', user=request.user,
                                   object_id=str(account.version), detail=Plan(account).data)
     if not account:
-        return Response({'plan': None})
-    period = request.query_params.get('period', period_for(account))
-    if not re.fullmatch(MONTH, period):
-        raise ValidationError('Invalid period.')
-    return Response({**Plan(account).data, 'invoice': invoice(account, period)})
+        return Response({'plan': None, **controls}, headers=headers)
+    current = period_for(account)
+    return Response({**Plan(account).data, **controls, 'current_period': current,
+                     'invoice': invoice(account, requested or current)}, headers=headers)
 
 
 class Event(s.Serializer):

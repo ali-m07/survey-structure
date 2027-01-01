@@ -47,6 +47,25 @@ class BillingOfflineTests(APITestCase):
         self.assertEqual(self.client.get(self.url, HTTP_X_TENANT_ID='b').status_code, 403)
         self.assertEqual(self.client.post(self.url+'simulate/').status_code, 403)
 
+    @override_settings(BILLING_SIMULATION=True)
+    def test_browser_controls_follow_effective_permissions(self):
+        empty = self.client.get(self.url)
+        self.assertTrue(empty.data['can_manage'])
+        self.assertIn('no-store', empty['Cache-Control'])
+        self.assertEqual(self.client.put(self.url + '?period=bad', self.plan, format='json').status_code, 400)
+        self.assertFalse(Subscription.objects.exists())
+        self.configure()
+        operator = self.client.get(self.url + '?period=2024-02')
+        self.assertTrue(operator.data['can_simulate'])
+        self.assertEqual(operator.data['invoice']['period'], '2024-02')
+        self.assertEqual(operator.data['current_period'], period_for(Subscription.objects.get()))
+        self.user.is_superuser = False
+        reader = self.client.get(self.url)
+        self.assertFalse(reader.data['can_manage'])
+        self.assertFalse(reader.data['can_simulate'])
+        Membership.objects.filter(user=self.user).update(role='editor')
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
     def test_service(self):
         self.configure()
         for _ in range(2):
