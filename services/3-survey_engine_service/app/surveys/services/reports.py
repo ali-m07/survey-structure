@@ -722,6 +722,7 @@ def responses_export(survey, params):
         content_type='text/csv; charset=utf-8',
     )
     response['Content-Disposition'] = f'attachment; filename="survey-{survey.id}-responses.csv"'
+    response['Cache-Control'] = 'private, no-store'
     return response
 
 def analytics(survey, params):
@@ -932,6 +933,7 @@ def metrics_export(survey, params):
     )
     response = HttpResponse(bytes([239,187,191]) + safe.encode('utf-8'), content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = f'attachment; filename="survey-{survey.id}-metrics.csv"'
+    response['Cache-Control'] = 'private, no-store'
     return response
 
 def funnel(survey, params=None):
@@ -1231,4 +1233,5 @@ def export(survey,params):
         from rest_framework.exceptions import ValidationError
         raise ValidationError('Supported formats: csv, xlsx, pdf, json, dictionary.')
     response['Content-Disposition']=f'attachment; filename="survey-{survey.id}.{kind}"'
+    response['Cache-Control'] = 'private, no-store'
     return response

@@ -46,9 +46,14 @@ def use_template(request,pk):
     survey.translations = data.get("translations", {})
     survey.save(update_fields=["translations"])
     remap={}
+    from app.surveys.services.validation import SUPPORTED
     for section in data['sections']:
         new_section=Section.objects.create(survey=survey,title=section['title'],description=section.get('description',''),order=section['order'], translations=section.get("translations", {}))
         for q in section['questions']:
+            # File/voice questions stay disabled (issue #19): template
+            # structures are stored data, so re-check the type here too.
+            if q.get('question_type') not in SUPPORTED:
+                raise ValidationError({'questions': f'Unsupported question type: {q.get("question_type")}'})
             new=Question.objects.create(section=new_section,question_html=sanitize_question_html(q.get('question_html', '')),option_ids=create_option_ids(q.get('options', [])),**{k:q[k] for k in ('question_text','question_type','is_required','order','options','validation_rules')},option_translations=q.get('option_translations',{}));remap[q['id']]=new.id
             new.option_translations = remap_option_translations(q.get('option_ids', []), new.option_ids, q.get('option_translations', {}))
             new.translations = q.get("translations", {})

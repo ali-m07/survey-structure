@@ -680,12 +680,18 @@ class SurveyViewSet(ScopedViewSet):
             translations=data.get('translations', {}),
         )
         remap = {}
+        from app.surveys.services.validation import SUPPORTED
         for section in data.get('sections', []):
             new_section = Section.objects.create(
                 survey=restored, title=section.get('title', ''), description=section.get('description', ''),
                 order=section.get('order', 0), translations=section.get('translations', {}),
             )
             for q in section.get('questions', []):
+                # File/voice questions stay disabled (issue #19): revision
+                # snapshots are stored data, so re-check the type here too.
+                if q.get('question_type') not in SUPPORTED:
+                    raise ValidationError(
+                        {'questions': f'Unsupported question type: {q.get("question_type")}'})
                 options = q.get('options', [])
                 new = Question.objects.create(
                     section=new_section, question_text=q.get('question_text', ''),
@@ -779,12 +785,14 @@ class SurveyViewSet(ScopedViewSet):
         from app.surveys.services.reports import export
         survey = self.get_object()
         require_permission(request, 'export', survey)
+        audit(request, 'export.data', survey)
         return export(survey, request.query_params)
     @action(detail=True, methods=['get'], url_path='metrics/export')
     def metrics_export(self, request, pk=None):
         from app.surveys.services.reports import metrics_export
         survey = self.get_object()
         require_permission(request, 'export', survey)
+        audit(request, 'export.metrics', survey)
         return metrics_export(survey, request.query_params)
     @action(detail=True, methods=['get'])
     def history(self, request, pk=None):
@@ -841,6 +849,7 @@ class SurveyViewSet(ScopedViewSet):
         from app.surveys.services.reports import responses_export
         survey = self.get_object()
         require_permission(request, 'export', survey)
+        audit(request, 'export.responses', survey)
         return responses_export(survey, request.query_params)
 
     @action(detail=True, methods=['get'], url_path='cross-tab')
