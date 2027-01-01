@@ -82,6 +82,7 @@ function validate(
 export function SurveyRunner({
   survey: source,
   preview: previewOnly = false,
+  previewLanguage,
   offlineSubmit,
   token,
   invitationToken,
@@ -90,6 +91,7 @@ export function SurveyRunner({
 }: {
   survey: Survey;
   preview?: boolean;
+  previewLanguage?: SurveyLocale;
   offlineSubmit?: (answers: {question: number; answer_value: unknown}[], language: string) => Promise<void>;
   token?: string;
   invitationToken?: string;
@@ -97,10 +99,10 @@ export function SurveyRunner({
   onResumed?: () => void;
 }) {
   const preview = previewOnly || !!offlineSubmit;
-  const { t } = useTranslation("survey");
+  const { t } = useTranslation("survey", { lng: previewLanguage });
   const { locale } = useLocale();
   const { survey, primary, secondary, parallel } = useMemo(
-    () => surveyDisplay(source, preview ? undefined : locale), [source, preview, locale],
+    () => surveyDisplay(source, preview ? previewLanguage : locale), [source, preview, locale, previewLanguage],
   );
   const alternateQuestions = useMemo(() => new Map(
     parallel?.sections.flatMap(section => section.questions.map(question => [question.id, question] as const)),
@@ -582,6 +584,7 @@ export function SurveyRunner({
   const isLastQuestion = !oneQuestion || safeIndex >= (current?.questions.length || 1) - 1;
   const isLastPage = currentPage >= sections.length - 1;
   const atEnd = isLastQuestion && isLastPage;
+  const answeredCount = visible.filter(q => present(answers[q.id]) && !validate(q, answers[q.id], t)).length;
   return (
     <section
       dir={rtl ? "rtl" : "ltr"}
@@ -606,20 +609,19 @@ export function SurveyRunner({
           </label>
         </div>
       )}
-      {theme.show_progress && (
-        <div className={`mt-4 space-y-2 text-sm ${styles.muted}`}>
-          <progress
-            aria-labelledby="survey-progress"
-            className={`block h-2 w-full overflow-hidden rounded-full ${styles.progress}`}
-            max={Math.max(1, sections.length)}
-            value={current ? currentPage + 1 : 0}
-          />
-          <p id="survey-progress">
-            {t("progress", {
-              current: Math.min(currentPage + 1, sections.length),
-              total: sections.length,
-            })}
-          </p>
+      {theme.show_progress && visible.length > 0 && (
+        <div className={styles.progressPanel}>
+          <div className={styles.progressLabels}>
+            <span id="survey-progress">
+              {t("answeredProgress", { lng: primary, current: answeredCount, total: visible.length })}
+            </span>
+            <strong>{new Intl.NumberFormat(primary, { style: "percent" }).format(answeredCount / visible.length)}</strong>
+          </div>
+          <progress aria-labelledby="survey-progress" className={styles.progress}
+            max={visible.length} value={answeredCount} />
+          {sections.length > 1 && <span className={styles.muted}>
+            {t("pageProgress", { lng: primary, current: currentPage + 1, total: sections.length })}
+          </span>}
         </div>
       )}
       {invite && !preview && !survey.settings?.anonymous && (
@@ -760,7 +762,10 @@ export function SurveyRunner({
                 className={`px-5 py-3 ${styles.secondary}`}
                 onClick={() => {
                   if (oneQuestion && safeIndex > 0) setQuestionIndex(safeIndex - 1);
-                  else if (currentPage > 0) pageChange(Math.max(0, currentPage - 1));
+                  else if (currentPage > 0) {
+                    pageChange(currentPage - 1);
+                    if (oneQuestion) setQuestionIndex(sections[currentPage - 1].questions.length - 1);
+                  }
                 }}
               >
                 {t("previous")}

@@ -409,6 +409,9 @@
     "invalidHex": "از رنگ هگز مانند ‎#623371 استفاده کنید.",
     "invalidUrl": "نشانی http یا https وارد کنید."
   },
+  "answeredProgress": "{{current}} پاسخ از {{total}} سؤال",
+  "pageProgress": "صفحهٔ {{current}} از {{total}}",
+  "previewUnavailable": "پیش‌نمایش در دسترس نیست.",
   "progressQuestion": "سؤال {{current}} از {{total}}",
   "consentLabel": "پیشرفت من ذخیره شود تا بعداً از دستگاه دیگری ادامه دهم.",
   "consentRequired": "برای ذخیرهٔ پیشرفت، کادر بالا را علامت بزنید.",

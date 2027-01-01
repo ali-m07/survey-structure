@@ -409,6 +409,9 @@
     "invalidHex": "Use a hex color such as #623371.",
     "invalidUrl": "Enter an http or https URL."
   },
+  "answeredProgress": "{{current}} of {{total}} answered",
+  "pageProgress": "Page {{current}} of {{total}}",
+  "previewUnavailable": "Preview unavailable.",
   "progressQuestion": "Question {{current}} of {{total}}",
   "consentLabel": "Save my progress so I can continue later on another device.",
   "consentRequired": "To save your progress, tick the box above.",

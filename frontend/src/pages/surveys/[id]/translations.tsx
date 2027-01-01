@@ -46,9 +46,19 @@ function Workspace({ id }: { id: string }) {
   const completed = rows.filter(row => values[row.key]?.trim()).length;
   const missingRows = rows.filter(row => !(values[row.key] ?? "").trim());
   const targetRequired = required.includes(target);
+  const text = (fa: string, en: string, fr: string) => ({ fa, en, fr })[locale];
+  const source = survey?.settings?.language || "fa";
+  const [filterKeys, setFilterKeys] = useState<Set<string>>();
+  const [questionOnly, setQuestionOnly] = useState(false);
+  const shownRows = (sheet?.rows || []).filter(row =>
+    (!missing || filterKeys?.has(row.key)) &&
+    (!questionOnly || row.kind === "question_text" || row.kind === "option")
+  );
 
   function load(data: Sheet) {
     setSheet(data);
+    setMissing(false);
+    setFilterKeys(undefined);
     setValues(Object.fromEntries(data.rows.map(row => [row.key, row.value])));
   }
 
@@ -59,6 +69,8 @@ function Workspace({ id }: { id: string }) {
         if (!active) return;
         setSurvey(data);
         setRequired(requiredFrom(data));
+        const base = data.settings?.language || "fa";
+        setTarget(current => current === base ? base === "en" ? "fa" : "en" : current);
       })
       .catch(() => { if (active) setRequired([]); });
     return () => { active = false; };
@@ -146,16 +158,18 @@ function Workspace({ id }: { id: string }) {
     return count ? `${count.done}/${count.total}` : "…";
   };
 
-  return <main dir={direction} className="min-h-screen bg-[#faf7f1] text-[#432839] p-4 md:p-8">
+  return <main dir={direction} className="min-h-screen bg-[#f7f5f2] text-[#34223a] p-4 md:p-8">
     <div className="max-w-5xl mx-auto">
       <Link href={"/surveys/"+id+"/edit"} onClick={event => { if (!discard()) event.preventDefault(); }}
         className="underline">{t("back")}</Link>
       <h1 className="text-2xl font-bold my-4">{t("title")} · <bdi>{sheet?.title}</bdi></h1>
       <fieldset disabled={busy} className="min-w-0">
-        <div className="sticky top-0 z-10 bg-[#faf7f1] flex flex-wrap items-center gap-3 py-3 border-b">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-2xl border border-[#e3dce5] bg-white p-4">
+          <span className="text-sm">{languages.find(lang => lang.code === source)?.label} <span aria-hidden="true">·</span></span>
           <label>{t("target")} <select value={target} className="border rounded-xl bg-white py-2 px-4"
             onChange={event => {
               if (discard()) {
+                setMissing(false);
                 setSheet(undefined);
                 setTarget(event.target.value as Locale);
               }
@@ -163,11 +177,17 @@ function Workspace({ id }: { id: string }) {
             {languages.map(lang => <option key={lang.code} value={lang.code}>{lang.label}</option>)}
           </select></label>
           <span dir="ltr">{completed} / {rows.length}</span>
+          <progress className="h-2 w-24 accent-[#663877]" aria-label={t("completeness")}
+            value={completed} max={Math.max(1, rows.length)} />
           <button type="button" disabled={!dirty} className="ms-auto px-5 py-2 rounded-xl bg-[#623371] text-white hover:bg-[#44204e] disabled:opacity-50"
             onClick={()=>void perform(save)}>{t("save")}</button>
           <span role="status">{busy ? t("loading") : dirty ? t("pending") : saved ? t("saved") : ""}</span>
           {error && <p role="alert" className="w-full text-red-800">{t(error)}</p>}
         </div>
+        <details className="my-3 rounded-xl border bg-white p-4">
+          <summary className="cursor-pointer font-semibold">
+            {text("تنظیمات انتشار و فایل اکسل", "Publishing and Excel", "Publication et Excel")}
+          </summary>
         <div className="flex flex-wrap gap-4 items-center py-3 text-sm">
           <span className="font-semibold">{t("completeness")}:</span>
           {languages.map(lang => <span key={lang.code}>
@@ -199,7 +219,7 @@ function Workspace({ id }: { id: string }) {
                 if (file && discard()) void perform(()=>review(file));
               }}/>
             </label>
-            <label className="ms-auto"><input type="checkbox" checked={missing} onChange={e=>setMissing(e.target.checked)}/> {t("missing")}</label>
+
           </div>
           <p className="mb-4 text-sm leading-7">{t("guide")} {t("fallback")}</p>
           <div className="mb-4 rounded-xl border bg-white p-4 text-sm leading-7" aria-live="polite">
@@ -218,14 +238,34 @@ function Workspace({ id }: { id: string }) {
               {missingRows.length > 10 && <li>{t("publishMore", { more: missingRows.length - 10 })}</li>}
             </ul>}
           </div>
+        </>}
+        </details>
+        {sheet && <>
+          <div className="my-4 flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2">
+              <input type="checkbox" checked={missing} onChange={event => {
+                setMissing(event.target.checked);
+                setFilterKeys(new Set(sheet.rows.filter(row => !values[row.key]?.trim()).map(row => row.key)));
+              }} /> {t("missing")} ({missingRows.length.toLocaleString(locale)})
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input type="checkbox" checked={questionOnly} onChange={event => setQuestionOnly(event.target.checked)} />
+              {text("فقط سؤال‌ها و گزینه‌ها", "Questions and choices only", "Questions et choix uniquement")}
+            </label>
+          </div>
+          <p className="mb-3 text-sm">{t("fallback")}</p>
+          {!shownRows.length && <p className="rounded-xl bg-white p-4" role="status">
+            {text("موردی برای این فیلتر باقی نمانده است.", "No matching fields.", "Aucun champ correspondant.")}
+          </p>}
           <div className="divide-y rounded-xl border bg-white">
-            {sheet.rows.map(row => missing && row.value ? null : <label key={row.key}
+            {shownRows.map(row => <label key={row.key}
               className="grid gap-3 md:grid-cols-2 items-center p-4 focus-within:bg-purple-50">
               <span className="min-w-0">
                 <small className="block text-[#775782]">{t(row.kind === "title" ? "titleField" : row.kind)}</small>
                 <bdi className="whitespace-pre-wrap break-words">{row.original}</bdi>
               </span>
               <textarea lang={target} rows={row.kind === "option" ? 1 : 2}
+                placeholder={languages.find(lang => lang.code === target)?.label}
                 dir={row.kind === "secondary_text" ? "auto" : target === "fa" ? "rtl" : "ltr"}
                 className="min-w-0 w-full border p-3 rounded-lg focus:ring-2 focus:ring-purple-500"
                 value={values[row.key] ?? ""} onChange={event=>{

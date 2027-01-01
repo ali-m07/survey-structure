@@ -31,7 +31,7 @@ import Link from "next/link";
 import { ApiError, apiClient, SURVEY_API } from "../../../services/api";
 import { Survey, SurveyRevision, Section, Question, QUESTION_TYPES, QUESTION_GROUPS, QUESTION_CAPABILITIES, COMMON_QUESTION_TYPES } from "../../../types/survey";
 import { AutoField } from "../../../components/AutoField";
-import { SurveyRunner } from "../../../components/SurveyRunner";
+import { themeFromSettings } from "../../../lib/theme";
 import { registerSave, savePendingFields } from "../../../services/autosave";
 import {
   OrderSnapshot,
@@ -68,7 +68,7 @@ export default function Builder() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [search, setSearch] = useState("");
-  const [preview, setPreview] = useState(false);
+
   const [selectedSection, setSelectedSection] = useState<number>();
   const [selectedQuestion, setSelectedQuestion] = useState<number>();
   const history = useBuilderHistory();
@@ -290,6 +290,14 @@ export default function Builder() {
   const matches = (question: Question) =>
     question.question_text.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale));
   const locked = survey.status !== "draft";
+  const theme = themeFromSettings(survey.settings);
+  const layoutText = (fa: string, en: string, fr: string) => ({ fa, en, fr })[locale];
+  const pageTitle = (number: number) =>
+    layoutText("صفحهٔ ", "Page ", "Page ") + number.toLocaleString(locale);
+  const updateLayout = (changes: Partial<typeof theme>) =>
+    action(() => patch("surveys", survey.id, {
+      settings: { ...survey.settings, theme: { ...theme, ...changes } },
+    }));
   const canEdit = survey.can_edit === true;
   const totalQuestions = survey.sections.reduce(
     (total, section) => total + section.questions.length,
@@ -799,15 +807,19 @@ export default function Builder() {
               action(() => router.push(`/surveys/${id}/translations`));
             }}
           >{translate("title")}</Link>
-          <button
-            disabled={busy}
-            onClick={() =>
-              action(async () => {
-                setPreview((current) => !current);
-              })
+          <button type="button" disabled={busy} onClick={async () => {
+            const tab = window.open("about:blank", "_blank");
+            if (tab) tab.opener = null;
+            const saved = await action(async () => {}, true);
+            if (!saved) {
+              tab?.close();
+              return;
             }
-          >
-            {preview ? t("edit") : t("preview")}
+            const path = "/surveys/" + survey.id + "/preview";
+            if (tab) tab.location.replace(path);
+            else void router.push(path);
+          }}>
+            {t("preview")} <span aria-hidden="true">↗</span>
           </button>
           <button disabled={busy} onClick={() => action(async () => {}, true)}>
             {t("saveAll")}
@@ -896,9 +908,6 @@ export default function Builder() {
             </button>
           </div>
         )}
-        {preview ? (
-          <div className={styles.previewStage}><SurveyRunner survey={survey} preview /></div>
-        ) : (
           <fieldset key={reloadEpoch} disabled={busy || locked} className={styles.layout}>
             <details className={styles.composer} open={query.ai === "1"}>
               <summary>{t("creationTools")}</summary>
@@ -1420,8 +1429,24 @@ export default function Builder() {
                   </label>
                 </section>
               </details>
+              <div className={styles.pageControls}>
+                <div className={styles.pageBar}>
+                  <label>{layoutText("صفحه‌بندی", "Pagination", "Pagination")}
+                    <select value={theme.mode}
+                      onChange={event => void updateLayout({ mode: event.target.value === "one_question" ? "one_question" : event.target.value === "compact" ? "compact" : "standard" })}>
+                      <option value="standard">{layoutText("چند سؤال در هر صفحه", "Multiple questions per page", "Plusieurs questions par page")}</option>
+                      <option value="one_question">{t("themeStudio.mode_one_question")}</option>
+                      <option value="compact">{t("themeStudio.mode_compact")}</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={theme.show_progress}
+                      onChange={event => void updateLayout({ show_progress: event.target.checked })} />
+                    {t("themeStudio.showProgress")}
+                  </label>
+                </div>
               <div className={styles.pageBar}>
-                {activeSection && <select aria-label={t("studio.outline")} value={activeSection.id}
+                {activeSection && <select aria-label={layoutText("صفحهٔ فعلی", "Current page", "Page actuelle")} value={activeSection.id}
                   onChange={event => {
                     const target = survey.sections.find(item => item.id === Number(event.target.value));
                     if (target) action(async () => {
@@ -1431,7 +1456,9 @@ export default function Builder() {
                       else setSelectedQuestion(undefined);
                     });
                   }}>
-                  {survey.sections.map((item, index) => <option key={item.id} value={item.id}>{index+1}. {item.title}</option>)}
+                  {survey.sections.map((item, index) => <option key={item.id} value={item.id}>
+                    {item.title === pageTitle(index + 1) ? item.title : pageTitle(index + 1) + " · " + item.title} ({item.questions.length.toLocaleString(locale)})
+                  </option>)}
                 </select>}
               <button
                 className={styles.addSection}
@@ -1442,7 +1469,7 @@ export default function Builder() {
                         `${SURVEY_API}/sections/`,
                         {
                           survey: survey.id,
-                          title: t("sectionNumber", {number: survey.sections.length + 1}),
+                          title: pageTitle(survey.sections.length + 1),
                           description: "",
                           order: Math.max(-1, ...survey.sections.map(s => s.order)) + 1,
                         },
@@ -1455,8 +1482,9 @@ export default function Builder() {
                   })
                 }
               >
-                {t("addSection")}
+                {layoutText("+ افزودن صفحه", "+ Add page", "+ Ajouter une page")}
               </button>
+              </div>
               </div>
               {!survey.sections.length && (
                 <div className={styles.empty}>
@@ -1476,7 +1504,7 @@ export default function Builder() {
                       className="bg-white p-5 rounded shadow space-y-4"
                     >
                       <details className={styles.sectionSettings} open={!section.questions.length}>
-                        <summary>{t("sectionNumber", { number: si + 1 })} · {section.title}</summary>
+                        <summary>{pageTitle(si + 1)} · {layoutText("تنظیمات صفحه", "Page settings", "Réglages de la page")}</summary>
                       <div className="flex flex-wrap gap-3">
 
                         <button
@@ -1688,7 +1716,7 @@ export default function Builder() {
                                   {t("delete")}
                                 </button>
                                 <label>
-                                  {t("moveTo")}{" "}
+                                  {layoutText("انتقال به صفحه", "Move to page", "Déplacer vers la page")}{" "}
                                   <select
                                     value={section.id}
                                     onChange={(e) => {
@@ -1703,7 +1731,7 @@ export default function Builder() {
                                             {
                                               section: destination,
                                               from_section: section.id,
-                                              title: t("sectionNumber", { number: survey.sections.length + 1 }),
+                                              title: pageTitle(survey.sections.length + 1),
                                             },
                                             headers,
                                           ),
@@ -1729,7 +1757,7 @@ export default function Builder() {
                                         {s.title} · #{s.id}
                                       </option>
                                     ))}
-                                    <option value="new">＋ {t("newSection")}</option>
+                                    <option value="new">{layoutText("＋ صفحهٔ جدید", "＋ New page", "＋ Nouvelle page")}</option>
                                   </select>
                                 </label>
                               </div>
@@ -1902,8 +1930,6 @@ export default function Builder() {
               )}
             </div>
           </fieldset>
-        )}
-        {!preview && (
           <details
             className={styles.settings}
             onToggle={(event) => {
@@ -1959,7 +1985,6 @@ export default function Builder() {
               )}
             </section>
           </details>
-        )}
       </div>
     </main>
   );

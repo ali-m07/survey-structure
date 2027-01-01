@@ -409,6 +409,9 @@
     "invalidHex": "Utilisez une couleur hexadécimale, par exemple #623371.",
     "invalidUrl": "Saisissez une URL http ou https."
   },
+  "answeredProgress": "{{current}} réponses sur {{total}}",
+  "pageProgress": "Page {{current}} sur {{total}}",
+  "previewUnavailable": "Aperçu indisponible.",
   "progressQuestion": "Question {{current}} sur {{total}}",
   "consentLabel": "Enregistrer ma progression pour continuer plus tard sur un autre appareil.",
   "consentRequired": "Pour enregistrer votre progression, cochez la case ci-dessus.",

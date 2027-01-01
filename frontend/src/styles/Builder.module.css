@@ -908,3 +908,17 @@
   .branchRow { grid-template-columns: minmax(0, 1fr); gap: 5px; }
   .logicSteps details { padding: 10px; }
 }
+
+.pageControls {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: white;
+  border: 1px solid #e3dce5;
+  border-radius: 16px;
+  min-width: 0;
+}
+.pageControls label { min-width: 0; font-size: .9rem; font-weight: 600; }
+.pageControls label:first-child { display: grid; gap: 6px; flex: 1 1 220px; }
+.pageControls select { min-height: 44px; width: 100%; }
+.pageControls input { width: 18px; height: 18px; accent-color: #482c50; }
