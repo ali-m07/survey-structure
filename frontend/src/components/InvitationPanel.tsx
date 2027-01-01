@@ -50,6 +50,9 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
   const [preview, setPreview] = useState<Preview>();
   const [summary, setSummary] = useState<Summary>();
   const [selected, setSelected] = useState<File>();
+  const [addresses, setAddresses] = useState("");
+  const [paste, setPaste] = useState(false);
+  const text = (fa: string, en: string, fr: string) => ({fa, en, fr})[locale];
   const [sending, setSending] = useState<number>();
   const [delivery, setDelivery] = useState<{id:number; message:string}>();
   const [copied, setCopied] = useState<number>();
@@ -133,6 +136,14 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     finally { setBusy(null); }
   }
 
+  function clearSelection() {
+    setSelected(undefined);
+    setPreview(undefined);
+    setSummary(undefined);
+    setError("");
+    if (fileInput.current) fileInput.current.value = "";
+  }
+
   async function previewFile(file: File) {
     setBusy("preview");
     setError("");
@@ -157,6 +168,7 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       form.set("defer_links", "1");
       const result = await apiClient.request<Summary>(endpoint + "import/" + scope, "POST", form);
       setSummary(result);
+      setAddresses("");
       setPreview(undefined);
       if (fileInput.current) fileInput.current.value = "";
       setSelected(undefined);
@@ -210,6 +222,8 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
       <h2>{t("inviteTitle")}</h2>
       <a download="emails.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFemail%0D%0A">{t("inviteTemplate")}</a>
     </header>
+    <details>
+      <summary>{t("inviteCampaign")} · {campaigns.find(item => String(item.id) === campaign)?.name || t("defaultCampaign")}</summary>
     <div className={css.row}>
       <label>{t("inviteCampaign")} <select value={campaign} disabled={!!busy || !!sending}
         onChange={event => chooseCampaign(event.target.value)}>
@@ -227,10 +241,38 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
     }} />
     <AudienceSegments key={surveyId + scope} surveyId={surveyId} scope={scope}
       onImport={() => { setRevision(value => value + 1); onRefresh(); }} />
+    </details>
     <div className={css.drop}>
-      <label htmlFor="invitation-file">{t("inviteGuide")}</label>
+      <div className={css.row} role="group" aria-label={t("inviteTitle")}>
+        <button type="button" aria-pressed={!paste} disabled={!!busy}
+          onClick={() => { clearSelection(); setPaste(false); }}>
+          {text("بارگذاری فایل", "Upload file", "Importer un fichier")}
+        </button>
+        <button type="button" aria-pressed={paste} disabled={!!busy}
+          onClick={() => { clearSelection(); setPaste(true); }}>
+          {text("چسباندن ایمیل‌ها", "Paste emails", "Coller les e-mails")}
+        </button>
+      </div>
+      {paste ? (
+        <label>
+          {text("هر ایمیل را در یک سطر وارد کنید", "One email per line", "Une adresse par ligne")}
+          <textarea dir="ltr" rows={5} value={addresses} disabled={!!busy}
+            placeholder={"name@example.com\nother@example.com"}
+            onChange={event => {
+              setAddresses(event.target.value);
+              clearSelection();
+            }} />
+        </label>
+      ) : <label htmlFor="invitation-file">{t("inviteGuide")}</label>}
       <div className={css.row}>
-        <input ref={fileInput} id="invitation-file" type="file" accept=".csv,text/csv" disabled={!!busy}
+        {paste ? (
+          <button type="button" disabled={!!busy || !addresses.trim()} onClick={() => {
+            const lines = addresses.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+            const file = new File([lines.join("\n")], "emails.csv", { type: "text/csv" });
+            setSelected(file);
+            void previewFile(file);
+          }}>{text("بررسی ایمیل‌ها", "Check email addresses", "Vérifier les adresses")}</button>
+        ) : <input ref={fileInput} id="invitation-file" type="file" accept=".csv,text/csv" disabled={!!busy}
           onChange={event => {
             const file = event.target.files?.[0];
             setPreview(undefined);
@@ -238,10 +280,11 @@ export default function InvitationPanel({ surveyId, onRefresh, active, revision:
             setError("");
             setSummary(undefined);
             if (file) void previewFile(file);
-          }} />
-        <button type="button" className={css.action} disabled={!selected || !preview || !!busy || preview.new === 0} onClick={upload}>
-          {t(busy === "upload" ? "loading" : preview ? "importContacts" : busy === "preview" ? "loading" : "invitePreview")}
-        </button>
+          }} />}
+        {preview && <button type="button" className={css.action} disabled={!selected || !!busy || preview.new === 0} onClick={upload}>
+          {t(busy === "upload" ? "loading" : "importContacts")}
+        </button>}
+        {busy === "preview" && <span role="status">{t("loading")}</span>}
       </div>
       {preview && <div className={css.summary}>
         <strong role="status">{t("inviteCheck", { total: format(preview.total_rows) })}</strong>

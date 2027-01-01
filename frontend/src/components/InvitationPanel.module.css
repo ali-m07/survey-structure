@@ -49,3 +49,7 @@
 .summary details {max-height:18rem;overflow:auto;overflow-wrap:anywhere}
 .summary li {border-top:1px solid #c8ded5;padding-block:6px}
 .summary li bdi {flex:1;min-width:0}
+
+.drop textarea { display: block; width: 100%; border: 1px solid #cabbd0; border-radius: 12px; padding: 12px; margin-top: 8px; font-weight: 400; }
+.drop button[aria-pressed=true] { background: #482c50; color: white; }
+.panel summary { cursor: pointer; font-weight: 600; padding-block: 12px; }

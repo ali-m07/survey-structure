@@ -1,3 +1,4 @@
+import SurveyTabs from "../../components/SurveyTabs";
 import InvitationPanel from "../../components/InvitationPanel";
 import AnalyticsComparison from "../../components/AnalyticsComparison";
 import SurveyEmbed from "../../components/SurveyEmbed";
@@ -102,7 +103,8 @@ export default function ManageSurvey() {
     typeof survey?.revision === "number"
       ? { "If-Match": `"${survey.revision}"` }
       : undefined;
-  const section = router.query.view === "history" ? "history"
+  const section = canEdit && router.query.view === "invitations" ? "invitations"
+    : router.query.view === "history" ? "history"
     : router.query.view === "responses" ? "responses"
     : router.query.view === "report" || !canEdit ? "report" : "publish";
   const base = `${SURVEY_API}/surveys/${id}`;
@@ -154,7 +156,7 @@ export default function ManageSurvey() {
     <main
       dir={direction}
       lang={locale}
-      className="min-h-screen bg-[#faf7f2] text-[#322138] break-words [&_a]:text-[#663877] [&_a]:underline [&_button]:disabled:opacity-50 p-4 md:p-8"
+      className="min-h-screen bg-[#f7f5f2] text-[#322138] break-words [&_button]:disabled:opacity-50 p-4 md:p-8"
     >
       <Head>
         <title>
@@ -162,22 +164,7 @@ export default function ManageSurvey() {
         </title>
       </Head>
       <div className={styles.shell}>
-        <nav className={styles.nav}>
-          <Link href="/surveys">{t("nav.surveys")}</Link>
-          {canEdit && <Link href={`/surveys/${id}/edit`}>{t("manage.builder")}</Link>}
-          {[
-            ...(canEdit ? [["publish", t("manage.publish")]] : []),
-            ["report", t("manage.analytics")],
-            ["responses", t("explorer.tabs.responses")],
-            ["history", t("manage.history")],
-          ].map(([key, title]) => (
-            <Link key={key} href={`/surveys/${id}?view=${key}`} shallow
-              aria-current={section === key ? "page" : undefined}
-              onClick={() => {setCopyStatus(""); setNotice("");}}>
-              {title}
-            </Link>
-          ))}
-        </nav>
+        <SurveyTabs id={survey.id} current={section} canEdit={canEdit} />
         <header className={styles.header}>
           <div>
             <h1 className="font-bold"><bdi>{survey.title}</bdi></h1>
@@ -259,7 +246,7 @@ export default function ManageSurvey() {
                       onClick={() => setDistributionChannel(channel)}>
                       {label("distributionChannel." + channel)}
                     </button>)}
-                  {canEdit && <a className="rounded border px-3 py-2" href="#survey-email">
+                  {canEdit && <a className="rounded border px-3 py-2" href={`/surveys/${id}?view=invitations`}>
                     {label("distributionChannel.email")}
                   </a>}
                 </nav>
@@ -314,9 +301,12 @@ export default function ManageSurvey() {
               )}
             </section>
           )}
-          {section === "publish" && canEdit && (
+          {section === "invitations" && canEdit && (
             <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
-              <h2 id="survey-email" className="text-xl font-bold">{t("manage.invite")}</h2>
+              <InvitationPanel key={survey.id} surveyId={survey.id} active={survey.status === "active"}
+                revision={revision} onRefresh={load} />
+              <details className="rounded-xl border p-4">
+                <summary className="cursor-pointer font-semibold">{t("manage.addParticipant")}</summary>
               <form
                 className="flex flex-wrap gap-3 items-end"
                 onSubmit={(e) => {
@@ -348,8 +338,7 @@ export default function ManageSurvey() {
                   {t("manage.addParticipant")}
                 </button>
               </form>
-              <InvitationPanel key={survey.id} surveyId={survey.id} active={survey.status === "active"}
-                revision={revision} onRefresh={load} />
+              </details>
             </section>
           )}
           {section === "report" && <section className="bg-white rounded-2xl border border-[#ded3df] p-4 sm:p-6 space-y-4">
@@ -410,7 +399,7 @@ export default function ManageSurvey() {
                 <button
                   key={format}
                   disabled={invalidRange}
-                  className="border rounded-lg px-4 py-3 hover:bg-[#faf7f2]"
+                  className="border rounded-lg px-4 py-3 hover:bg-[#f7f5f2]"
                   onClick={() =>
                     action(() =>
                       apiClient.download(

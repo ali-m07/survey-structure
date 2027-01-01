@@ -1,3 +1,4 @@
+import SurveyTabs from "../../../components/SurveyTabs";
 import LogicConditions from "../../../components/LogicConditions";
 import FlowInspector from "../../../components/FlowInspector";
 import RevisionDiff from "../../../components/RevisionDiff";
@@ -783,20 +784,13 @@ export default function Builder() {
         </title>
       </Head>
       <div className={styles.container}>
+        <SurveyTabs id={survey.id} current="edit" canEdit={true}
+          navigate={url => void action(() => router.push(url))} />
         <nav className="flex flex-wrap items-center gap-4">
           <Link className={styles.brand} href="/workspace" onClick={(event) => {
             event.preventDefault();
             action(() => router.push("/workspace"));
           }}>{t("workspaceHome")}</Link>
-          <Link
-            href="/surveys"
-            onClick={(e) => {
-              e.preventDefault();
-              action(() => router.push("/surveys"));
-            }}
-          >
-            {t("surveys")}
-          </Link>
           <Link
             href={`/surveys/${id}/translations`}
             aria-disabled={busy}
@@ -805,15 +799,6 @@ export default function Builder() {
               action(() => router.push(`/surveys/${id}/translations`));
             }}
           >{translate("title")}</Link>
-          <Link
-            href={`/surveys/${id}`}
-            onClick={(e) => {
-              e.preventDefault();
-              action(() => router.push(`/surveys/${id}`));
-            }}
-          >
-            {t("publishReport")}
-          </Link>
           <button
             disabled={busy}
             onClick={() =>
@@ -2512,6 +2497,7 @@ function RuleEditor({
             />
           </label>
         ))}
+      <div className={styles.logicSteps}>
       <LogicConditions
         question={question}
         earlier={earlier}
@@ -2521,10 +2507,11 @@ function RuleEditor({
       />
       {QUESTION_CAPABILITIES[question.question_type]?.jump &&
         (later.length ? (
-          <details className="border p-3 rounded space-y-2">
-            <summary className="font-semibold">{t("branch")}</summary>
+          <details className={styles.branchTable} open={!!Object.keys(rules.jump_to || {}).length}>
+            <summary>{t("branch")}</summary>
             {triggerOptions.map((trigger) => (
-              <label key={trigger} className="block">
+              <label key={trigger} className={styles.branchRow}>
+                <bdi>
                 {t("answerTrigger", {
                   answer:
                     trigger === "true"
@@ -2533,8 +2520,8 @@ function RuleEditor({
                         ? t("no")
                         : trigger,
                 })}
+                </bdi>
                 <select
-                  className="border p-2 block w-full"
                   value={rules.jump_to?.[trigger] || ""}
                   onChange={(e) => {
                     const branches = { ...rules.jump_to };
@@ -2557,8 +2544,9 @@ function RuleEditor({
         ) : (
           <p className={styles.branchHint}>{extra("laterQuestionNeeded")}</p>
         ))}
-      <button
-        className="border p-2 rounded"
+      </div>
+      <button type="button"
+        className={styles.logicSave}
         onClick={async () => {
           try {
             await flush();

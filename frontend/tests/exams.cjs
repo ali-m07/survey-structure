@@ -22,6 +22,11 @@ const { chromium } = require("playwright");
       const calls = window.calls = [];
       const item={id:1,topic:"City",question_text:"Capital of France?",points:"1",options:["Paris","London"]};
       const modules={
+        "../components/SurveyTabs":()=>null,
+        "next/router":{useRouter:()=>{
+          const [query,setQuery]=React.useState({});
+          return {query,replace:next=>setQuery(next.query)};
+        }},
         react:React,"next/head":()=>null,"next/link":({children})=>children,
         "../hooks/useAuth":{useAuth:()=>({authenticated:true,tenant:"blue"})},
         "../i18n/LocaleProvider":{useLocale:()=>({locale:"en",direction:"ltr"})},

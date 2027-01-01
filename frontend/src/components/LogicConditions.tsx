@@ -155,8 +155,8 @@ export default function LogicConditions({ question, earlier, later, rules, updat
           change={value => update("page_if", value)} /> :
         <><p role="alert">{t("movePageRule")}</p><button type="button" onClick={() => update("page_if", undefined)}>{t("clearRules")}</button></>}
     </section>}
-    <section>
-      <h3>{t("routes")}</h3>
+    <details open={routes.length > 0}>
+      <summary>{t("routes")}{routes.length > 0 && " · " + routes.length}</summary>
       <p>{t("routeOrder")}</p>
       {routes.map((route, i) => <div className={styles.row} key={i}>
         <strong>{t("routeNumber", {number: i + 1})}</strong>
@@ -180,6 +180,6 @@ export default function LogicConditions({ question, earlier, later, rules, updat
       </div>)}
       <button type="button" disabled={routes.length >= 32}
         onClick={() => save([...routes, {when:initial(current), target:later[0]?.id ?? "end"}])}>{t("addRoute")}</button>
-    </section>
+    </details>
   </div>;
 }

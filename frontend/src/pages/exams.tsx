@@ -1,3 +1,5 @@
+import SurveyTabs from "../components/SurveyTabs";
+import {useRouter} from "next/router";
 import Head from "next/head";
 import Link from "next/link";
 import {useEffect,useState,FormEvent} from "react";
@@ -7,7 +9,7 @@ import {useAuth} from "../hooks/useAuth";
 import css from "../styles/Billing.module.css";
 
 const base=SURVEY_API+"/exams/";
-type Survey={id:number;title:string};
+type Survey={id:number;title:string;can_edit?:boolean};
 type Config={configured:boolean;time_limit_minutes:number;max_attempts:number;draw_count:number;pass_score:string;released_at:string;scoring:string;updated_at:string};
 type Item={id:number;topic:string;question_text:string;difficulty:number;points:string;options:string[];correct:number[];explanation:string};
 type Entry={id:number;candidate_name:string;status:string;score:string;max_score:string;raw_answers:Record<number,string|number[]>;display_order:number[];grading:Record<number,{points:string;note:string}>};
@@ -18,14 +20,16 @@ function useText(){
 }
 export default function Exams(){
  const {locale,direction}=useLocale();
- const {tenant,authenticated}=useAuth();
+ const {tenant,authenticated,canEdit}=useAuth();
  const t=useText();
  const [surveys,setSurveys]=useState<Survey[]>([]);
- const [id,setId]=useState("");
+ const router=useRouter();
+ const selected = typeof router.query.survey === "string" ? router.query.survey : "";
+ const id = surveys.some(survey => String(survey.id) === selected) ? selected : "";
  const [failed,setFailed]=useState(false);
  useEffect(()=>{
    let active=true;
-   setId("");setSurveys([]);setFailed(false);
+   setSurveys([]);setFailed(false);
    if(tenant&&authenticated)apiClient.get<Survey[]|Page<Survey>>(SURVEY_API+"/surveys/",{"X-Tenant-ID":tenant})
      .then(data=>{if(active)setSurveys(Array.isArray(data)?data:data.results)})
      .catch(()=>{if(active)setFailed(true)});
@@ -34,13 +38,15 @@ export default function Exams(){
  const title=t("مدیریت آزمون‌ها","Manage exams","Gestion des examens");
  return <main className={css.page} dir={direction} lang={locale}>
    <Head><title>{title}</title></Head>
-   <Link href="/workspace">{t("فضای کاری","Workspace","Espace de travail")}</Link>
+   {id ? <SurveyTabs id={id} current="exam" canEdit={canEdit && surveys.find(s => String(s.id) === id)?.can_edit !== false}/> :
+    <Link href="/workspace">{t("فضای کاری","Workspace","Espace de travail")}</Link>}
    <h1>{title}</h1>
    {failed&&<p role="alert">{t("بارگذاری ناموفق بود","Unable to load surveys","Chargement impossible")}</p>}
-   <label>{t("پرسشنامه","Survey","Questionnaire")}<select value={id} onChange={e=>setId(e.target.value)}>
+   <label>{t("پرسشنامه","Survey","Questionnaire")}<select value={id} onChange={e=>void router.replace({pathname:"/exams",query:e.target.value ? {survey:e.target.value} : {}},undefined,{shallow:true})}>
      <option value="">{t("انتخاب کنید","Select a survey","Sélectionner")}</option>
      {surveys.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}
    </select></label>
+   {selected && surveys.length > 0 && !id && <p role="alert">{t("پرسشنامه در دسترس نیست","Survey unavailable","Questionnaire indisponible")}</p>}
    {id&&tenant&&authenticated&&<Desk key={tenant+":"+id} id={id} tenant={tenant}/>}
  </main>
 }
