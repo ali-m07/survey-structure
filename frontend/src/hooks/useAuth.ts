@@ -77,6 +77,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [apply, clear]);
   useEffect(() => {
+    if (/^\/(?:en\/|fr\/|fa\/)?field\/?$/.test(window.location.pathname) && !navigator.onLine) {
+      setLoading(false);
+      window.addEventListener("online", checkAuth, { once: true });
+      return () => window.removeEventListener("online", checkAuth);
+    }
     void checkAuth();
   }, [checkAuth]);
   const login = async (username: string, password: string) => {

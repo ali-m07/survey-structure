@@ -1275,6 +1275,17 @@ export default function Builder() {
                     {t("multiple")}
                   </label>
                   <label className="block">
+                    <input type="checkbox"
+                      disabled={!!(survey.settings?.sensitive || survey.settings?.exam)}
+                      checked={survey.settings?.offline === true && !survey.settings.sensitive && !survey.settings.exam}
+                      onChange={event => {
+                        const offline = event.target.checked;
+                        action(() => patch("surveys", survey.id, { settings: { ...survey.settings, offline } }));
+                      }}
+                    />{" "}
+                    {{fa:"اجازه گردآوری آفلاین (به‌جز آزمون و فرم حساس)",en:"Allow offline collection (except exams and sensitive forms)",fr:"Autoriser la collecte hors ligne (hors examens et formulaires sensibles)"}[locale]}
+                  </label>
+                  <label className="block">
                     <input
                       type="checkbox"
                       checked={!!survey.settings?.invitation_only}

@@ -11,7 +11,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const auth = useAuth();
   const protectedRoute =
-    /^\/(workspace|evaluations|surveys|analytics|reports|templates|team|ai-insights)(\/|$)/.test(
+    /^\/(billing|panel|ownership|operations|studies|exams|workspace|evaluations|surveys|analytics|reports|templates|team|ai-insights)(\/|$)/.test(
       router.pathname,
     );
   useEffect(() => {
@@ -47,7 +47,7 @@ export function AccessGate({ children }: { children: ReactNode }) {
         message={t("access.noWorkspaceDetail")}
       />
     );
-  if (router.pathname === "/team" && !auth.isAdmin)
+  if (["/team","/ownership","/billing","/panel"].includes(router.pathname) && !auth.isAdmin)
     return (
       <AccessMessage
         title={t("access.adminTitle")}

@@ -68,12 +68,20 @@ export default function Workspace() {
     responses: visible.reduce((sum, survey) => sum + (survey.submission_count || 0), 0),
   }), [visible]);
 
+  const label = (fa:string,en:string,fr:string) => locale==="fa"?fa:locale==="fr"?fr:en;
   const destinations = [
     { href: "/workspace", label: t("workspace.dashboard"), icon: "home" as const, active: true },
     { href: "/surveys", label: t("nav.surveys"), icon: "surveys" as const },
     { href: "/evaluations", label: t("evaluation.title"), icon: "evaluations" as const },
     { href: "/analytics", label: t("workspace.insights"), icon: "insights" as const },
     { href: "/templates", label: t("workspace.library"), icon: "templates" as const },
+    { href: "/field", label: label("گردآوری آفلاین", "Offline collection", "Collecte hors ligne"), icon: "surveys" as const },
+    { href: "/operations", label: label("کارتابل", "Cases", "Dossiers"), icon: "templates" as const },
+    { href: "/exams", label: label("آزمون‌ها", "Exams", "Examens"), icon: "evaluations" as const },
+    { href: "/studies", label: label("مطالعات", "Studies", "Études"), icon: "insights" as const },
+    ...(auth.isAdmin ? [{ href: "/ownership", label: label("انتقال مالکیت", "Ownership", "Propriété"), icon: "team" as const }] : []),
+    ...(auth.isAdmin ? [{ href: "/panel", label: label("پنل پژوهش", "Research panel", "Panel de recherche"), icon: "team" as const }] : []),
+    ...(auth.isAdmin ? [{ href: "/billing", label: label("صورتحساب", "Billing", "Facturation"), icon: "surveys" as const }] : []),
     ...(auth.isAdmin ? [{ href: "/team", label: t("workspace.members"), icon: "team" as const }] : []),
     ...(auth.isAdmin ? [{ href: "/directory", label: t("directory.title"), icon: "team" as const }] : []),
   ];

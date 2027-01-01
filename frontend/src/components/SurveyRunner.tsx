@@ -81,7 +81,8 @@ function validate(
 }
 export function SurveyRunner({
   survey: source,
-  preview = false,
+  preview: previewOnly = false,
+  offlineSubmit,
   token,
   invitationToken,
   resume,
@@ -89,11 +90,13 @@ export function SurveyRunner({
 }: {
   survey: Survey;
   preview?: boolean;
+  offlineSubmit?: (answers: {question: number; answer_value: unknown}[], language: string) => Promise<void>;
   token?: string;
   invitationToken?: string;
   resume?: { responseId: string; token: string };
   onResumed?: () => void;
 }) {
+  const preview = previewOnly || !!offlineSubmit;
   const { t } = useTranslation("survey");
   const { locale } = useLocale();
   const { survey, primary, secondary, parallel } = useMemo(
@@ -408,7 +411,7 @@ export function SurveyRunner({
   const pageChange = (next: number) => {
     setPage(next);
     pageRef.current = next;
-    persistLocal({ page: next, answers: answersRef.current, responseId });
+    if (!preview) persistLocal({ page: next, answers: answersRef.current, responseId });
     setQuestionIndex(0);
     if (sessionRef.current && !preview && partialEnabled) {
       if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -427,6 +430,12 @@ export function SurveyRunner({
     setError("");
     if (saveTimer.current) clearTimeout(saveTimer.current);
     try {
+      const rows = visible.filter(q => present(answers[q.id]))
+        .map(q => ({ question: q.id, answer_value: answers[q.id] }));
+      if (offlineSubmit) {
+        await offlineSubmit(rows, contentLanguage);
+        return;
+      }
       if (!preview)
         await apiClient.request(
           `${SURVEY_API}/public/surveys/${survey.id}/submit/`,
@@ -436,9 +445,7 @@ export function SurveyRunner({
             response_id: responseId,
             language: contentLanguage,
             ...(sessionRef.current ? { resume_token: sessionRef.current.resumeToken } : {}),
-            answers: visible
-              .filter((q) => present(answers[q.id]))
-              .map((q) => ({ question: q.id, answer_value: answers[q.id] })),
+            answers: rows,
           },
           true,
         );
@@ -761,7 +768,7 @@ export function SurveyRunner({
             )}
             <button
               type="submit"
-              disabled={!visible.length}
+              disabled={!visible.length || busy}
               className={`px-6 py-3 font-semibold ${styles.primary}`}
             >
               {busy
