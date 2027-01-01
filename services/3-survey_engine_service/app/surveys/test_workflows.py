@@ -366,14 +366,25 @@ class VisibilityTests(WorkflowFixture, TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         linked_id = response.data['id']
         self.submit_case(linked_id)
-        # boss is a viewer with view_responses in the tenant defaults, but
-        # the case survey is a personal (no-space) survey of the creator:
-        # has_permission narrows by space only when the survey has one.
-        seen = self.boss_client.get(f'{self.cases}{linked_id}/')
-        self.assertEqual(seen.status_code, 200, seen.data)
-        # worker also holds view_responses via viewer defaults: visible.
-        seen = self.worker_client.get(f'{self.cases}{linked_id}/')
-        self.assertEqual(seen.status_code, 200)
+        # Tenant-level defaults cannot grant access to someone else's private survey.
+        from .models import Space, SpaceMembership
+        url = f'{self.cases}{linked_id}/'
+        for client in (self.boss_client, self.worker_client):
+            self.assertEqual(client.get(url).status_code, 404)
+            self.assertNotIn(linked_id, [row['id'] for row in client.get(self.cases).data['results']])
+        space = Space.objects.create(name='Purchasing', tenant_id='a')
+        self.survey.space = space
+        self.survey.save(update_fields=['space'])
+        grant = SpaceMembership.objects.create(space=space, role='viewer',
+            membership=Membership.objects.get(user=self.worker, tenant_id='a'))
+        self.assertEqual(self.worker_client.get(url).status_code, 200)
+        grant.delete()
+        self.assertEqual(self.worker_client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        body = {'template': template, 'title': 'Restricted', 'data': {'amount': 1}}
+        for value in (self.survey.pk, True, {}, -1):
+            response = self.client.post(self.cases, dict(body, survey=value), format='json')
+            self.assertEqual(response.status_code, 400)
 
 
 class TrackingAndExportTests(WorkflowFixture, TestCase):

@@ -36,6 +36,7 @@ import io
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.http import Http404, HttpResponse
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -46,7 +47,7 @@ from rest_framework.throttling import AnonRateThrottle
 
 from app.surveys.models import AuditEvent, Case, CaseVote, Survey, WorkflowTemplate
 from app.surveys.services import workflow as service
-from .access import organization_member, require_org_permission, require_permission, tenant
+from .access import allowed_surveys, organization_member, require_org_permission, require_permission, tenant
 
 PAGE_SIZE = 20
 MAX_ATTACHMENTS = 20
@@ -214,6 +215,13 @@ def _case_payload(case, include_detail=False):
     return body
 
 
+def _scoped_cases(request):
+    """A workflow role must never bypass the linked survey's workspace."""
+    return Case.objects.filter(tenant_id=tenant(request)).filter(
+        Q(survey_id__isnull=True) | Q(survey_id__in=allowed_surveys(request).values('pk'))
+    )
+
+
 def _visible_case(request, pk):
     """Fetch a case the requesting member is involved with, else 404.
 
@@ -223,7 +231,7 @@ def _visible_case(request, pk):
     """
     member = organization_member(request)
     case = get_object_or_404(
-        Case.objects.select_related('template', 'survey'), pk=pk, tenant_id=member.tenant_id)
+        _scoped_cases(request).select_related('template', 'survey'), pk=pk, tenant_id=member.tenant_id)
     if case.created_by_id == request.user.pk:
         return case
     stage = case.stages.filter(index=case.current_stage_index).first()
@@ -246,15 +254,21 @@ def cases(request):
         data = request.data if isinstance(request.data, dict) else {}
         if set(data) - CASE_FIELDS:
             raise ValidationError({'detail': 'Unknown field.'})
+        for field in ('template', 'survey'):
+            if field == 'survey' and data.get(field) is None:
+                continue
+            if type(data.get(field)) is not int or not 0 < data[field] < 2**63:
+                raise ValidationError({field: 'Expected a positive identifier.'})
         template = WorkflowTemplate.objects.filter(pk=data.get('template'),
                                                    tenant_id=member.tenant_id).first()
         if template is None:
             raise ValidationError({'template': 'Unknown workflow template.'})
         survey = None
         if data.get('survey') is not None:
-            survey = Survey.objects.filter(pk=data['survey'], tenant_id=member.tenant_id).first()
+            survey = allowed_surveys(request, write=True).filter(pk=data['survey']).first()
             if survey is None:
                 raise ValidationError({'survey': 'Unknown survey.'})
+            require_permission(request, 'edit_surveys', survey)
         title = data.get('title')
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > 255:
             raise ValidationError({'title': 'Provide a title up to 255 characters.'})
@@ -270,7 +284,7 @@ def cases(request):
         service._record(case, 'case.created', actor=request.user)
         _audit(request, 'create.case', case, template=template.pk, survey=survey.pk if survey else None)
         return Response(_case_payload(case), status=201)
-    rows = Case.objects.filter(tenant_id=member.tenant_id).select_related('template', 'survey')
+    rows = _scoped_cases(request).select_related('template', 'survey')
     status = request.query_params.get('status')
     if status:
         if status not in dict(Case.STATUS_CHOICES):
@@ -313,7 +327,7 @@ def case_detail(request, pk):
 @transaction.atomic
 def case_submit(request, pk):
     member = organization_member(request)
-    case = get_object_or_404(Case.objects.select_for_update(), pk=pk, tenant_id=member.tenant_id)
+    case = get_object_or_404(_scoped_cases(request).select_for_update(), pk=pk, tenant_id=member.tenant_id)
     # Only the creator (or a member with edit_surveys) submits.
     if case.created_by_id != request.user.pk:
         require_org_permission(request, 'edit_surveys')
@@ -337,7 +351,7 @@ def case_submit(request, pk):
 @transaction.atomic
 def case_resubmit(request, pk):
     member = organization_member(request)
-    case = get_object_or_404(Case.objects.select_for_update(), pk=pk, tenant_id=member.tenant_id)
+    case = get_object_or_404(_scoped_cases(request).select_for_update(), pk=pk, tenant_id=member.tenant_id)
     if case.created_by_id != request.user.pk:
         raise PermissionDenied('Only the submitter can resubmit this case.')
     if case.status not in ('returned', 'draft'):
@@ -367,7 +381,7 @@ def case_resubmit(request, pk):
 @transaction.atomic
 def case_vote(request, pk):
     member = organization_member(request)
-    case = get_object_or_404(Case.objects.select_related('template'), pk=pk, tenant_id=member.tenant_id)
+    case = get_object_or_404(_scoped_cases(request).select_related('template'), pk=pk, tenant_id=member.tenant_id)
     data = request.data if isinstance(request.data, dict) else {}
     action = data.get('action')
     if action not in dict(CaseVote.ACTION_CHOICES):
@@ -400,7 +414,7 @@ def case_vote(request, pk):
 @transaction.atomic
 def case_cancel(request, pk):
     member = organization_member(request)
-    case = get_object_or_404(Case.objects.select_for_update(), pk=pk, tenant_id=member.tenant_id)
+    case = get_object_or_404(_scoped_cases(request).select_for_update(), pk=pk, tenant_id=member.tenant_id)
     if case.created_by_id != request.user.pk:
         # Only the creator or an admin (manage_members) can cancel.
         require_org_permission(request, 'manage_members')
@@ -422,7 +436,7 @@ def case_cancel(request, pk):
 def case_escalate(request, pk):
     member = organization_member(request)
     require_org_permission(request, 'manage_members')
-    case = get_object_or_404(Case.objects.select_for_update(), pk=pk, tenant_id=member.tenant_id)
+    case = get_object_or_404(_scoped_cases(request).select_for_update(), pk=pk, tenant_id=member.tenant_id)
     # Manual escalation listing (no automatic SLA scheduler exists in this
     # slice): overdue active stages are recorded as escalation events.
     overdue = service.overdue_stages(case)
