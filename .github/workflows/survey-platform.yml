@@ -34,7 +34,6 @@ jobs:
       run:
         working-directory: services/3-survey_engine_service
     env:
-      USE_SQLITE: 'False'
       DATABASE_NAME: postgres
       DATABASE_USER: postgres
       DATABASE_PASSWORD: local-ci-only
@@ -87,11 +86,20 @@ jobs:
 
   migrations:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: services/3-survey_engine_service
     env:
-      USE_SQLITE: 'True'
+      DATABASE_NAME: postgres
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: local-ci-only
       SECRET_KEY: ci-only-survey-key-not-for-deployment
       DEBUG: 'True'
     steps:
@@ -106,10 +114,19 @@ jobs:
 
   browser:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     timeout-minutes: 20
     env:
       DEBUG: 'True'
-      USE_SQLITE: 'True'
+      DATABASE_NAME: postgres
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: local-ci-only
       SECRET_KEY: ci-only-survey-key-not-for-deployment
       API_PROXY_URL: http://127.0.0.1:8003
       NEXT_PUBLIC_API_URL: ''
@@ -151,10 +168,19 @@ jobs:
 
   accessibility:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     timeout-minutes: 25
     env:
       DEBUG: 'True'
-      USE_SQLITE: 'True'
+      DATABASE_NAME: postgres
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: local-ci-only
       SECRET_KEY: ci-only-survey-key-not-for-deployment
       API_PROXY_URL: http://127.0.0.1:8003
       NEXT_PUBLIC_API_URL: ''

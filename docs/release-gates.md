@@ -29,9 +29,7 @@ that have not been measured on the target environment.
 | Real file scanning / upload lifecycle | Feature deliberately unimplemented (issue #19) | **not run** — blocked on issue #19 design |
 
 Backend suite notes: `--suite backend` runs `manage.py check`,
-`makemigrations --check --dry-run` and the survey test suite against SQLite by
-default. Use `--postgres` with `DATABASE_*` configured to run against
-PostgreSQL's separate test database.
+`makemigrations --check --dry-run` and the survey test suite against a separate PostgreSQL test database. Configure DATABASE_* before running the suite.
 
 **Suite status 2027-01-01 (X-14 pass):** `manage.py check` and
 `makemigrations --check` pass. The full test suite is red, but the failures

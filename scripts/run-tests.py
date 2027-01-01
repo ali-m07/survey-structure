@@ -17,14 +17,14 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("all", "backend", "frontend", "browser", "locales", "accessibility", "capacity"), default="all")
-    parser.add_argument("--postgres", action="store_true", help="Use DATABASE_* for Django's separate test database")
+    parser.add_argument("--postgres", action="store_true", help="Compatibility flag. PostgreSQL is always used.")
     parser.add_argument("--install", action="store_true", help="Install locked dependencies before checks")
     args = parser.parse_args()
     results = []
     output = ROOT / "test-results" / args.suite
     output.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.update(USE_SQLITE="True", DEBUG="True", SECRET_KEY="test-runner-only-key", EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", NEXT_TELEMETRY_DISABLED="1")
+    env.update(DEBUG="True", SECRET_KEY="test-runner-only-key", EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", NEXT_TELEMETRY_DISABLED="1")
 
     def run(name, command, cwd):
         print(f"\n>>> {name}", flush=True)
@@ -42,8 +42,6 @@ def main():
         results.append({"check": name, "passed": code == 0, "exit_code": code, "seconds": round(time.monotonic() - started, 2)})
         return code == 0
 
-    if args.postgres:
-        env["USE_SQLITE"] = "False"
     if args.suite in ("all", "locales"):
         run("locales", [sys.executable, "scripts/check-locales.py"], ROOT)
     if args.suite in ("all", "backend"):

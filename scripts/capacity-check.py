@@ -71,7 +71,7 @@ Options:
 Environment:
   CAPACITY_USERNAME / CAPACITY_PASSWORD   Editor account for survey setup
   CAPACITY_TENANT                         Optional X-Tenant-ID override
-  USE_SQLITE, DATABASE_*                  Reported as environment metadata
+  DATABASE_*                  Reported as environment metadata
 
 Notes:
   - A fresh 100-question survey is created via the bulk-questions API and
@@ -117,12 +117,7 @@ def percentile(values, percent):
 
 
 def db_backend_from_env():
-    raw = os.environ.get("USE_SQLITE")
-    if raw is not None and raw.strip().lower() in ("true", "1", "yes"):
-        return "sqlite"
-    if raw is not None and raw.strip().lower() in ("false", "0", "no"):
-        return "postgresql"
-    return "unknown (USE_SQLITE unset on the benchmark client)"
+    return "postgresql (application configuration, not a remote probe)"
 
 
 def local_base(base):
@@ -425,7 +420,6 @@ def main(argv=None):
             "python_version": platform.python_version(),
             "platform": platform.platform(),
             "db_backend": db_backend_from_env(),
-            "use_sqlite_env": os.environ.get("USE_SQLITE"),
             "database_name_env": os.environ.get("DATABASE_NAME"),
         },
         "measured": {
