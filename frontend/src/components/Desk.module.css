@@ -1,0 +1,15 @@
+.desk{max-width:920px;margin:auto;padding:clamp(16px,4vw,48px);color:#38253e;overflow-wrap:anywhere}
+.desk h1{font-size:1.7rem;margin:16px 0;font-weight:800}
+.desk h2{font-size:1.15rem;font-weight:700}
+.desk :is(section,form){background:white;border:1px solid #e6dfe5;border-radius:18px;padding:clamp(14px,3vw,26px);margin:16px 0;display:grid;gap:14px;min-width:0}
+.desk label{display:grid;gap:6px;font-weight:600;font-size:.92rem}
+.desk :is(input,textarea,select){background:#faf9f8;border:1px solid #c9c0ca;border-radius:10px;padding:10px;min-width:0;width:100%;font:inherit}
+.desk input:is([type=checkbox],[type=radio]){width:auto}
+.desk button{padding:10px 16px;border-radius:12px;background:#482c50;color:white;margin:3px;justify-self:start}
+.desk button:hover{background:#704478}
+.desk button:disabled,.desk fieldset:disabled{opacity:.65}
+.desk a{color:#733767;text-decoration:underline}
+.desk [role=alert]{padding:14px;background:#ffe6df;color:#85221a;border-radius:10px}
+.desk pre{white-space:pre-wrap;direction:ltr;overflow:auto}
+.desk fieldset{min-width:0}
+.desk summary{cursor:pointer;font-weight:600;padding:12px 0}
