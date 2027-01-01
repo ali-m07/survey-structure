@@ -193,12 +193,17 @@ class LoginMfaFlowTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.data["detail"], "mfa_required")
         self.assertNotIn("token", response.data)
-        response = self.login(mfa_code=_code_for(self.mfa, 1))
+        # One code string for both logins: the second use is a true replay
+        # even if the 30-second TOTP step boundary passes mid-test (recomputing
+        # the code after a boundary crossing yields a genuinely new step and
+        # made this assertion time-dependent).
+        code = _code_for(self.mfa, 1)
+        response = self.login(mfa_code=code)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertIn("token", response.data)
         # The used step cannot log in again (replay of that step is refused).
         self.mfa.refresh_from_db()
-        self.assertEqual(self.login(mfa_code=_code_for(self.mfa, 1)).status_code, 401)
+        self.assertEqual(self.login(mfa_code=code).status_code, 401)
 
     def test_wrong_code_is_rejected(self):
         self.confirm_mfa()

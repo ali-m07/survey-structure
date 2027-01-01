@@ -4,51 +4,51 @@ Stories link the product brief (§), the roadmap GitHub issues (#1–#21), depen
 
 ## Story verification map (2027-01-01 audit)
 
-One row per story: claim, implementation, UI path, endpoint, data constraint, test, verified result and gap. `pending audit` rows are being verified by the QA agent this cycle; this map is the single status source — the per-slice tables above carry the detailed acceptance evidence.
+One row per story: claim, implementation, UI path, endpoint, data constraint, test, verified result and gap. The `verified 2027-01-01 (QA pass)` rows were re-verified by the QA agent that cycle (full 530-test backend suite, frontend unit + tsc, locales, authoring browser journey and the new `test_qa_*.py` boundary/retry audits; evidence in docs/qa-verification.md); this map is the single status source — the per-slice tables above carry the detailed acceptance evidence.
 
 | ID | Claim | Implementation | UI path | Endpoint | Data constraint | Test | Verified result | Gap |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A1-1 | confirmed | apis/access.py | team page | members/{id}/permissions/ | Membership.permissions JSON | test_permissions.py | pending audit | - |
-| A1-2 | confirmed | apis/access.py | - | per-endpoint require_permission | space role cap | test_permissions.py | pending audit | - |
+| A1-1 | confirmed | apis/access.py | team page | members/{id}/permissions/ | Membership.permissions JSON | test_permissions.py | verified 2027-01-01 (QA pass; boundary tests in test_qa_boundaries.py) | - |
+| A1-2 | confirmed | apis/access.py | - | per-endpoint require_permission | space role cap | test_permissions.py | verified 2027-01-01 (QA pass; revoked-override sweep in test_qa_boundaries.py) | - |
 | A1-3 | planned | - | - | - | - | - | not started | full story |
-| A1-4 | confirmed | apis/member_invites.py | team page invite card | members/invites/ | OrgInvite hashed codes | test_member_invites.py | pending audit | - |
-| A1-5 | confirmed | pages/team.tsx | team page | - | - | manual + tsc | pending audit | - |
+| A1-4 | confirmed | apis/member_invites.py | team page invite card | members/invites/ | OrgInvite hashed codes | test_member_invites.py | verified 2027-01-01 (QA pass; cross-tenant/viewer invite audit in test_qa_boundaries.py) | - |
+| A1-5 | confirmed | pages/team.tsx | team page | - | - | manual + tsc | verified 2027-01-01 (QA pass; tsc green, browser journey green) | - |
 | A2-1 | confirmed | builder edit.tsx | /surveys/[id]/edit | questions/ | Question model | test_authoring.py + browser authoring.cjs | browser journey green at e2d5da8 | - |
-| A2-2 | confirmed | apis/translations.py | /surveys/[id]/translations | surveys/{id}/translations/{locale}/ | translations JSON fields | test_translation_publish.py | pending audit | - |
-| A2-3 | confirmed | SurveyRunner.tsx | /survey/[id] | public/surveys/{id}/ | settings.secondary_language | test_translations.py | pending audit | - |
-| A2-4 | confirmed | services/revisions.py | builder history panel | surveys/{id}/revisions/{n}/restore/ | SurveyRevision snapshots | test_revisions.py | pending audit | - |
-| A3-1 | confirmed | apis/bulk.py | invitations panel | participants/import/preview/ | - | test_participant_bulk.py | pending audit | - |
-| A3-2 | confirmed | apis/bulk.py + campaign model | invitations panel | campaigns + import/send | InvitationCampaign unique | test_campaigns.py | pending audit | - |
-| A3-3 | confirmed | services/invite_codes.py | invitations panel | participants/{id}/rotate/ | token_digest SHA-256, migrations 0038/0039 | test_invitation_tokens.py | pending audit | legacy raw rows until rotated |
-| A3-4 | confirmed | services/tracking.py | invitations panel tracking | participants/tracking/ | exclusive states | test_tracking_states.py | pending audit | - |
-| A3-5 | confirmed | apis/public.py | - | public/surveys/{id}/ | settings.anonymous | test_invitation_tracking.py | pending audit | - |
+| A2-2 | confirmed | apis/translations.py | /surveys/[id]/translations | surveys/{id}/translations/{locale}/ | translations JSON fields | test_translation_publish.py | verified 2027-01-01 (QA pass) | - |
+| A2-3 | confirmed | SurveyRunner.tsx | /survey/[id] | public/surveys/{id}/ | settings.secondary_language | test_translations.py | verified 2027-01-01 (QA pass) | - |
+| A2-4 | confirmed | services/revisions.py | builder history panel | surveys/{id}/revisions/{n}/restore/ | SurveyRevision snapshots | test_revisions.py | verified 2027-01-01 (QA pass) | - |
+| A3-1 | confirmed | apis/bulk.py | invitations panel | participants/import/preview/ | - | test_participant_bulk.py | verified 2027-01-01 (QA pass) | - |
+| A3-2 | confirmed | apis/bulk.py + campaign model | invitations panel | campaigns + import/send | InvitationCampaign unique | test_campaigns.py | verified 2027-01-01 (QA pass) | - |
+| A3-3 | confirmed | services/invite_codes.py | invitations panel | participants/{id}/rotate/ | token_digest SHA-256, migrations 0038/0039 | test_invitation_tokens.py | verified 2027-01-01 (QA pass; rotation retry audit in test_qa_concurrency.py) | legacy raw rows until rotated |
+| A3-4 | confirmed | services/tracking.py | invitations panel tracking | participants/tracking/ | exclusive states | test_tracking_states.py | verified 2027-01-01 (QA pass) | - |
+| A3-5 | confirmed | apis/public.py | - | public/surveys/{id}/ | settings.anonymous | test_invitation_tracking.py | verified 2027-01-01 (QA pass; anonymous-surface audit in test_qa_boundaries.py) | - |
 | B-1 | confirmed | services/logic.py | builder + runner | - | logic_cases.json fixtures | test_logic.py + frontend logic.cjs | shared fixtures green | - |
-| B-2 | confirmed | display_order.py | runner | submit metadata.display_order | seeded per response | test_logic.py | pending audit | - |
-| B-3 | confirmed | services/revisions.py | builder conflict panel | If-Match/expected_revision | revision counter | test_revisions.py | pending audit | - |
-| B-4 | confirmed | revisions snapshot | - | publish + submission.revision | published_revision | test_revisions.py | pending audit | - |
-| B-5 | confirmed | services/quotas.py | - | surveys/{id}/quota/ | SurveyQuota/QuotaReservation | test_quotas.py | pending audit | - |
-| B-6 | confirmed | services/delivery_outbox.py | - | delivery/events/ | OutboxEvent dedupe key | test_delivery_outbox.py | pending audit | - |
-| C-1 | confirmed | apis/org_directory.py | - | organization/directory/ | DirectoryPerson | test_org_directory.py | pending audit | - |
-| C-2 | confirmed | apis/evaluation.py | /evaluations | evaluation/cycles/{id}/assignments/ | CycleAssignment | test_evaluation_api.py | pending audit | - |
-| C-3 | confirmed | apis/evaluation.py | /evaluations | lifecycle transitions | EvaluationCycle.status | test_evaluation_api.py | pending audit | - |
-| C-4 | confirmed | apis/assignment_states.py | - | evaluation/tasks/ | assignment states | test_evaluation_api.py | pending audit | - |
-| C-5 | confirmed | models + anchors | - | evaluation/frameworks/ | Competency/Behavior | test_evaluation_scoring.py | pending audit | - |
+| B-2 | confirmed | display_order.py | runner | submit metadata.display_order | seeded per response | test_logic.py | verified 2027-01-01 (QA pass) | - |
+| B-3 | confirmed | services/revisions.py | builder conflict panel | If-Match/expected_revision | revision counter | test_revisions.py | verified 2027-01-01 (QA pass) | - |
+| B-4 | confirmed | revisions snapshot | - | publish + submission.revision | published_revision | test_revisions.py | verified 2027-01-01 (QA pass) | - |
+| B-5 | confirmed | services/quotas.py | - | surveys/{id}/quota/ | SurveyQuota/QuotaReservation | test_quotas.py | verified 2027-01-01 (QA pass; last-slot + idempotency re-verified) | - |
+| B-6 | confirmed | services/delivery_outbox.py | - | delivery/events/ | OutboxEvent dedupe key | test_delivery_outbox.py | verified 2027-01-01 (QA pass) | - |
+| C-1 | confirmed | apis/org_directory.py | - | organization/directory/ | DirectoryPerson | test_org_directory.py | verified 2027-01-01 (QA pass) | - |
+| C-2 | confirmed | apis/evaluation.py | /evaluations | evaluation/cycles/{id}/assignments/ | CycleAssignment | test_evaluation_api.py | verified 2027-01-01 (QA pass) | - |
+| C-3 | confirmed | apis/evaluation.py | /evaluations | lifecycle transitions | EvaluationCycle.status | test_evaluation_api.py | verified 2027-01-01 (QA pass) | - |
+| C-4 | confirmed | apis/assignment_states.py | - | evaluation/tasks/ | assignment states | test_evaluation_api.py | verified 2027-01-01 (QA pass) | - |
+| C-5 | confirmed | models + anchors | - | evaluation/frameworks/ | Competency/Behavior | test_evaluation_scoring.py | verified 2027-01-01 (QA pass) | - |
 | C-6 | confirmed | services/evaluation_scoring.py | - | score/ | Decimal golden fixtures | test_evaluation_scoring.py | golden fixtures green | - |
-| C-7 | confirmed | apis/org_policy.py | - | evaluation/org-policy/ | OrganizationPrivacyPolicy | test_org_privacy_policy.py | pending audit | - |
-| C-8 | confirmed | services/disclosure.py | analytics/report surfaces | all aggregate outputs | SUPPRESSION_MINIMUM | test_disclosure.py | pending audit | - |
-| D-1 | confirmed | apis/evaluation.py report | /evaluations report view | evaluation/reports/{id}/ | ScoreRun results | test_evaluation_api.py | pending audit | - |
-| D-2 | confirmed | services/evaluation_report_pdf.py | /evaluations PDF button | evaluation/reports/{id}/pdf/ | Vazirmatn embedded | test_individual_report_pdf.py | pending audit | - |
-| D-3 | confirmed | ReportRelease | - | release/revoke | release rows | test_evaluation_api.py | pending audit | - |
-| D-4 | confirmed | DevelopmentAction | /evaluations plan | subjects/{id}/actions/ | max 3 open goals | test_evaluation_api.py | pending audit | - |
-| D-5 | confirmed | reopen revision | - | reopen/ | revision rounds | test_evaluation_api.py | pending audit | - |
-| X-1 | confirmed | apis/segments.py + embed.py | distribution tabs | segments + embed origins | AudienceSegment | test_campaigns.py | pending audit | - |
-| X-2 | confirmed | delivery_schedule.py + outbox | invitations panel | delivery windows + retry | DeliveryEvent | test_delivery_outbox.py | pending audit | SMS channel not implemented |
-| X-3 | confirmed | services/quality.py | survey report quality panel | surveys/{id}/quality-flags/ | QualityFlag | test_quality_flags.py | pending audit | robot/contradiction heuristics out |
+| C-7 | confirmed | apis/org_policy.py | - | evaluation/org-policy/ | OrganizationPrivacyPolicy | test_org_privacy_policy.py | verified 2027-01-01 (QA pass) | - |
+| C-8 | confirmed | services/disclosure.py | analytics/report surfaces | all aggregate outputs | SUPPRESSION_MINIMUM | test_disclosure.py | verified 2027-01-01 (QA pass) | - |
+| D-1 | confirmed | apis/evaluation.py report | /evaluations report view | evaluation/reports/{id}/ | ScoreRun results | test_evaluation_api.py | verified 2027-01-01 (QA pass) | - |
+| D-2 | confirmed | services/evaluation_report_pdf.py | /evaluations PDF button | evaluation/reports/{id}/pdf/ | Vazirmatn embedded | test_individual_report_pdf.py | verified 2027-01-01 (QA pass) | - |
+| D-3 | confirmed | ReportRelease | - | release/revoke | release rows | test_evaluation_api.py | verified 2027-01-01 (QA pass; release/revoke + membership-removal cut verified) | - |
+| D-4 | confirmed | DevelopmentAction | /evaluations plan | subjects/{id}/actions/ | max 3 open goals | test_evaluation_api.py | verified 2027-01-01 (QA pass) | - |
+| D-5 | confirmed | reopen revision | - | reopen/ | revision rounds | test_evaluation_api.py | verified 2027-01-01 (QA pass) | - |
+| X-1 | confirmed | apis/segments.py + embed.py | distribution tabs | segments + embed origins | AudienceSegment | test_campaigns.py | verified 2027-01-01 (QA pass) | - |
+| X-2 | confirmed | delivery_schedule.py + outbox | invitations panel | delivery windows + retry | DeliveryEvent | test_delivery_outbox.py | verified 2027-01-01 (QA pass) | SMS channel not implemented |
+| X-3 | confirmed | services/quality.py | survey report quality panel | surveys/{id}/quality-flags/ | QualityFlag | test_quality_flags.py | verified 2027-01-01 (QA pass; cross-tenant/viewer resolve audit in test_qa_boundaries.py) | robot/contradiction heuristics out |
 | X-4 | missing | - | - | - | - | - | not started | full story |
-| X-5 | confirmed | services/analytics_comparison.py | analytics comparison panel | surveys/{id}/analytics/ | - | test_analytics_comparison.py | pending audit | - |
-| X-6 | confirmed | ReportBuilder + report_share.py | report builder + shares | surveys/{id}/report-shares/ | SharedReport digest+expiry | test_report_share.py | pending audit | - |
-| X-7 | confirmed | services/ai_insights.py | analytics AI panel | surveys/{id}/ai/* | OrganizationAIPolicy + AIUsageEvent | test_ai_insights.py | pending audit | - |
-| X-8 | confirmed | services/employee_templates.py | templates page | templates/gallery/ | starter sets | test_question_bank.py | pending audit | - |
+| X-5 | confirmed | services/analytics_comparison.py | analytics comparison panel | surveys/{id}/analytics/ | - | test_analytics_comparison.py | verified 2027-01-01 (QA pass) | - |
+| X-6 | confirmed | ReportBuilder + report_share.py | report builder + shares | surveys/{id}/report-shares/ | SharedReport digest+expiry | test_report_share.py | verified 2027-01-01 (QA pass; shared-link boundary audit in test_qa_boundaries.py) | - |
+| X-7 | confirmed | services/ai_insights.py | analytics AI panel | surveys/{id}/ai/* | OrganizationAIPolicy + AIUsageEvent | test_ai_insights.py | verified 2027-01-01 (QA pass) | - |
+| X-8 | confirmed | services/employee_templates.py | templates page | templates/gallery/ | starter sets | test_question_bank.py | verified 2027-01-01 (QA pass) | - |
 | X-9 | missing | - | - | - | - | - | not started | full story |
 | X-10 | missing | - | - | - | - | - | not started | full story |
 | X-11 | missing | - | - | - | - | - | not started | full story |
