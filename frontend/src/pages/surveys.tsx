@@ -37,6 +37,7 @@ export default function Surveys() {
   const [editing, setEditing] = useState<number>();
   const [createOpen, setCreateOpen] = useState(false);
   const [createWithAI, setCreateWithAI] = useState(false);
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
@@ -49,6 +50,7 @@ export default function Surveys() {
     void router.replace({ pathname: "/surveys", query }, undefined, { shallow: true, scroll: false });
     setPage(1);
     setNotice("");
+    setStatus("");
   };
   const showCreate = (intent?: "1" | "ai") => {
     const query = { ...router.query };
@@ -94,29 +96,34 @@ export default function Surveys() {
     if (moving) dialog.current?.showModal();
   }, [moving]);
 
-  const statuses = Array.from(new Set(surveys.map((survey) => survey.status)));
-  const filtered = surveys.filter((survey) => {
-    if (selected !== "all" && String(survey.space ?? "none") !== selected) return false;
-    const matchesStatus = !status || survey.status === status;
-    const text = `${survey.title} ${survey.description || ""}`.toLocaleLowerCase(locale);
-    return matchesStatus && text.includes(search.trim().toLocaleLowerCase(locale));
-  });
+  const scoped = surveys.filter(survey =>
+    selected === "all" || String(survey.space ?? "none") === selected);
+  const statuses = Array.from(new Set(scoped.map(survey => survey.status)));
+  const matching = scoped.filter(survey =>
+    `${survey.title} ${survey.description || ""}`.toLocaleLowerCase(locale)
+      .includes(search.trim().toLocaleLowerCase(locale)));
+  const filtered = matching.filter(survey => !status || survey.status === status);
+  const number = new Intl.NumberFormat(locale);
+  const resetFilters = () => { setSearch(""); setStatus(""); setPage(1); };
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const pageItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
+  const loadVersion = React.useRef(0);
   const load = async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     try {
       const data = await apiClient.get<Survey[] | { results: Survey[] }>(
         `${SURVEY_API}/surveys/`,
       );
+      if (version !== loadVersion.current) return;
       setSurveys(Array.isArray(data) ? data : data.results);
       setError("");
     } catch {
-      setError(t("common.error"));
+      if (version === loadVersion.current) setError(t("common.error"));
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   };
 
@@ -137,7 +144,12 @@ export default function Surveys() {
       void router.replace("/login");
       return;
     }
+    setSurveys([]);
+    setEditing(undefined);
+    setMoving(undefined);
+    resetFilters();
     void load();
+    return () => { ++loadVersion.current; };
   }, [auth.loading, auth.authenticated, auth.tenant]);
 
   useEffect(() => {
@@ -202,33 +214,8 @@ export default function Surveys() {
           </button>
         </nav>
 
-        <header className={styles.hero}>
-          <div className={styles.heroCopy}>
-            <p className={styles.eyebrow}>{t("brand")}</p>
-            <h1>{t("surveys.galleryTitle")}</h1>
-            <p>{t("surveys.galleryDescription")}</p>
-          </div>
-          {canCreate && (
-            <div className={styles.heroActions}>
-              <button
-                type="button"
-                className={styles.primaryButton}
-                onClick={() => showCreate("1")}
-              >
-                {t("surveys.startBlank")}
-              </button>
-              <button
-                type="button"
-                className={styles.secondaryButton}
-                disabled={busy}
-                onClick={() => showCreate("ai")}
-              >
-                {t("surveys.startAI")}
-              </button>
-            </div>
-          )}
-        </header>
-
+        <div className={styles.workspace}>
+        <aside className={styles.sidebar}>
         <div className={styles.filterRow}>
           <label className={styles.fieldLabel}>
             {t("surveys.organization")}
@@ -259,6 +246,34 @@ export default function Surveys() {
 
         <SpacePanel spaces={spaces} reloadSpaces={reloadSpaces} failed={spacesFailed} surveys={surveys}
           selected={selected} onSelect={selectSpace} />
+        </aside>
+        <div className={styles.content}>
+        <header className={styles.hero}>
+          <div>
+            <h1>{t("surveys.galleryTitle")}</h1>
+            <p>{t("surveys.galleryDescription")}</p>
+          </div>
+          {canCreate && (
+            <div className={styles.heroActions}>
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={() => showCreate("1")}
+              >
+                <span aria-hidden="true" className={styles.plus}>+</span>{t("surveys.startBlank")}
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={busy}
+                onClick={() => showCreate("ai")}
+              >
+                {t("surveys.startAI")}
+              </button>
+            </div>
+          )}
+        </header>
+
         {error && <p role="alert" className={styles.alert}>{error}</p>}
 
         {canCreate && createOpen && (
@@ -327,31 +342,33 @@ export default function Surveys() {
               />
             </span>
           </label>
-          {statuses.length > 1 && (
-            <label className={styles.fieldLabel}>
-              {t("surveys.statusFilter")}
-              <select
-                className={styles.control}
-                value={status}
-                onChange={(event) => {
-                  setStatus(event.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">{t("surveys.allStatuses")}</option>
-                {statuses.map((value) => (
-                  <option key={value} value={value}>
-                    {t(`status.${value}`, { defaultValue: value })}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <div className={styles.layouts}>
+            {(["grid", "list"] as const).map(mode =>
+              <button key={mode} type="button" aria-label={t(`surveys.layout.${mode}`)}
+                title={t(`surveys.layout.${mode}`)} aria-pressed={layout === mode}
+                onClick={() => setLayout(mode)}>
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  {mode === "grid" ? <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/> :
+                    <path d="M3 5h3m3 0h12M3 12h3m3 0h12M3 19h3m3 0h12"/>}
+                </svg>
+              </button>)}
+          </div>
         </div>
-
+        {!loading && (statuses.length > 0 || status) && (
+          <div className={styles.filters} role="group" aria-label={t("surveys.statusFilter")}>
+            {["", ...statuses].map(value => (
+              <button key={value} type="button" aria-pressed={status === value}
+                onClick={() => { setStatus(value); setPage(1); }}>
+                {value ? t(`status.${value}`, { defaultValue: value }) : t("surveys.allStatuses")}
+                <span>{number.format(value ? matching.filter(item => item.status === value).length : matching.length)}</span>
+              </button>
+            ))}
+            {(search || status) && <button type="button" onClick={resetFilters}>{t("surveys.clearFilters")}</button>}
+          </div>
+        )}
         <div className={styles.metaRow}>
           <span>{t("surveys.galleryCount", { count: filtered.length })}</span>
-          <span>{t("surveys.organization")}: {auth.tenant}</span>
+          <bdi>{selected === "all" ? auth.tenant : spaceName(selected === "none" ? null : Number(selected))}</bdi>
         </div>
 
         {notice && <p role="status" className={styles.notice}>{notice}</p>}
@@ -377,16 +394,16 @@ export default function Surveys() {
             </div>
           </form>}
         </dialog>
-        <section className={styles.gallery} aria-label={t("nav.surveys")}>
-          {pageItems.map((survey, index) => {
+        <section className={styles.gallery} data-layout={layout} aria-label={t("nav.surveys")}>
+          {pageItems.map((survey) => {
             const canEdit = canEditSpace(auth.canEdit, spaces, String(survey.space ?? "none"));
-            const coverClass = [styles.cover, styles[COVER_VARIANTS[index % COVER_VARIANTS.length]]]
+            const coverClass = [styles.cover, styles[COVER_VARIANTS[survey.id % COVER_VARIANTS.length]]]
               .filter(Boolean)
               .join(" ");
-            const statusClass = survey.status === "active" ? styles.statusActive : styles.statusDraft;
+            const statusClass = survey.status === "active" ? styles.statusActive : survey.status === "draft" ? styles.statusDraft : "";
             return (
               <article key={survey.id} className={styles.card}>
-                <div className={coverClass} aria-hidden="true">
+                <div className={coverClass}>
                   <span className={`${styles.status} ${statusClass}`}>
                     {t(`status.${survey.status}`, { defaultValue: survey.status })}
                   </span>
@@ -462,7 +479,7 @@ export default function Surveys() {
                         {t("surveys.move")}
                       </button>}
                     </div>
-                    <h2>{survey.title}</h2>
+                    <h2><Link href={canEdit && survey.status === "draft" ? `/surveys/${survey.id}/edit` : `/surveys/${survey.id}${canEdit ? "" : "?view=report"}`}><bdi>{survey.title}</bdi></Link></h2>
                     {survey.description && <p className={styles.description}>{survey.description}</p>}
                     <p className={styles.summary}>
                       {t("surveys.summary", {
@@ -505,7 +522,7 @@ export default function Surveys() {
               </article>
             );
           })}
-          {!loading && !pageItems.length && (
+          {!loading && !error && !pageItems.length && (
             <div className={styles.emptyState} role="status">
               <strong>{search || status ? t("surveys.noMatches") : t("surveys.empty")}</strong>
               {canCreate && !search && !status && (
@@ -514,7 +531,7 @@ export default function Surveys() {
                   className={styles.primaryButton}
                   onClick={() => showCreate("1")}
                 >
-                  {t("surveys.startBlank")}
+                  <span aria-hidden="true" className={styles.plus}>+</span>{t("surveys.startBlank")}
                 </button>
               )}
             </div>
@@ -544,6 +561,8 @@ export default function Surveys() {
         )}
 
         {loading && <p role="status" className={styles.summary}>{t("common.loading")}</p>}
+        </div>
+        </div>
       </div>
     </main>
   );
