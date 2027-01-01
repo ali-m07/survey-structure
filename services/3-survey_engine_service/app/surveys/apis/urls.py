@@ -198,3 +198,13 @@ urlpatterns = [
     path('billing/alerts/', billing.alerts),
 ]
 
+urlpatterns += [path('studies/', include('app.surveys.apis.studies'))]
+urlpatterns += [path('operations/', include('app.surveys.apis.operations'))]
+urlpatterns += [path('panel/', include('app.surveys.apis.panel'))]
+
+urlpatterns += [path('billing/', include('app.surveys.apis.billing'))]
+urlpatterns += [
+    path('public/surveys/<int:pk>/offline/', public_survey, {'offline': True}),
+    path('public/surveys/<int:pk>/sync/', submit, {'offline': True}),
+]
+urlpatterns += [path('uploads/', include('app.surveys.apis.uploads'))]

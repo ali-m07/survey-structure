@@ -49,6 +49,8 @@ def assert_no_key(payload, content):
 class ExamFixture(AuthoringFixture):
     def setUp(self):
         super().setUp()
+        self.survey.status = 'active'
+        self.survey.save(update_fields=['status'])
         self.exam = f'/api/v1/survey/exams/surveys/{self.survey.pk}'
         self.anon = APIClient()
         self.put_config({'time_limit_minutes': 30, 'max_attempts': 3, 'draw_count': 10})
@@ -107,12 +109,10 @@ class ExamConfigTests(ExamFixture, TestCase):
         self.assertEqual(updated.status_code, 200, updated.data)
         self.assertEqual(updated.data['time_limit_minutes'], 45)
         self.assertEqual(updated.data['key_version'], 1)
-        # certificate codes are prefix + '-' + 16 hex in a 24-char column,
-        # so the prefix itself is capped at 7 characters.
         for bad in ({'time_limit_minutes': 0}, {'time_limit_minutes': 601},
                     {'max_attempts': 0}, {'max_attempts': 11}, {'scoring': 'average'},
                     {'negative_penalty': '-1'}, {'extra_time_minutes': -1},
-                    {'certificate_prefix': 'TOOLONGX'}, {'draw_count': 0},
+                    {'certificate_prefix': 'TOOLONG8'}, {'draw_count': 0},
                     {'draw_difficulties': [0, 9]}, {'draw_topics': [5]}):
             response = self.client.put(url, bad, format='json')
             self.assertEqual(response.status_code, 400, bad)
@@ -282,14 +282,13 @@ class ExamScoringTests(ExamFixture, TestCase):
         # One of two correct chosen, none wrong: 2.00 x 1/2 = 1.00.
         self.submit(token, {item: [0]})
         self.assertEqual(ExamAttempt.objects.get(attempt_token=token).score, 1.00)
-        # One correct, one wrong: fraction 0 -> item penalty; the attempt
-        # total is floored at zero.
+        # One correct, one wrong: fraction 0 -> penalty.
         token = self.start('cand-2').data['attempt_token']
         item = ExamAttempt.objects.get(attempt_token=token).display_order[0]
         self.submit(token, {item: [0, 2]})
-        attempt = ExamAttempt.objects.get(attempt_token=token)
-        self.assertEqual(attempt.grading[str(item)]['points'], '-0.25')
-        self.assertEqual(attempt.score, 0)
+        penalized = ExamAttempt.objects.get(attempt_token=token)
+        self.assertEqual(penalized.grading[str(item)]['points'], '-0.25')
+        self.assertEqual(penalized.score, 0)  # only the total is floored
         # Unanswered scores zero.
         token = self.start('cand-3').data['attempt_token']
         self.submit(token, {})
@@ -426,17 +425,17 @@ class ExamCertificateTests(ExamFixture, TestCase):
         # Score exactly at pass_score passes; below it is refused.
         attempt = self.passing_attempt()
         self.assertEqual(attempt.score, 2.00)
+        started = self.start('cand-2')
+        self.assertEqual(started.status_code, 201)
+        failed = ExamAttempt.objects.get(attempt_token=started.data['attempt_token'])
+        item = failed.display_order[0]
+        self.assertEqual(self.submit(failed.attempt_token, {item: [2]}).status_code, 201)
+        failed = ExamAttempt.objects.get(pk=failed.pk)
+        self.assertEqual(failed.score, 0)
         self.client.post(self.exam + '/release/', {}, format='json')
         issued = self.client.post(f'/api/v1/survey/exams/attempts/{attempt.pk}/certificate/',
                                   {}, format='json')
         self.assertEqual(issued.status_code, 201, issued.data)
-        # A wrong single-choice answer scores zero and is refused.
-        started = self.start('cand-2')
-        token = started.data['attempt_token']
-        item = ExamAttempt.objects.get(attempt_token=token).display_order[0]
-        self.submit(token, {item: [2]})
-        failed = ExamAttempt.objects.get(attempt_token=token)
-        self.assertEqual(failed.score, 0)
         refused = self.client.post(f'/api/v1/survey/exams/attempts/{failed.pk}/certificate/',
                                    {}, format='json')
         self.assertEqual(refused.status_code, 409)
@@ -460,9 +459,8 @@ class ExamAccessTests(ExamFixture, TestCase):
     def setUp(self):
         super().setUp()
         from django.contrib.auth.models import User as DjangoUser
-        from .models import Membership as OutMembership
         self.outsider = DjangoUser.objects.create_user('outsider')
-        OutMembership.objects.create(user=self.outsider, tenant_id='b', role='admin')
+        Membership.objects.create(user=self.outsider, tenant_id='b', role='admin')
         self.outside_client = APIClient()
         self.outside_client.force_authenticate(self.outsider)
         self.post_items(self.objective())
@@ -518,3 +516,72 @@ class ConcurrentExamStartTests(ExamFixture, TransactionTestCase):
             codes = sorted(pool.map(lambda _: start(), range(2)))
         self.assertEqual(codes, [201, 409])
         self.assertEqual(ExamAttempt.objects.count(), 1)
+        self.assertLessEqual(len(ExamAttempt.objects.get().candidate_key), 64)
+
+
+    def test_duplicate_submits_are_serialized(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connections
+        from .apis.exams import exam_attempt_submit
+        self.post_items(self.objective())
+        token = self.start().data['attempt_token']
+
+        def submit():
+            try:
+                request = APIRequestFactory().post('/', {'answers': {}}, format='json')
+                return exam_attempt_submit(request, token).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(lambda _: submit(), range(2))), [201, 409])
+
+
+class ExamAvailabilityTests(ExamFixture, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.post_items(self.objective())
+
+    def test_public_requires_identity_and_open_survey(self):
+        self.assertEqual(self.start(None).status_code, 400)
+        token = self.start().data['attempt_token']
+        for state in ('draft', 'closed', 'archived'):
+            self.survey.status = state
+            self.survey.save()
+            self.assertEqual(self.start().status_code, 400)
+            self.assertEqual(self.submit(token, {}).status_code, 400)
+        self.survey.status = 'active'
+        self.survey.ends_at = timezone.now() - timedelta(minutes=1)
+        self.survey.save()
+        self.assertEqual(self.start().status_code, 400)
+
+    def test_invitation_required_rechecked_and_bound_even_for_logged_in_user(self):
+        from .services.invite_codes import issue_participant_token
+        self.put_config({'max_attempts': 1})
+        self.survey.settings = {'invitation_only': True}
+        self.survey.save()
+        person = self.survey.participants.create(email='first@example.org')
+        raw = issue_participant_token(person)
+        other = issue_participant_token(self.survey.participants.create(email='other@example.org'))
+        self.assertEqual(self.start().status_code, 400)
+        self.assertEqual(self.client.post(self.exam+'/attempts/start/', {}, format='json').status_code, 400)
+        started = self.start(invitation_token=raw)
+        self.assertEqual(started.status_code, 201, started.data)
+        token = started.data['attempt_token']
+        self.assertEqual(self.submit(token, {}, invitation_token=other).status_code, 400)
+        raw = issue_participant_token(person)
+        self.assertEqual(self.start(raw).status_code, 409)
+        person.revoked_at = timezone.now()
+        person.save()
+        self.assertEqual(self.submit(token, {}, invitation_token=raw).status_code, 400)
+        self.assertEqual(ExamAttempt.objects.get().status, 'in_progress')
+        self.assertEqual(self.submit(token, {}, invitation_token=issue_participant_token(person)).status_code, 201)
+
+    def test_release_blocks_starts_and_late_finishes(self):
+        token = self.start().data['attempt_token']
+        self.assertEqual(self.client.post(self.exam + '/release/', {}, format='json').status_code, 200)
+        self.assertEqual(self.start().status_code, 409)
+        self.assertEqual(self.submit(token, {}).status_code, 409)
+        result = self.result(token)
+        assert_no_key(result.data, result.content)
+        self.assertFalse(result.data['score_visible'])

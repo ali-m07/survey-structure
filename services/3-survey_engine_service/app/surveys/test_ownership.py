@@ -308,11 +308,19 @@ class CommitTests(OwnershipFixture, TestCase):
         self.assertIsNone(self.orphan.created_by_id)
         self.assertFalse(AuditEvent.objects.filter(action="assign.survey_owner").exists())
 
+    def test_preview_actor_and_worker_boundaries(self):
+        version = self.preview(self.admin_client, self.user.pk).data["version"]
+        cache.clear()
+        _, other = self.make_member("other_admin", role="admin")
+        self.assertEqual(self.commit(other, version, self.user.pk).status_code, 410)
+        self.assertEqual(self.commit(self.admin_client, version, self.user.pk).status_code, 200)
+
     def test_preview_expiry_is_410(self):
         version = self.preview(self.admin_client, self.user.pk).data["version"]
-        with patch("app.surveys.services.ownership.cache") as cache_mock:
-            cache_mock.get.return_value = None
-            response = self.commit(self.admin_client, version, self.user.pk)
+        from .models import OwnershipPreview
+        from django.utils import timezone
+        OwnershipPreview.objects.update(expires=timezone.now())
+        response = self.commit(self.admin_client, version, self.user.pk)
         self.assertEqual(response.status_code, 410, response.data)
         self.assertEqual(response.data["code"], "preview_expired")
         self.assertFalse(AuditEvent.objects.filter(action="assign.survey_owner").exists())

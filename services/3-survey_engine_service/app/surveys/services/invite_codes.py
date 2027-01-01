@@ -27,6 +27,8 @@ def issue_participant_token(participant):
     raw ``token`` and clears ``revoked_at`` so a rotated invitation becomes
     usable again. In-progress respondents are protected by the caller.
     """
+    if participant.revoked_at and hasattr(participant, 'panelinvitation'):
+        raise ValidationError('Revoked panel invitations cannot be reissued.')
     raw = secrets.token_urlsafe(32)
     participant.token = None
     participant.token_digest = token_digest(raw)

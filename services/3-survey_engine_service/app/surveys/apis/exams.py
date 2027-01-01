@@ -30,6 +30,7 @@ from app.surveys.models import (
     AuditEvent, ExamAttempt, ExamCertificate, ExamConfig, ExamItem, ExamItemBank, Survey,
 )
 from app.surveys.services import exams as service
+from .public import available
 from .access import (
     allowed_surveys, organization_member, require_org_permission, require_permission, tenant,
 )
@@ -347,12 +348,18 @@ def exam_item_detail(request, pk):
 
 # --- Attempts (candidate side) ------------------------------------------------
 
-def _attempt_by_token(token):
-    attempt = (ExamAttempt.objects.select_for_update().select_related('survey')
-               .filter(attempt_token=token).first())
-    if attempt is None:
-        return None, Response({'detail': 'Unknown attempt token.'}, status=404)
-    return attempt, None
+def _invitation(survey, data):
+    raw = data.get('invitation_token')
+    if not raw and survey.settings.get('invitation_only'):
+        raw = data.get('candidate_token')
+    participant = available(survey, raw)
+    if participant:
+        # Recheck after acquiring the lock so revocation and rotation serialize
+        # with a submission that was waiting on this invitation.
+        locked = survey.participants.select_for_update().filter(pk=participant.pk).first()
+        if locked is None or available(survey, raw).pk != participant.pk:
+            raise ValidationError('Invalid invitation token.')
+    return participant
 
 
 @api_view(['POST'])
@@ -360,7 +367,7 @@ def _attempt_by_token(token):
 @throttle_classes([ExamThrottle])
 @transaction.atomic
 def exam_attempt_start(request, pk):
-    survey = get_object_or_404(Survey, pk=pk)
+    survey = get_object_or_404(Survey.objects.select_for_update(), pk=pk)
     config = ExamConfig.objects.select_for_update().filter(survey=survey).first()
     if config is None:
         raise ValidationError('This exam is not configured.')
@@ -368,22 +375,21 @@ def exam_attempt_start(request, pk):
     candidate_name = data.get('candidate_name', '')
     if not isinstance(candidate_name, str) or len(candidate_name) > 120:
         raise ValidationError({'candidate_name': 'Provide a name up to 120 characters.'})
-    if request.user.is_authenticated:
-        candidate_user = request.user
-        candidate_key = f'user:{request.user.pk}'
-        name = candidate_name.strip() or request.user.username
+    participant = _invitation(survey, data)
+    if config.released_at:
+        return Response({'code': 'exam_released'}, status=409)
+    candidate_user = request.user if request.user.is_authenticated else None
+    name = candidate_name.strip() or (candidate_user.username if candidate_user else '')
+    if participant:
+        # Token rotation must never reset the attempt count.
+        candidate_key = f'participant:{participant.pk}'
+    elif candidate_user:
+        candidate_key = f'user:{candidate_user.pk}'
     else:
-        candidate_user = None
         token = data.get('candidate_token')
-        if token is not None:
-            if not isinstance(token, str) or not token.strip() or len(token) > 120:
-                raise ValidationError({'candidate_token': 'Provide a candidate token up to 120 characters.'})
-            candidate_key = 'token:' + hashlib.sha256(token.strip().encode()).hexdigest()
-        else:
-            # Fully anonymous: no identity, so each start is a new candidate
-            # and max_attempts cannot bind (documented).
-            candidate_key = 'anon:' + secrets.token_hex(16)
-        name = candidate_name.strip()
+        if not isinstance(token, str) or not token.strip() or len(token) > 120:
+            raise ValidationError({'candidate_token': 'Provide a candidate token up to 120 characters.'})
+        candidate_key = hashlib.sha256(b'token:' + token.strip().encode()).hexdigest()
     previous = ExamAttempt.objects.filter(survey=survey, candidate_key=candidate_key).count()
     if previous >= config.max_attempts:
         return Response({'code': 'attempts_exhausted', 'detail': 'No attempts left for this candidate.'},
@@ -411,9 +417,13 @@ def exam_attempt_start(request, pk):
 @throttle_classes([ExamThrottle])
 @transaction.atomic
 def exam_attempt_submit(request, token):
-    attempt, missing = _attempt_by_token(token)
-    if missing:
-        return missing
+    survey_id = ExamAttempt.objects.filter(attempt_token=token).values_list('survey_id', flat=True).first()
+    if not survey_id:
+        return Response({'detail': 'Unknown attempt token.'}, status=404)
+    # Same lock order as starts and release: survey, configuration, attempt.
+    survey = get_object_or_404(Survey.objects.select_for_update(), pk=survey_id)
+    config = get_object_or_404(ExamConfig.objects.select_for_update(), survey=survey)
+    attempt = get_object_or_404(ExamAttempt.objects.select_for_update(), survey=survey, attempt_token=token)
     if attempt.status == 'revoked':
         return Response({'code': 'revoked', 'detail': 'This attempt was revoked.'}, status=410)
     if attempt.status in ('submitted', 'graded', 'released'):
@@ -425,10 +435,13 @@ def exam_attempt_submit(request, token):
     if timezone.now() > attempt.deadline_at:
         # The deadline is server-side; late answers are not saved.
         return Response({'code': 'deadline_passed', 'detail': 'The deadline has passed.'}, status=410)
-    config = ExamConfig.objects.filter(survey=attempt.survey).first()
-    if config is None:
-        raise ValidationError('This exam is not configured.')
+    if config.released_at or config.key_version != attempt.key_version:
+        return Response({'code': 'attempt_closed'}, status=409)
     data = request.data if isinstance(request.data, dict) else {}
+    participant = _invitation(survey, data)
+    if participant or attempt.candidate_key.startswith('participant:'):
+        if not participant or attempt.candidate_key != f'participant:{participant.pk}':
+            raise ValidationError('Invalid invitation token.')
     items_by_id = {item.pk: item for item in ExamItem.objects.filter(pk__in=attempt.display_order)}
     attempt.raw_answers = service.clean_answers(attempt.display_order, items_by_id, data.get('answers'))
     grading, score, max_score, has_essay = service.grade_objective_items(
@@ -603,7 +616,8 @@ def exam_result(request, token):
     config = ExamConfig.objects.filter(survey=attempt.survey).first()
     if config is None:
         raise ValidationError('This exam is not configured.')
-    released = config.released_at is not None
+    released = (config.released_at is not None and attempt.status == 'released'
+                and attempt.released_at is not None and attempt.key_version == config.key_version)
     body = {
         'status': attempt.status,
         'submitted_at': attempt.submitted_at.isoformat() if attempt.submitted_at else None,
@@ -641,7 +655,7 @@ def exam_result(request, token):
 @transaction.atomic
 def exam_certificate_issue(request, pk):
     organization_member(request, True)
-    attempt = get_object_or_404(ExamAttempt.objects.select_related('survey'), pk=pk,
+    attempt = get_object_or_404(ExamAttempt.objects.select_for_update().select_related('survey'), pk=pk,
                                  survey__tenant_id=tenant(request))
     require_permission(request, 'publish_surveys', attempt.survey)
     config = ExamConfig.objects.filter(survey=attempt.survey).first()

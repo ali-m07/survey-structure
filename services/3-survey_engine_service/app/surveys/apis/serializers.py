@@ -65,7 +65,8 @@ class QuestionSerializer(ScopedParentSerializer):
             for key, locales in translations.items()
         ):
             raise serializers.ValidationError({"option_translations": "Translations must map option IDs to fa, en or fr text."})
-        if kind in ('voice', 'file_upload'):
+        from app.surveys.services.uploads import enabled
+        if kind == 'voice' or (kind == 'file_upload' and not enabled()):
             raise serializers.ValidationError('File and voice uploads are not supported.')
         return attrs
 

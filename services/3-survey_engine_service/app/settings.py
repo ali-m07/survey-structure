@@ -54,27 +54,16 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'app.wsgi.application'
 
-# Use SQLite for development if PostgreSQL is not available
-USE_SQLITE = config('USE_SQLITE', default=True, cast=bool)
-
-if USE_SQLITE:
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
-        }
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('DATABASE_NAME', default='ex_platform_db'),
+        'USER': config('DATABASE_USER', default='user'),
+        'PASSWORD': config('DATABASE_PASSWORD', default='password'),
+        'HOST': config('DATABASE_HOST', default='localhost'),
+        'PORT': config('DATABASE_PORT', default='5432'),
     }
-else:
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.postgresql',
-            'NAME': config('DATABASE_NAME', default='ex_platform_db'),
-            'USER': config('DATABASE_USER', default='user'),
-            'PASSWORD': config('DATABASE_PASSWORD', default='password'),
-            'HOST': config('DATABASE_HOST', default='localhost'),
-            'PORT': config('DATABASE_PORT', default='5432'),
-        }
-    }
+}
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
@@ -158,3 +147,11 @@ MFA_REQUIRED_FOR_ADMINS = config('MFA_REQUIRED_FOR_ADMINS', default=not DEBUG, c
 # Self-hosted billing kill switch (X-13): when true, pay endpoints answer 503
 # with an honest message while usage metering keeps recording.
 BILLING_DISABLED = config('BILLING_DISABLED', default=False, cast=bool)
+BILLING_SIMULATION = config('BILLING_SIMULATION', default=False, cast=bool)
+
+# Private response files are unavailable until both storage and scanner are configured.
+SURVEY_UPLOAD_ROOT = config('SURVEY_UPLOAD_ROOT', default='')
+SURVEY_UPLOAD_SCANNER = config('SURVEY_UPLOAD_SCANNER', default='')
+SURVEY_UPLOAD_MAX_BYTES = config('SURVEY_UPLOAD_MAX_BYTES', default=5 * 1024 * 1024, cast=int)
+SURVEY_UPLOAD_QUOTA_BYTES = config('SURVEY_UPLOAD_QUOTA_BYTES', default=100 * 1024 * 1024, cast=int)
+SURVEY_UPLOAD_RETENTION_DAYS = config('SURVEY_UPLOAD_RETENTION_DAYS', default=90, cast=int)

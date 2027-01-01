@@ -142,6 +142,9 @@ class SurveySecurityTests(TestCase):
         self.assertEqual(sent.data['status'],'test_transport')
 
     def test_last_admin_is_preserved(self):
+        from django.utils import timezone
+        from .models import AdminMFA
+        AdminMFA.objects.create(user=self.user, confirmed_at=timezone.now())
         self.auth()
         member=Membership.objects.get(user=self.user,tenant_id='a')
         self.assertEqual(self.client.delete(self.base+f'members/{member.id}/').status_code,400)

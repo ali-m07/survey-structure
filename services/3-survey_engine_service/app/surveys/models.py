@@ -1698,3 +1698,20 @@ class PlanChange(models.Model):
 
     def __str__(self):
         return f'{self.from_plan_id} -> {self.to_plan_id} at {self.effective_at}'
+
+from .billing_models import Subscription, UsageEntry, Settlement
+from .panel_models import PanelInvitation, PanelMember, PanelPoints
+from .operations_models import OperationCase, OperationEvent, OperationAttachment
+
+class OwnershipPreview(models.Model):
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE)
+    actor = models.ForeignKey('auth.User', on_delete=models.CASCADE)
+    version = models.CharField(max_length=64)
+    state = models.JSONField()
+    expires = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['survey', 'actor', 'version'], name='survey_actor_preview')]
+
+from .upload_models import ResponseUpload

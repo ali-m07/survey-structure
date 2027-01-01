@@ -160,7 +160,7 @@ def preview(request, pk):
     target_space = resolve_target_space(request, member, body, survey.space)
     payload = ownership.compute_preview(survey, owner, target_space)
     ownership.register_preview(
-        survey.pk, payload['version'], ownership.canonical_state(survey, owner, target_space))
+        survey.pk, payload['version'], ownership.canonical_state(survey, owner, target_space), request.user)
     return Response(payload)
 
 
@@ -178,7 +178,7 @@ def commit(request, pk):
     state = ownership.canonical_state(survey, owner, target_space)
     current_version = ownership.version_hash(state)
     if current_version != body['version']:
-        prior = ownership.preview_state(survey.pk, body['version'])
+        prior = ownership.preview_state(survey.pk, body['version'], request.user)
         return Response({
             'code': 'ownership_changed',
             'detail': ('The survey owner, space or the candidate access changed '
@@ -188,7 +188,7 @@ def commit(request, pk):
             'changed': ownership.diff_dimensions(prior, state) if prior is not None
                        else ['owner', 'space', 'access'],
         }, status=409)
-    if ownership.preview_state(survey.pk, body['version']) is None:
+    if ownership.preview_state(survey.pk, body['version'], request.user) is None:
         return Response({
             'code': 'preview_expired',
             'detail': 'This preview expired or was never issued. Preview again.',

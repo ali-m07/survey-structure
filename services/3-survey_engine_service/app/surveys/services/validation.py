@@ -78,7 +78,14 @@ def validate_structure(survey):
         raise ValidationError('Add at least one question.')
     positions = {q.id:i for i,q in enumerate(qs)}
     for q in qs:
-        if q.question_type not in SUPPORTED:
+        if q.question_type == 'file_upload':
+            from .settings_validation import partial_settings
+            from .uploads import enabled
+            if not enabled() or survey.settings.get('anonymous') or not partial_settings(survey.settings)['enabled']:
+                raise ValidationError('File questions require private storage, scanning and linked sessions.')
+            if survey.settings.get('offline'):
+                raise ValidationError('File questions are online only.')
+        elif q.question_type not in SUPPORTED:
             raise ValidationError(f'Unsupported question type: {q.question_type}')
         rules = q.validation_rules
         if not isinstance(rules, dict) or not isinstance(q.options, list):
@@ -128,6 +135,11 @@ def validate_value(q, value):
     empty = value is None or value == '' or value == [] or value == {}
     if empty:
         if q.is_required: raise ValidationError('An answer is required.')
+        return
+    if kind == 'file_upload':
+        from .uploads import require_enabled, upload_id
+        require_enabled()
+        upload_id(value)
         return
     if kind in ('text','email','date'):
         if not isinstance(value,str): raise ValidationError('Expected text.')

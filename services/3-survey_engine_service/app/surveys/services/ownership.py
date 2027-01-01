@@ -2,15 +2,15 @@
 
 Domain logic only; HTTP concerns live in ``apis/ownership.py``. Ownership is
 stored on ``Survey.created_by_id`` (a user id string) plus an ``AuditEvent``
-row, so no schema change is needed.
+row. Preview grants are shared by all API workers.
 
 Versioning: a preview returns ``version`` = sha256 over the canonical JSON of
 the survey's *current* state (owner, space) plus the proposed target and the
 candidate's effective access snapshot. The commit recomputes that hash while
 holding the survey row lock; any change between preview and commit (owner,
 space or access) produces a different hash and a 409. Each preview is also
-registered in the cache for ``OWNERSHIP_PREVIEW_TTL_SECONDS`` (default 600);
-a commit whose version has no live cache entry is rejected with 410 Gone
+registered per actor in the database for ``OWNERSHIP_PREVIEW_TTL_SECONDS`` (default 600);
+a commit whose version has no live record is rejected with 410 Gone
 (expiry choice: 410, because the preview itself expired — a *changed* survey
 is the 409 path).
 """
@@ -20,7 +20,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.core.cache import cache
+from app.surveys.models import OwnershipPreview
 from django.db.models import Q
 from django.utils import timezone
 
@@ -215,16 +215,18 @@ def compute_preview(survey, owner, target_space):
     }
 
 
-def _cache_key(survey_id, version):
-    return f'ownership_preview:{survey_id}:{version}'
+def register_preview(survey_id, version, state, actor):
+    now = timezone.now()
+    OwnershipPreview.objects.filter(expires__lte=now).delete()
+    OwnershipPreview.objects.update_or_create(
+        survey_id=survey_id, actor=actor, version=version,
+        defaults={'state': state, 'expires': now + timedelta(seconds=preview_ttl())})
 
 
-def register_preview(survey_id, version, state):
-    cache.set(_cache_key(survey_id, version), state, preview_ttl())
-
-
-def preview_state(survey_id, version):
-    return cache.get(_cache_key(survey_id, version))
+def preview_state(survey_id, version, actor):
+    return OwnershipPreview.objects.filter(
+        survey_id=survey_id, version=version, actor=actor,
+        expires__gt=timezone.now()).values_list('state', flat=True).first()
 
 
 def apply_assignment(survey, owner, target_space, space_supplied):

@@ -242,6 +242,9 @@ class AdminPermissionApiTests(PermissionFixture):
     def setUp(self):
         super().setUp()
         self.admin_member, self.admin_client = self.make_member("owner", role="admin")
+        from django.utils import timezone
+        from .models import AdminMFA
+        AdminMFA.objects.create(user=self.admin_member.user, confirmed_at=timezone.now())
 
     def test_list_includes_permissions_and_effective_set(self):
         response = self.admin_client.get(API + "members/")

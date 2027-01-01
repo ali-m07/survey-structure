@@ -13,7 +13,6 @@ if ($Install) {
     try { npm.cmd ci; if ($LASTEXITCODE) { throw 'Frontend dependency installation failed' } } finally { Pop-Location }
 }
 if (!(Test-Path $python)) { throw 'Run ./scripts/start-local.ps1 -Install first' }
-$env:USE_SQLITE = 'true'
 $env:DEBUG = 'true'
 $env:NEXT_PUBLIC_API_URL = 'http://localhost:8003'
 & $python (Join-Path $service 'manage.py') migrate
