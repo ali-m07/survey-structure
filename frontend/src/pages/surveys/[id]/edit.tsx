@@ -7,6 +7,7 @@ import MetricSetting from "../../../components/MetricSetting";
 import QuestionComments from "../../../components/QuestionComments";
 import RichQuestionEditor from "../../../components/RichQuestionEditor";
 import { saveQuestionToBank } from "../../../lib/questionBank";
+import { scaleOptionIds } from "../../../lib/scaleOptionIds";
 import { parseOptions } from "../../../lib/questionImport";
 import QuestionAnswerPreview from "../../../components/QuestionAnswerPreview";
 import GoalSurveyComposer from "../../../components/GoalSurveyComposer";
@@ -1959,6 +1960,8 @@ function OptionsEditor({
         ),
       )
     : undefined;
+  const [customize, setCustomize] = useState(false);
+  const showInputs = !currentPreset || customize;
   const draftRef = useRef(value);
   const draftIdsRef = useRef(draftIds);
   const translationsRef = useRef(optionTranslations);
@@ -2043,44 +2046,6 @@ function OptionsEditor({
   return (
     <div className={styles.options}>
       <h3>{t("options")}</h3>
-      <details>
-        <summary className="cursor-pointer font-semibold">{extra("pasteOptions")}</summary>
-        <label className="mt-2 block">
-          {extra("optionHint")}
-          <textarea rows={3} dir="auto" className="mt-2 w-full rounded-lg border p-3"
-            placeholder={JSON.stringify([extra("optionOne"),extra("optionTwo")])}
-            value={optionInput} onChange={event => {
-              setOptionInput(event.target.value);
-              setOptionError("");
-            }} />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          {(["appendOptions", "replaceOptions"] as const).map(mode =>
-            <button type="button" className="rounded-lg border px-3 py-2 hover:bg-[#f3ebf6]"
-              disabled={!optionInput.trim()} key={mode} onClick={() => {
-                try {
-                  const parsed = parseOptions(optionInput, extra);
-                  const append = mode === "appendOptions";
-                  const next = append ? [...draft, ...parsed] : parsed;
-                  if (new Set(next).size !== next.length) throw Error(extra("badLabels"));
-                  if (!append && !window.confirm(extra("confirmReplace"))) return;
-                  const previous = new Map(draft.map((text, index) => [text, draftIds[index]]));
-                  const ids = next.map(text => previous.get(text) ?? crypto.randomUUID());
-                  const keep = new Set(ids);
-                  const translations = Object.fromEntries(
-                    Object.entries(translationsRef.current).filter(([id]) => keep.has(id))
-                  );
-                  change(next, ids, translations, true);
-                  setOptionInput("");
-                  setOptionError("");
-                } catch (error) {
-                  setOptionError(error instanceof Error ? error.message : extra("badLabels"));
-                }
-              }}>{extra(mode)}</button>
-          )}
-        </div>
-        {optionError && <p role="alert">{optionError}</p>}
-      </details>
       {isScale && (
         <div className="mb-4">
           <p className="mb-2 text-sm font-medium">{t("studio.likertPresets")}</p>
@@ -2092,21 +2057,17 @@ function OptionsEditor({
                 aria-pressed={currentPreset?.id === preset.id}
                 className="min-h-10 rounded-lg border border-[#cdbccf] bg-white px-3 py-2 hover:bg-[#f3ebf6] aria-pressed:border-[#663877] aria-pressed:bg-[#f3ebf6]"
                 onClick={() => {
-                  const samePreset = !!currentPreset;
-                  if (!samePreset && !window.confirm(t("studio.replaceCustomOptions"))) return;
-
+                  if (currentPreset?.id === preset.id) {
+                    setCustomize(false);
+                    return;
+                  }
+                  if (!currentPreset && !window.confirm(t("studio.replaceCustomOptions"))) return;
                   const nextOptions = presetOptions(preset, locale);
-                  const previousKeys = currentPreset?.keys;
-                  const idsByKey = new Map<string, string>();
-                  previousKeys?.forEach((key, index) => {
-                    if (draftIdsRef.current[index]) idsByKey.set(key, draftIdsRef.current[index]);
-                  });
-                  const nextIds = preset.keys.map((key, index) => {
-                    const semanticId = idsByKey.get(key);
-                    if (semanticId) return semanticId;
-                    const exactIndex = draftRef.current.indexOf(nextOptions[index]);
-                    return exactIndex >= 0 ? draftIdsRef.current[exactIndex] : crypto.randomUUID();
-                  });
+                  const nextIds = scaleOptionIds(
+                    draftRef.current, draftIdsRef.current, currentPreset?.keys,
+                    nextOptions, preset.keys, () => crypto.randomUUID(),
+                  );
+                  setCustomize(false);
                   const nextTranslations = Object.fromEntries(
                     preset.keys.map((key, index) => {
                       const id = nextIds[index];
@@ -2127,65 +2088,125 @@ function OptionsEditor({
               </button>
             ))}
           </div>
+          {currentPreset && (
+            <>
+              <ol className="my-3 flex list-none flex-wrap gap-2 p-0" aria-label={currentPreset.label}>
+                {draft.map((option, index) => (
+                  <li key={draftIds[index]} className="flex min-w-20 flex-1 flex-col items-center gap-1 rounded-xl bg-[#f7f4fa] p-2 text-center text-xs leading-5 text-[#482753]">
+                    <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-full border border-[#d9c7df] bg-white font-semibold">
+                      {(index + 1).toLocaleString(locale)}
+                    </span>
+                    <bdi>{option}</bdi>
+                  </li>
+                ))}
+              </ol>
+              <button type="button" aria-expanded={customize} onClick={() => setCustomize(!customize)}
+                className="min-h-10 rounded-lg px-2 text-sm font-semibold text-[#663877] hover:bg-[#f3ebf6]">
+                <span aria-hidden="true">{customize ? "−" : "+"}</span>{" "}{extra("customScale")}
+              </button>
+            </>
+          )}
         </div>
       )}
-      {draft.map((option, index) => (
-        <div className={styles.optionRow} key={draftIds[index]}>
-          <label>
-            {t("studio.optionNumber", { number: index + 1 })}
-            <input
-              value={option}
-              onChange={(event) => {
-                const next = [...draftRef.current];
-                next[index] = event.target.value;
-                change(next, draftIdsRef.current);
-              }}
-              onBlur={() => {
-                flush().catch(() => {});
-              }}
-            />
-          </label>
+      {showInputs && (
+        <>
+          <details>
+            <summary className="cursor-pointer font-semibold">{extra("pasteOptions")}</summary>
+            <label className="mt-2 block">
+              {extra("optionHint")}
+              <textarea rows={3} dir="auto" className="mt-2 w-full rounded-lg border p-3"
+                placeholder={JSON.stringify([extra("optionOne"),extra("optionTwo")])}
+                value={optionInput} onChange={event => {
+                  setOptionInput(event.target.value);
+                  setOptionError("");
+                }} />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {(["appendOptions", "replaceOptions"] as const).map(mode =>
+                <button type="button" className="rounded-lg border px-3 py-2 hover:bg-[#f3ebf6]"
+                  disabled={!optionInput.trim()} key={mode} onClick={() => {
+                    try {
+                      const parsed = parseOptions(optionInput, extra);
+                      const append = mode === "appendOptions";
+                      const next = append ? [...draft, ...parsed] : parsed;
+                      if (new Set(next).size !== next.length) throw Error(extra("badLabels"));
+                      if (!append && !window.confirm(extra("confirmReplace"))) return;
+                      const previous = new Map(draft.map((text, index) => [text, draftIds[index]]));
+                      const ids = next.map(text => previous.get(text) ?? crypto.randomUUID());
+                      const keep = new Set(ids);
+                      const translations = Object.fromEntries(
+                        Object.entries(translationsRef.current).filter(([id]) => keep.has(id))
+                      );
+                      change(next, ids, translations, true);
+                      setOptionInput("");
+                      setOptionError("");
+                    } catch (error) {
+                      setOptionError(error instanceof Error ? error.message : extra("badLabels"));
+                    }
+                  }}>{extra(mode)}</button>
+              )}
+            </div>
+            {optionError && <p role="alert">{optionError}</p>}
+          </details>
+          {draft.map((option, index) => (
+            <div className={styles.optionRow} key={draftIds[index]}>
+              <label>
+                {t("studio.optionNumber", { number: index + 1 })}
+                <input
+                  value={option}
+                  onChange={(event) => {
+                    const next = [...draftRef.current];
+                    next[index] = event.target.value;
+                    change(next, draftIdsRef.current);
+                  }}
+                  onBlur={() => {
+                    flush().catch(() => {});
+                  }}
+                />
+              </label>
+              <button
+                disabled={draft.length <= 2}
+                aria-label={t("studio.removeOption", { number: index + 1 })}
+                onClick={() =>
+                  change(
+                    draftRef.current.filter((_, i) => i !== index),
+                    draftIdsRef.current.filter((_, i) => i !== index),
+                    Object.fromEntries(Object.entries(translationsRef.current).filter(([id]) => id !== draftIdsRef.current[index])),
+                    true,
+                  )
+                }
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  aria-hidden="true"
+                >
+                  <path d="M6 6l12 12M6 18L18 6" />
+                </svg>
+              </button>
+            </div>
+          ))}
           <button
-            disabled={draft.length <= 2}
-            aria-label={t("studio.removeOption", { number: index + 1 })}
             onClick={() =>
               change(
-                draftRef.current.filter((_, i) => i !== index),
-                draftIdsRef.current.filter((_, i) => i !== index),
-                Object.fromEntries(Object.entries(translationsRef.current).filter(([id]) => id !== draftIdsRef.current[index])),
+                [
+                  ...draftRef.current,
+                  t("studio.optionNumber", { number: draftRef.current.length + 1 }),
+                ],
+                [...draftIdsRef.current, crypto.randomUUID()],
+                translationsRef.current,
                 true,
               )
             }
           >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M6 18L18 6" />
-            </svg>
+            {t("studio.addOption")}
           </button>
-        </div>
-      ))}
-      <button
-        onClick={() =>
-          change(
-            [
-              ...draftRef.current,
-              t("studio.optionNumber", { number: draftRef.current.length + 1 }),
-            ],
-            [...draftIdsRef.current, crypto.randomUUID()],
-            translationsRef.current,
-            true,
-          )
-        }
-      >
-        {t("studio.addOption")}
-      </button>
+        </>
+      )}
       <p role="status">
         {failed ? t("error", { message: status }) : status ? t(status) : ""}
       </p>

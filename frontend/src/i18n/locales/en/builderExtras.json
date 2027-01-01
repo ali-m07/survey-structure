@@ -1,4 +1,5 @@
 {
+  "customScale": "Customize options",
   "anonymousMode": "Anonymous responses",
   "anonymousHint": "Responses omit contact and IP. Server drafts, individual tracking and one-response enforcement per invitation are disabled.",
   "jsonSyntax": "Invalid JSON. Check quotes, commas and brackets.",

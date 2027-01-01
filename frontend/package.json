@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "test:browser": "node tests/authoring.cjs",
-    "test:unit": "node tests/logic.cjs && node tests/displayOrder.cjs && node tests/richText.cjs && node tests/csvImport.cjs && node tests/theme.cjs && node tests/proposalDiagnostics.cjs",
+    "test:unit": "node tests/logic.cjs && node tests/displayOrder.cjs && node tests/richText.cjs && node tests/csvImport.cjs && node tests/theme.cjs && node tests/proposalDiagnostics.cjs && node tests/scaleOptionIds.cjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
