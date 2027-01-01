@@ -1023,3 +1023,678 @@ class QuotaReservation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['quota', 'response_id'], name='unique_quota_response'),
         ]
+
+
+# --- Exam module (X-9) ---------------------------------------------------------
+
+
+class ExamItemBank(models.Model):
+    """Tenant-scoped bank of exam items (X-9)."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'exam_item_banks'
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['tenant_id', 'name'], name='unique_exam_bank_name_per_tenant'),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class ExamItem(models.Model):
+    """One banked exam item.
+
+    An item without ``options`` is an essay: the answer is free text graded
+    later by rubric. Otherwise ``correct`` holds the indices of the correct
+    options (multiple-correct aware) and the item is scored objectively at
+    submit. ``explanation`` is part of the answer key and is never served to
+    candidates before the exam config is released.
+    """
+
+    bank = models.ForeignKey(ExamItemBank, on_delete=models.CASCADE, related_name='items')
+    topic = models.CharField(max_length=100)
+    difficulty = models.PositiveSmallIntegerField()
+    objective = models.CharField(max_length=200, blank=True)
+    points = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('1.00'))
+    question_text = models.TextField()
+    options = models.JSONField(default=list, blank=True)
+    correct = models.JSONField(default=list, blank=True)
+    explanation = models.TextField(blank=True)
+    version = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'exam_items'
+        ordering = ['id']
+        constraints = [
+            models.CheckConstraint(check=models.Q(difficulty__gte=1) & models.Q(difficulty__lte=5),
+                                   name='exam_item_difficulty_1_to_5'),
+            models.CheckConstraint(check=models.Q(points__gt=0), name='exam_item_points_positive'),
+        ]
+
+    def __str__(self):
+        return f'{self.topic} item #{self.pk}'
+
+
+class ExamConfig(models.Model):
+    """Exam settings for one survey (X-9).
+
+    The exam lives as a Survey but has its own attempt flow. ``key_version``
+    is the answer-key version, independent of item edits (item edits only
+    bump ``ExamItem.version``): bumping it revokes in-flight attempts.
+    ``released_at`` gates the answer key; before it is set, correct indices
+    and explanations are never served to candidates. ``draw_*`` fields form
+    the blueprint: the bank, optional topic/difficulty filters, the draw
+    size and the repeatable seed (empty seed = random per attempt, recorded
+    on the attempt row).
+    """
+
+    SCORING_CHOICES = [('last', 'Last attempt'), ('best', 'Best attempt')]
+
+    survey = models.OneToOneField(Survey, on_delete=models.CASCADE, related_name='exam_config')
+    bank = models.ForeignKey(ExamItemBank, null=True, blank=True, on_delete=models.PROTECT,
+                             related_name='exam_configs')
+    time_limit_minutes = models.PositiveSmallIntegerField(default=60)
+    max_attempts = models.PositiveSmallIntegerField(default=1)
+    scoring = models.CharField(max_length=10, choices=SCORING_CHOICES, default='last')
+    negative_penalty = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('0'))
+    partial_credit = models.BooleanField(default=False)
+    extra_time_minutes = models.PositiveSmallIntegerField(default=0)
+    pass_score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    certificate_prefix = models.CharField(max_length=20, default='PSN')
+    key_version = models.PositiveIntegerField(default=1)
+    draw_count = models.PositiveSmallIntegerField(default=20)
+    draw_seed = models.CharField(max_length=32, blank=True, default='')
+    draw_topics = models.JSONField(default=list, blank=True)
+    draw_difficulties = models.JSONField(default=list, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'exam_configs'
+
+    def __str__(self):
+        return f'Exam config for survey {self.survey_id}'
+
+
+class ExamAttempt(models.Model):
+    """One candidate attempt at an exam.
+
+    ``attempt_token`` is the candidate's secret credential (issued once at
+    start). ``candidate_key`` groups attempts per candidate - the user id or
+    the digest of the supplied candidate token - so ``attempt_number`` stays
+    bounded by the config's ``max_attempts``; fully anonymous starts (no
+    user, no token) get a fresh key each time and cannot be bounded.
+    ``deadline_at`` is computed and enforced server-side. ``grading`` holds
+    per-item awarded points and essay rubric notes; ``raw_answers`` the
+    candidate's answers. ``key_version`` records the key the attempt was
+    started under; rotating the key revokes in-flight attempts with a reason.
+    """
+
+    STATUS_CHOICES = [
+        ('in_progress', 'In progress'), ('submitted', 'Submitted'),
+        ('graded', 'Graded'), ('released', 'Released'), ('revoked', 'Revoked'),
+    ]
+
+    survey = models.ForeignKey(Survey, on_delete=models.CASCADE, related_name='exam_attempts')
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    candidate_user = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='exam_attempts')
+    candidate_key = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    candidate_name = models.CharField(max_length=120, blank=True, default='')
+    attempt_token = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='in_progress')
+    started_at = models.DateTimeField(auto_now_add=True)
+    deadline_at = models.DateTimeField()
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    graded_at = models.DateTimeField(null=True, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True, default='')
+    score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    max_score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    attempt_number = models.PositiveIntegerField()
+    key_version = models.PositiveIntegerField(default=1)
+    draw_seed = models.CharField(max_length=64, blank=True, default='')
+    display_order = models.JSONField(default=list, blank=True)
+    raw_answers = models.JSONField(default=dict, blank=True)
+    grading = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'exam_attempts'
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['survey', 'status'], name='exam_attempt_status_idx')]
+
+    def __str__(self):
+        return f'Exam attempt #{self.pk} ({self.status})'
+
+
+class ExamCertificate(models.Model):
+    """Verifiable pass certificate for one exam attempt (X-9).
+
+    ``code`` is prefix + '-' + 16 hex characters; verification is public and
+    never includes answers.
+    """
+
+    attempt = models.OneToOneField(ExamAttempt, on_delete=models.CASCADE, related_name='certificate')
+    code = models.CharField(max_length=24, unique=True)
+    issued_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = 'exam_certificates'
+        ordering = ['-issued_at']
+
+    def __str__(self):
+        return self.code
+
+
+# --- Operations workflow engine (X-10) -----------------------------------------
+
+
+class WorkflowTemplate(models.Model):
+    """Approval template owned by a tenant (X-10).
+
+    ``stages`` is a list of stage configs::
+
+        {id, mode: 'serial'|'parallel'|'any'|'all'|'quorum', quorum?: int,
+         roles: [permission keys or usernames], sla_hours?: int,
+         allow_delegate: bool, allow_return: bool}
+
+    Validation (unique ids, quorum only with mode ``quorum``, non-empty
+    roles) happens on every write through ``services.workflow`` — the JSON
+    column itself is untyped. A case copies the template stages into
+    ``Case.stage_snapshot`` at submission, so later template edits never
+    shift in-flight workflows; the template can only be edited while no
+    case is in flight.
+    """
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    name = models.CharField(max_length=255)
+    stages = models.JSONField(default=list)
+    created_by_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'workflow_templates'
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['tenant_id', 'name'], name='unique_workflow_template_name'),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Case(models.Model):
+    """One operations-form case routed through a WorkflowTemplate.
+
+    ``tracking_code`` is the public, non-guessable tracking number
+    (``WF-`` + 10 hex chars). ``stage_snapshot`` freezes the template's
+    stage configs at submission: in-flight cases never follow later
+    template edits. ``data`` holds the form answers; ``attachments`` holds
+    metadata only — real file storage is pending (issue #19), so every
+    entry carries ``storage: 'pending_real_storage'`` and attachment
+    downloads are refused with 503.
+    """
+
+    STATUS_CHOICES = [
+        ('draft', 'Draft'), ('submitted', 'Submitted'), ('in_stage', 'In stage'),
+        ('approved', 'Approved'), ('rejected', 'Rejected'), ('returned', 'Returned'),
+        ('closed', 'Closed'), ('cancelled', 'Cancelled'),
+    ]
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    template = models.ForeignKey(WorkflowTemplate, on_delete=models.PROTECT, related_name='cases')
+    survey = models.ForeignKey(Survey, null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='cases')
+    tracking_code = models.CharField(max_length=20, unique=True)
+    title = models.CharField(max_length=255)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='created_cases')
+    current_stage_index = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    data = models.JSONField(default=dict, blank=True)
+    stage_snapshot = models.JSONField(default=list, blank=True)
+    attachments = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'workflow_cases'
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['tenant_id', 'status'], name='workflow_case_status_idx')]
+
+    def __str__(self):
+        return f'{self.tracking_code} ({self.status})'
+
+
+class CaseStage(models.Model):
+    """Runtime state of one stage of a case, materialized at submission."""
+
+    MODE_CHOICES = [
+        ('serial', 'Serial'), ('parallel', 'Parallel'), ('any', 'Any'),
+        ('all', 'All'), ('quorum', 'Quorum'),
+    ]
+    STATE_CHOICES = [
+        ('pending', 'Pending'), ('active', 'Active'), ('done', 'Done'),
+        ('rejected', 'Rejected'), ('returned', 'Returned'), ('skipped', 'Skipped'),
+    ]
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='stages')
+    index = models.PositiveIntegerField()
+    stage_id = models.CharField(max_length=100)
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES)
+    quorum = models.PositiveIntegerField(null=True, blank=True)
+    state = models.CharField(max_length=20, choices=STATE_CHOICES, default='pending')
+    entered_at = models.DateTimeField(null=True, blank=True)
+    exited_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'workflow_case_stages'
+        ordering = ['case', 'index']
+        constraints = [
+            models.UniqueConstraint(fields=['case', 'index'], name='unique_case_stage_index'),
+        ]
+
+    def __str__(self):
+        return f'{self.case.tracking_code} stage {self.index} ({self.state})'
+
+
+class CaseVote(models.Model):
+    """One recorded vote (approve/reject/return/delegate) on a case stage.
+
+    A voter has at most one vote per stage (delegation replaces their own
+    effect); after a delegation only the delegate may vote on the stage —
+    the original voter's direct vote is refused with 409.
+    """
+
+    ACTION_CHOICES = [
+        ('approve', 'Approve'), ('reject', 'Reject'),
+        ('return', 'Return'), ('delegate', 'Delegate'),
+    ]
+
+    stage = models.ForeignKey(CaseStage, on_delete=models.CASCADE, related_name='votes')
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='votes')
+    voter = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='case_votes')
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    delegate_to = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name='delegated_case_votes')
+    note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'workflow_case_votes'
+        ordering = ['created_at', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['stage', 'voter'], name='unique_vote_per_stage_voter'),
+        ]
+
+    def __str__(self):
+        return f'{self.voter.username} {self.action} on {self.case.tracking_code}/{self.stage.index}'
+
+
+class CaseEvent(models.Model):
+    """Append-only case history: transitions, delegations, escalations and
+    the single decision notification written when a stage decides."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='events')
+    kind = models.CharField(max_length=40)
+    detail = models.JSONField(default=dict, blank=True)
+    actor = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name='case_events')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'workflow_case_events'
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f'{self.case.tracking_code} {self.kind}'
+
+
+# --- Research panel (X-11) --------------------------------------------------
+
+
+class PanelMember(models.Model):
+    """Consent-based research panel membership.
+
+    ``consent`` is versioned: ``{version, purpose, granted_at, revoked_at}``.
+    A member without a live grant (or with ``opted_out`` status) is excluded
+    from sampling and sending; ``profile`` holds bounded free-form
+    demographics validated on write (max 20 keys, values ≤200 chars).
+    """
+
+    STATUS_CHOICES = [
+        ('active', 'Active'), ('suspended', 'Suspended'), ('opted_out', 'Opted out'),
+    ]
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    email = models.EmailField()
+    external_id = models.CharField(max_length=100, blank=True, default='')
+    display_name = models.CharField(max_length=120, blank=True, default='')
+    profile = models.JSONField(default=dict, blank=True)
+    language = models.CharField(max_length=8, default='fa')
+    consent = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='active')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'panel_members'
+        ordering = ['email', 'id']
+        constraints = [models.UniqueConstraint(fields=['tenant_id', 'email'], name='unique_panel_member_email')]
+
+    def __str__(self):
+        return self.email
+
+
+class PanelSegment(models.Model):
+    """Named profile rule set used for screening and stratified sampling."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    name = models.CharField(max_length=120)
+    rules = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'panel_segments'
+        ordering = ['name', 'id']
+        constraints = [models.UniqueConstraint(fields=['tenant_id', 'name'], name='unique_panel_segment_name')]
+
+    def __str__(self):
+        return self.name
+
+
+class PanelInvitationLog(models.Model):
+    """Append-only history of panel contacts (never a send guarantee)."""
+
+    KIND_CHOICES = [
+        ('invitation', 'Invitation'), ('reminder', 'Reminder'), ('screenout', 'Screenout'),
+    ]
+
+    member = models.ForeignKey(PanelMember, on_delete=models.CASCADE, related_name='invitation_logs')
+    survey = models.ForeignKey(Survey, null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name='panel_invitations')
+    campaign = models.CharField(max_length=100, blank=True, default='')
+    sent_at = models.DateTimeField(default=timezone.now)
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES, default='invitation')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'panel_invitation_logs'
+        ordering = ['-sent_at', '-id']
+        indexes = [models.Index(fields=['member', 'survey'], name='panel_invite_member_survey_idx')]
+
+
+class PanelPointsLedger(models.Model):
+    """Append-only points ledger.
+
+    ``entry_key`` is globally unique and is the idempotency key: retrying an
+    award with the same key returns the existing entry and never double
+    credits. ``balance_after`` is stored, computed inside the award
+    transaction under a member lock (documented in ``services/panel.py``);
+    reversals are compensating entries, never mutations of the original row.
+    """
+
+    KIND_CHOICES = [
+        ('award', 'Award'), ('redeem', 'Redeem'), ('reversal', 'Reversal'), ('adjust', 'Adjust'),
+    ]
+
+    member = models.ForeignKey(PanelMember, on_delete=models.CASCADE, related_name='ledger')
+    entry_key = models.CharField(max_length=100, unique=True)
+    delta = models.DecimalField(max_digits=8, decimal_places=2)
+    balance_after = models.DecimalField(max_digits=10, decimal_places=2)
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='award')
+    reference = models.CharField(max_length=200, blank=True, default='')
+    note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'panel_points_ledger'
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f'{self.member_id} {self.entry_key}'
+
+
+class PanelSampleDraw(models.Model):
+    """Recorded result of one deterministic stratified draw."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    seed = models.CharField(max_length=64)
+    segment = models.ForeignKey(PanelSegment, on_delete=models.CASCADE, related_name='draws')
+    member_ids = models.JSONField(default=list, blank=True)
+    reason = models.CharField(max_length=200, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'panel_sample_draws'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'draw {self.segment_id} seed {self.seed}'
+
+
+class PanelFraudFlag(models.Model):
+    """Review-only fraud signal (duplicate participation attempts).
+
+    Flags never auto-suspend a member; an administrator reviews and resolves.
+    """
+
+    STATUS_CHOICES = [('open', 'Open'), ('reviewed', 'Reviewed')]
+
+    member = models.ForeignKey(PanelMember, on_delete=models.CASCADE, related_name='fraud_flags')
+    reason = models.CharField(max_length=200)
+    detail = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='open')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'panel_fraud_flags'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.member_id} {self.reason}'
+
+
+class PanelContactCap(models.Model):
+    """Monthly contact counter backing the per-member send cap."""
+
+    member = models.ForeignKey(PanelMember, on_delete=models.CASCADE, related_name='contact_caps')
+    period_start = models.DateField()
+    count = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        db_table = 'panel_contact_caps'
+        constraints = [models.UniqueConstraint(fields=['member', 'period_start'], name='unique_panel_contact_cap')]
+
+
+# --- Billing and subscription (X-13) ----------------------------------------
+
+
+class Plan(models.Model):
+    """Versioned plan catalog row.
+
+    Plans are immutable history: editing a plan creates a new row with a
+    bumped ``version`` under the same ``code``; ``entitlements`` maps
+    permission/feature keys to booleans or ``{soft, hard}`` limit objects.
+    """
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    code = models.CharField(max_length=50)
+    name = models.CharField(max_length=120)
+    price_monthly = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0'))
+    currency = models.CharField(max_length=3, default='IRT')
+    entitlements = models.JSONField(default=dict, blank=True)
+    version = models.PositiveIntegerField(default=1)
+    is_public = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'billing_plans'
+        ordering = ['code', '-version', '-id']
+        constraints = [models.UniqueConstraint(fields=['tenant_id', 'code', 'version'],
+                                               name='unique_plan_code_version')]
+
+    def __str__(self):
+        return f'{self.code} v{self.version}'
+
+
+class Subscription(models.Model):
+    """One subscription per tenant; the server-side entitlement source."""
+
+    STATUS_CHOICES = [
+        ('trialing', 'Trialing'), ('active', 'Active'), ('past_due', 'Past due'),
+        ('suspended', 'Suspended'), ('cancelled', 'Cancelled'),
+    ]
+
+    tenant_id = models.CharField(max_length=255, unique=True)
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='subscriptions')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='trialing')
+    period_start = models.DateField()
+    period_end = models.DateField()
+    trial_ends_at = models.DateField(null=True, blank=True)
+    cancelled_at = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'billing_subscriptions'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.tenant_id} {self.status}'
+
+
+class UsageEvent(models.Model):
+    """Idempotent metering row: ``(tenant, entry_key)`` counts once.
+
+    Retrying with the same ``entry_key`` returns the existing row and never
+    double counts (the integration contract in ``services/billing.py``).
+    """
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    source = models.CharField(max_length=100)
+    operation = models.CharField(max_length=100)
+    entry_key = models.CharField(max_length=200)
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('1'))
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0'))
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'billing_usage_events'
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(fields=['tenant_id', 'entry_key'],
+                                               name='unique_usage_event_per_tenant')]
+
+    def __str__(self):
+        return f'{self.tenant_id} {self.source}.{self.operation} {self.entry_key}'
+
+
+class Invoice(models.Model):
+    """Issued invoice for one tenant period; idempotent per (tenant, period)."""
+
+    STATUS_CHOICES = [
+        ('draft', 'Draft'), ('issued', 'Issued'), ('paid', 'Paid'),
+        ('void', 'Void'), ('refunded', 'Refunded'),
+    ]
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    subscription = models.ForeignKey(Subscription, on_delete=models.PROTECT, related_name='invoices')
+    period_start = models.DateField()
+    period_end = models.DateField()
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.CharField(max_length=3, default='IRT')
+    lines = models.JSONField(default=list, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='draft')
+    issued_at = models.DateTimeField(null=True, blank=True)
+    number = models.CharField(max_length=30, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'billing_invoices'
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(fields=['tenant_id', 'period_start', 'period_end'],
+                                               name='unique_invoice_per_period')]
+
+    def __str__(self):
+        return self.number
+
+
+class PaymentRecord(models.Model):
+    """One provider charge attempt; ``idempotency_key`` dedupes replays."""
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending'), ('captured', 'Captured'), ('failed', 'Failed'), ('refunded', 'Refunded'),
+    ]
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='payments')
+    provider = models.CharField(max_length=20, default='mock')
+    provider_ref = models.CharField(max_length=100)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    idempotency_key = models.CharField(max_length=100, unique=True)
+    detail = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'billing_payments'
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f'{self.provider} {self.provider_ref}'
+
+
+class UsageAlert(models.Model):
+    """Soft-limit crossing notice, written once per tenant period per key."""
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    period_start = models.DateField()
+    kind = models.CharField(max_length=100)
+    message = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'billing_usage_alerts'
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(fields=['tenant_id', 'period_start', 'kind'],
+                                              name='unique_usage_alert_per_period')]
+
+    def __str__(self):
+        return f'{self.tenant_id} {self.kind}'
+
+
+class PlanChange(models.Model):
+    """Scheduled plan transition; downgrades apply at the period boundary.
+
+    Proration is deliberately not implemented in this slice: an upgrade
+    starts a fresh period at change time and a downgrade takes effect at
+    ``period_end`` with no credit or carry-over.
+    """
+
+    tenant_id = models.CharField(max_length=255, db_index=True)
+    from_plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='changes_from')
+    to_plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='changes_to')
+    effective_at = models.DateField()
+    applied = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'billing_plan_changes'
+        ordering = ['effective_at', 'id']
+
+    def __str__(self):
+        return f'{self.from_plan_id} -> {self.to_plan_id} at {self.effective_at}'

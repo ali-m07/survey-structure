@@ -43,8 +43,33 @@ from .bounces import delivery_events, participant_delivery_events, reconcile_unc
 from .org_policy import org_policy
 from . import ai_insights
 from .member_invites import member_invites, member_invite_revoke, accept_invite
+from .ownership import unowned_list, candidates, preview, commit
+from . import exams
+from . import workflows
+from . import panel
+from . import billing
 
 urlpatterns = [
+    # Audited owner assignment (A1-3)
+    path('surveys/unowned/', unowned_list),
+    path('surveys/<int:pk>/owner-candidates/', candidates),
+    path('surveys/<int:pk>/ownership/preview/', preview),
+    path('surveys/<int:pk>/ownership/commit/', commit),
+    # Exam module (X-9)
+    path('exams/surveys/<int:pk>/config/', exams.exam_config),
+    path('exams/surveys/<int:pk>/items/', exams.exam_items),
+    path('exams/items/<int:pk>/', exams.exam_item_detail),
+    path('exams/surveys/<int:pk>/attempts/start/', exams.exam_attempt_start),
+    path('exams/surveys/<int:pk>/attempts/', exams.exam_attempts),
+    path('exams/surveys/<int:pk>/release/', exams.exam_release),
+    path('exams/surveys/<int:pk>/unrelease/', exams.exam_unrelease),
+    path('exams/attempts/<int:pk>/grade/', exams.exam_attempt_grade),
+    path('exams/attempts/<int:pk>/certificate/', exams.exam_certificate_issue),
+    path('exams/attempts/<str:token>/submit/', exams.exam_attempt_submit),
+    path('exams/attempts/<str:token>/result/', exams.exam_result),
+    path('exams/attempts/<str:token>/', exams.exam_attempt_view),
+    path('exams/certificates/<str:code>/', exams.exam_certificate_verify),
+    path('exams/certificates/<str:code>/revoke/', exams.exam_certificate_revoke),
     path('ai-policy/', ai_policy),
     path('evaluation/org-policy/', org_policy),
     path('surveys/<int:pk>/ai/translate/', ai_insights.translate),
@@ -129,5 +154,47 @@ urlpatterns = [
     path('auth/logout/', logout),
     path('', include('app.surveys.apis.security_urls')),
     path('', include(router.urls)),
+    # Operations workflow engine (X-10) — appended routes
+    path('workflows/templates/', workflows.templates),
+    path('workflows/templates/<int:pk>/', workflows.template_detail),
+    path('workflows/cases/', workflows.cases),
+    path('workflows/cases/<int:pk>/', workflows.case_detail),
+    path('workflows/cases/<int:pk>/submit/', workflows.case_submit),
+    path('workflows/cases/<int:pk>/vote/', workflows.case_vote),
+    path('workflows/cases/<int:pk>/resubmit/', workflows.case_resubmit),
+    path('workflows/cases/<int:pk>/cancel/', workflows.case_cancel),
+    path('workflows/cases/<int:pk>/escalate/', workflows.case_escalate),
+    path('workflows/cases/<int:pk>/export/', workflows.case_export),
+    path('workflows/cases/<int:pk>/attachments/', workflows.case_attachment),
+    path('workflows/track/<str:tracking_code>/', workflows.case_track),
+    # Research panel (X-11) — appended routes
+    path('panel/members/', panel.members),
+    path('panel/members/import/preview/', panel.members_import_preview),
+    path('panel/members/import/', panel.members_import),
+    path('panel/members/<int:pk>/', panel.member_detail),
+    path('panel/members/<int:pk>/consent/', panel.member_consent),
+    path('panel/members/<int:pk>/optout/', panel.member_optout),
+    path('panel/members/<int:pk>/invite/', panel.member_invite),
+    path('panel/members/<int:pk>/points/', panel.member_points),
+    path('panel/members/<int:pk>/points/reverse/', panel.member_points_reverse),
+    path('panel/members/<int:pk>/contact-caps/', panel.contact_caps),
+    path('panel/segments/', panel.segments),
+    path('panel/segments/<int:pk>/', panel.segment_detail),
+    path('panel/segments/<int:pk>/sample/', panel.segment_sample),
+    path('panel/invitations/', panel.invitation_logs),
+    path('panel/fraud-flags/', panel.fraud_flags),
+    path('panel/fraud-flags/<int:pk>/resolve/', panel.fraud_flag_resolve),
+    # Billing and subscription (X-13) — appended routes
+    path('billing/plans/', billing.plans),
+    path('billing/subscription/', billing.subscription),
+    path('billing/subscription/change/', billing.subscription_change),
+    path('billing/subscription/cancel/', billing.subscription_cancel),
+    path('billing/subscription/admin/', billing.subscription_admin),
+    path('billing/usage/', billing.usage),
+    path('billing/usage/events/', billing.usage_events),
+    path('billing/invoices/', billing.invoices),
+    path('billing/invoices/<int:pk>/pay/', billing.invoice_pay),
+    path('billing/invoices/<int:pk>/refund/', billing.invoice_refund),
+    path('billing/alerts/', billing.alerts),
 ]
 
