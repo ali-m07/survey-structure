@@ -436,3 +436,16 @@ docker compose --env-file deployment/.env.local exec -T -e EVALUATION_DEMO=1 -e 
 Demo accounts: `demo_lead` (organization admin, creates and releases cycles), `demo_employee` (subject), `demo_manager`, `demo_peer1..3`, `demo_report1..3`, `demo_reviewer` (independent reviewer), `demo_cycle_manager`. Tenant `demo-eval`.
 
 Browser check: `EVALUATION_DEMO_API=http://127.0.0.1:8003 EVALUATION_DEMO_PASSWORD=<ephemeral> E2E_BASE_URL=http://localhost:3000 E2E_CHANNEL=chrome node frontend/tests/evaluations.cjs` walks 180 create → self 4 / manager 3 → compute → approve → release → report 4/3/1 → goal → revoke.
+
+## Round 1 completion (2027-01-01)
+
+Commit `340700d` on `main`. Locally verifiable scope of X-14 and X-15 is
+delivered; CI green on all pushes this round.
+
+| Item | Result |
+| --- | --- |
+| X-14 local security scope | TOTP secrets sealed (AES-256-GCM, MFA_SECRET_KEY), backups sealed (cryptography in requirements, roundtrip + wrong-key verified), invitation tokens hashed, audit matrix in docs/audit-coverage.md, download/export hardening tested |
+| X-15 20-client gate | **PASSES**: p95 589-800 ms (3-run mean 737 ms), 0 errors, 200/200 unique receipts, after the published-structure cache and 8 sync workers |
+| X-15 staged targets | 100/200-client and partial-save <500 ms **not met** on this host — bimodal WSL2 storage I/O with evidence (150 rps clean vs 20-70 rps degraded, WALSync waits); staging measurement required |
+| Duplicate-submit race | Fixed: the IntegrityError fallback now returns the winner's receipt on PostgreSQL (was a silent 500 from an unimported name); verified on isolated PG: one 201 + one 200 with the same receipt, one row |
+| Full suite | 530 backend tests OK (3 skips: 2 PG-only concurrency guards, 1 cryptography-installed gate); frontend unit + tsc + locales green; authoring browser journey green in all 6 locale/viewport combos |
