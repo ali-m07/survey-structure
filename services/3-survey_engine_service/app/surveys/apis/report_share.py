@@ -15,6 +15,12 @@ from ..services.reports import analytics
 from .access import allowed_surveys, audit, require_permission
 
 
+class ShareList(serializers.Serializer):
+    limit = serializers.IntegerField(min_value=1, max_value=100, default=20)
+    before = serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1, required=False)
+    state = serializers.ChoiceField(choices=('all', 'active', 'scheduled', 'expired', 'revoked'), default='all')
+
+
 class ShareWindow(serializers.Serializer):
     release_at = serializers.DateTimeField(required=False)
     expires_at = serializers.DateTimeField()
@@ -44,8 +50,35 @@ def report_links(request, pk, link=None):
     require_permission(request, 'view_analytics', survey)
     require_permission(request, 'publish_surveys', survey)
     if request.method == 'GET' and link is None:
-        return private_response(list(survey.shared_reports.order_by('-id').values(
-            'id', 'release_at', 'expires_at', 'revoked_at')[:100]))
+        rows = survey.shared_reports.order_by('-id').values(
+            'id', 'release_at', 'expires_at', 'revoked_at')
+        # Keep the original bare array for older clients.
+        if not any(key in request.query_params for key in ('limit', 'before', 'state')):
+            return private_response(list(rows[:100]))
+        options = ShareList(data=request.query_params)
+        options.is_valid(raise_exception=True)
+        params = options.validated_data
+        if 'before' in params:
+            rows = rows.filter(pk__lt=params['before'])
+        state = params['state']
+        now = timezone.now()
+        if state == 'revoked':
+            rows = rows.filter(revoked_at__isnull=False)
+        elif state != 'all':
+            rows = rows.filter(revoked_at__isnull=True)
+            if state == 'expired':
+                rows = rows.filter(expires_at__lte=now)
+            elif state == 'scheduled':
+                rows = rows.filter(release_at__gt=now, expires_at__gt=now)
+            else:
+                rows = rows.filter(release_at__lte=now, expires_at__gt=now)
+        limit = params['limit']
+        found = list(rows[:limit + 1])
+        return private_response({
+            'results': found[:limit],
+            'next_before': found[limit - 1]['id'] if len(found) > limit else None,
+            'as_of': now,
+        })
     if request.method == 'DELETE' and link is not None:
         row = get_object_or_404(survey.shared_reports, pk=link)
         if survey.shared_reports.filter(pk=link, revoked_at__isnull=True).update(revoked_at=timezone.now()):
