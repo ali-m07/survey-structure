@@ -154,3 +154,7 @@ SURVEY_AI_TIMEOUT = max(1, min(90, config('AI_TIMEOUT', default=90, cast=int)))
 # When true, an organization admin without a confirmed TOTP factor is refused
 # on member-admin endpoints (see apis/extras.py admin()).
 MFA_REQUIRED_FOR_ADMINS = config('MFA_REQUIRED_FOR_ADMINS', default=not DEBUG, cast=bool)
+
+# Self-hosted billing kill switch (X-13): when true, pay endpoints answer 503
+# with an honest message while usage metering keeps recording.
+BILLING_DISABLED = config('BILLING_DISABLED', default=False, cast=bool)
