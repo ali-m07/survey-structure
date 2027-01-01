@@ -62,5 +62,5 @@ Per the product brief §11, the evaluation platform needs: `Project`, `Form`/`Fo
 
 ## Migration rules
 
-- Generate migrations with `USE_SQLITE=True DEBUG=True SECRET_KEY=test .venv/Scripts/python.exe manage.py makemigrations surveys` and verify `makemigrations --check --dry-run` is clean.
+- Generate migrations with `DEBUG=True SECRET_KEY=test .venv/Scripts/python.exe manage.py makemigrations surveys` and verify `makemigrations --check --dry-run` is clean.
 - Additive fields default safely; never widen access during a migration. Each migration must apply to an empty database and to a copy of the previous schema.

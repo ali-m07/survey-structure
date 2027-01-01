@@ -21,7 +21,6 @@ services:
       dockerfile: deployment/api.Dockerfile
       target: runtime
     environment: &api_environment
-      USE_SQLITE: 'false'
       DEBUG: ${DEBUG:-false}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
       DATABASE_NAME: ${DATABASE_NAME:-survey}
