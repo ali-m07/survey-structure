@@ -91,6 +91,9 @@ class ResponseSessionTests(AuthoringFixture, TestCase):
             self.guest.put(url, {"answers": {str(self.score.pk): 5}}, format="json", HTTP_X_RESUME_TOKEN="wrong").status_code,
             403,
         )
+        for invalid in ({"9"*100: 1}, {"²": 1}, {str(self.score.pk): 1, "0"+str(self.score.pk): 2}):
+            result = self.guest.put(url, {"answers": invalid}, format="json", HTTP_X_RESUME_TOKEN=token)
+            self.assertEqual(result.status_code, 400)
         unknown = self.guest.put(url, {"answers": {"999999": 5}}, format="json", HTTP_X_RESUME_TOKEN=token)
         self.assertEqual(unknown.status_code, 400)
         self.assertEqual(ResponseSession.objects.get(response_id=self.response_id).answers, {})

@@ -253,13 +253,21 @@ def response_session_detail(request, pk, response_id):
     if 'answers' in data:
         answers = data['answers']
         if not isinstance(answers, dict): raise ValidationError({'answers': 'Expected an object mapping question IDs to values.'})
-        question_types = dict(Question.objects.filter(section__survey=survey).values_list('pk', 'question_type'))
-        cleaned = {}
+        # Only fetch types for the submitted page, even on long questionnaires.
+        submitted = {}
         for key, value in answers.items():
-            if isinstance(key, bool): raise ValidationError({'answers': 'Invalid question ID.'})
-            if isinstance(key, int): question_id = key
-            elif isinstance(key, str) and key.isdigit(): question_id = int(key)
-            else: raise ValidationError({'answers': 'Invalid question ID.'})
+            raw = str(key)
+            if (isinstance(key, bool) or not isinstance(key, (int, str))
+                    or not raw.isdecimal() or len(raw) > 19 or not 0 < int(raw) < 2**63):
+                raise ValidationError({'answers': 'Invalid question ID.'})
+            if int(raw) in submitted:
+                raise ValidationError({'answers': 'Duplicate question ID.'})
+            submitted[int(raw)] = value
+        question_types = dict(Question.objects.filter(
+            section__survey=survey, pk__in=submitted,
+        ).values_list('pk', 'question_type'))
+        cleaned = {}
+        for question_id, value in submitted.items():
             if question_id not in question_types:
                 raise ValidationError({'answers': f'Question {question_id} is not part of this survey.'})
             if question_types[question_id] == 'file_upload' and value not in (None, ''):

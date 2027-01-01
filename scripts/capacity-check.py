@@ -63,6 +63,7 @@ Options:
   --timeout SECONDS   Per-request timeout (default: 60)
   --output PATH       JSON report path (default: test-results/capacity/report.json)
   --allow-remote      Permit a non-localhost base URL
+  --save-budget-ms MS Require partial save p95 below this limit (default: 500)
   --measure-saves     Also measure partial-response session saves: create N
                       sessions and PUT partial answers at the same concurrency,
                       reporting save latency (p50/p95/p99) in the report
@@ -97,6 +98,7 @@ def parse_args(argv):
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--allow-remote", action="store_true")
+    parser.add_argument("--save-budget-ms", type=float, default=500.0)
     parser.add_argument("--measure-saves", action="store_true")
     parser.add_argument("--help", action="store_true")
     return parser.parse_args(argv)
@@ -338,6 +340,12 @@ def run_session_saves(base, survey_id, answers, requests_count, concurrency, tim
     return results, wall_seconds
 
 
+def save_gate(latencies, expected, budget):
+    p95 = percentile(latencies, 95)
+    return (len(latencies) == expected and p95 is not None
+            and math.isfinite(budget) and 0 <= p95 < budget)
+
+
 def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(sys.argv[1:] if argv is None else argv)
@@ -459,7 +467,12 @@ def main(argv=None):
     if args.measure_saves and save_results is not None:
         save_latencies = [item["ms"] for item in save_results if item["error"] is None]
         save_failures = [item for item in save_results if item["error"] is not None]
+        saves_ok = save_gate(save_latencies, args.requests, args.save_budget_ms) and not save_failures
+        budget_passed = budget_passed and saves_ok
+        report["budget"]["passed"] = budget_passed
         report["partial_saves"] = {
+            "budget_ms_p95_exclusive": args.save_budget_ms,
+            "passed": saves_ok,
             "requests": len(save_results),
             "errors": len(save_failures),
             "wall_seconds": round(save_wall_seconds, 3),
