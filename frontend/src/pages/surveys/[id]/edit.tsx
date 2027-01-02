@@ -1,3 +1,4 @@
+import SurveyScreens from "../../../components/SurveyScreens";
 import SurveyTabs from "../../../components/SurveyTabs";
 import LogicConditions from "../../../components/LogicConditions";
 import FlowInspector from "../../../components/FlowInspector";
@@ -1209,14 +1210,6 @@ export default function Builder() {
                       );
                     }}
                   />
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={survey.settings?.welcome === true}
-                      onChange={(event) => {
-                        const welcome = event.target.checked;
-                        action(() => patch("surveys", survey.id, { settings: { ...survey.settings, welcome } }));
-                      }} />
-                    {t("showWelcome")}
-                  </label>
                   <ThemeStudio survey={survey} onSurvey={(next) => { revisionRef.current = next.revision; setSurvey(next); }} disabled={busy || locked} />
                   <label>
                     {t("language")}{" "}
@@ -1429,6 +1422,13 @@ export default function Builder() {
                   </label>
                 </section>
               </details>
+              <SurveyScreens survey={survey}
+                saveAll={() => void action(async () => {}, true)}
+                save={async draft => {
+                  const settings = { ...survey.settings, welcome: draft.welcome, theme: { ...theme, ...draft.theme } };
+                  await patch("surveys", survey.id, { settings });
+                  setSurvey(current => current ? { ...current, settings } : current);
+                }} />
               <div className={styles.pageControls}>
                 <div className={styles.pageBar}>
                   <label>{layoutText("صفحه‌بندی", "Pagination", "Pagination")}
@@ -1844,6 +1844,7 @@ export default function Builder() {
                               <section className={styles.answerPreview}>
                                 <h3>{extra("answerPreview")}</h3>
                                 <QuestionAnswerPreview
+                                  theme={theme}
                                   key={`${q.id}-${q.question_type}`}
                                   question={q}
                                 />

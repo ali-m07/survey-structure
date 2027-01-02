@@ -95,7 +95,7 @@ export default function PublicSurvey() {
     void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
   };
   return (
-    <main dir={direction} className="min-h-screen bg-blue-50 p-4 md:p-8">
+    <main dir={direction} className="min-h-screen bg-[#f7f5f2] p-4 md:p-8">
       <div className="max-w-3xl mx-auto">
         <div className="flex justify-end mb-4">
           <LanguageSwitcher />

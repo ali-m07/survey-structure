@@ -6,7 +6,6 @@ import {
   DEFAULT_THEME,
   Theme,
   ThemeFont,
-  ThemeLocale,
   ThemeMode,
   ThemeSpacing,
   checkThemeContrast,
@@ -27,14 +26,6 @@ const COLOR_FIELDS: { key: "primary" | "background" | "accent" | "text"; label: 
 const MODES: ThemeMode[] = ["standard", "one_question", "compact"];
 const FONTS: ThemeFont[] = ["vazirmatn", "system", "serif"];
 const SPACINGS: ThemeSpacing[] = ["compact", "comfortable", "spacious"];
-const LOCALES: ThemeLocale[] = ["fa", "en", "fr"];
-const TEXT_FIELDS = [
-  { key: "welcome_title", label: "welcomeTitle" },
-  { key: "welcome_text", label: "welcomeText" },
-  { key: "completion_title", label: "completionTitle" },
-  { key: "completion_text", label: "completionText" },
-] as const;
-
 export default function ThemeStudio({
   survey,
   onSurvey,
@@ -48,7 +39,6 @@ export default function ThemeStudio({
   const [theme, setTheme] = useState<Theme>(() => themeFromSettings(survey.settings));
   const [hexDraft, setHexDraft] = useState<Record<string, string>>({});
   const [logoDraft, setLogoDraft] = useState(theme.logo_url);
-  const [localeTab, setLocaleTab] = useState<ThemeLocale>("fa");
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -75,12 +65,6 @@ export default function ThemeStudio({
     if (isHexColor(value)) {
       update({ palette: { ...theme.palette, [key]: value } });
     }
-  };
-
-  const setLocalized = (key: (typeof TEXT_FIELDS)[number]["key"], value: string) => {
-    const next = { ...theme[key], [localeTab]: value };
-    if (!value.trim()) delete next[localeTab];
-    update({ [key]: next } as Partial<Theme>);
   };
 
   const commitLogo = () => {
@@ -112,7 +96,13 @@ export default function ThemeStudio({
   };
 
   const reset = () => {
-    setTheme(DEFAULT_THEME);
+    setTheme({
+      ...DEFAULT_THEME,
+      welcome_title: theme.welcome_title,
+      welcome_text: theme.welcome_text,
+      completion_title: theme.completion_title,
+      completion_text: theme.completion_text,
+    });
     setLogoDraft("");
     setHexDraft({});
     setStatus("");
@@ -244,46 +234,6 @@ export default function ThemeStudio({
           />
           {t("themeStudio.showBack")}
         </label>
-      </div>
-
-      <div>
-        <div className={styles.tabs} role="tablist">
-          {LOCALES.map((locale) => (
-            <button
-              key={locale}
-              type="button"
-              role="tab"
-              aria-selected={localeTab === locale}
-              onClick={() => setLocaleTab(locale)}
-            >
-              {t(`themeStudio.locale_${locale}`)}
-            </button>
-          ))}
-        </div>
-        <div className={styles.textGrid} role="tabpanel">
-          {TEXT_FIELDS.map(({ key, label }) => (
-            <label key={key} className={styles.field}>
-              {t(`themeStudio.${label}`)}
-              {key.endsWith("_text") ? (
-                <textarea
-                  rows={2}
-                  maxLength={500}
-                  disabled={disabled}
-                  value={theme[key][localeTab] || ""}
-                  onChange={(e) => setLocalized(key, e.target.value)}
-                />
-              ) : (
-                <input
-                  type="text"
-                  maxLength={500}
-                  disabled={disabled}
-                  value={theme[key][localeTab] || ""}
-                  onChange={(e) => setLocalized(key, e.target.value)}
-                />
-              )}
-            </label>
-          ))}
-        </div>
       </div>
 
       {warnings.length ? (

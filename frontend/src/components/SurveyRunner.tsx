@@ -454,7 +454,7 @@ export function SurveyRunner({
       setDone(true);
       setSession(null);
       sessionRef.current = null;
-      try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+      if (!preview) try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -526,7 +526,7 @@ export function SurveyRunner({
   const logo = isValidLogoUrl(theme.logo_url) ? theme.logo_url : "";
   const welcomeTitle = themeText(theme.welcome_title, primary) || survey.title;
   const welcomeText = themeText(theme.welcome_text, primary) || survey.description;
-  const finishTitle = (lng: SurveyLocale) => themeText(theme.completion_title, lng) || t(preview ? "previewDone" : "submitted", { lng });
+  const finishTitle = (lng: SurveyLocale) => themeText(theme.completion_title, lng) || t(previewOnly ? "previewDone" : "submitted", { lng });
   const finishText = (lng: SurveyLocale) => themeText(theme.completion_text, lng) || t("thanks", { lng });
   const completionTitle = finishTitle(primary);
   const completionText = finishText(primary);
@@ -535,7 +535,7 @@ export function SurveyRunner({
     if (!ready || resuming) return <p role="status">{t("loading")}</p>;
     return (
       <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
-        className={`mx-auto max-w-3xl px-6 py-16 text-center shadow-sm break-words ${styles.root} ${styles.card}`}>
+        className={`mx-auto max-w-3xl px-6 py-16 text-center break-words ${styles.root} ${styles.card} ${styles.screen}`}>
         {logo && <img src={logo} alt="" className={styles.logo} />}
         <h1 className="text-3xl font-bold" dir="auto">{welcomeTitle}
           {secondary && second(welcomeTitle, themeText(theme.welcome_title, secondary) || parallel?.title)}</h1>
@@ -557,10 +557,11 @@ export function SurveyRunner({
   if (done)
     return (
       <section dir={rtl ? "rtl" : "ltr"} lang={contentLanguage} style={vars}
-        className={`p-8 text-center space-y-4 shadow-sm ${styles.root} ${styles.card}`}>
+        className={`p-8 text-center space-y-4 ${styles.root} ${styles.card} ${styles.screen}`}>
         {logo && <img src={logo} alt="" className={styles.logo} />}
+        <span className={styles.completeMark} aria-hidden="true">✓</span>
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">{completionTitle}{secondary && second(completionTitle, finishTitle(secondary))}</h1>
-        <p>{completionText}{secondary && second(completionText, finishText(secondary))}</p>
+        <p className="whitespace-pre-wrap leading-8">{completionText}{secondary && second(completionText, finishText(secondary))}</p>
         {(preview || survey.settings?.allow_multiple) && (
           <button
             className={`px-5 py-3 ${styles.secondary}`}
@@ -572,7 +573,8 @@ export function SurveyRunner({
               setResponseId(crypto.randomUUID());
               setSession(null);
               sessionRef.current = null;
-              try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+              if (!preview) try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+              setStarted(false);
             }}
           >
             {t("restart")}
@@ -596,7 +598,7 @@ export function SurveyRunner({
       <h1 className="text-2xl font-bold">{survey.title}{second(survey.title, parallel?.title)}</h1>
       {survey.description && <p className={`whitespace-pre-wrap leading-7 ${styles.muted}`}>{survey.description}{second(survey.description, parallel?.description)}</p>}
       {preview ? (
-        <p className="bg-yellow-50 p-3">{t("previewNotice")}</p>
+        <p className={styles.previewNotice}>{t("previewNotice")}</p>
       ) : (
         <p className={`text-sm ${styles.muted}`}>{t("draftNotice")}</p>
       )}
@@ -704,7 +706,7 @@ export function SurveyRunner({
                   aria-describedby={errors[q.id] ? `error-${q.id}` : undefined}
                   className={`space-y-3 pt-5 scroll-mt-6 ${styles.field}`}
                 >
-                  <div className="font-semibold block" id={`label-${q.id}`}>
+                  <div className={styles.questionLabel} id={`label-${q.id}`}>
                     <QuestionContent
                       text={q.question_text}
                       html={q.question_html}
@@ -755,7 +757,7 @@ export function SurveyRunner({
             </>
           )}
           <div className={`flex flex-wrap gap-3 pt-5 ${styles.field}`}>
-            {theme.show_back && (
+            {theme.show_back && (currentPage > 0 || safeIndex > 0) && (
               <button
                 type="button"
                 disabled={currentPage === 0 && safeIndex === 0}
@@ -779,7 +781,7 @@ export function SurveyRunner({
               {busy
                 ? t("submitting")
                 : atEnd
-                  ? t("submit")
+                  ? t(previewOnly ? "finishPreview" : "submit")
                   : t("next")}
             </button>
             {!preview && (
@@ -864,13 +866,13 @@ export function QuestionAnswerInput({
       <div
         role="group"
         aria-labelledby={`label-${identity}`}
-        className="flex gap-4"
+        className={styles.choices}
       >
         {[
           [true, t("yes")],
           [false, t("no")],
         ].map(([v, label]) => (
-          <label key={String(v)} className={styles.option}>
+          <label key={String(v)} className={`${styles.option} ${styles.choice}`}>
             <input
               type="radio"
               name={`q-${identity}`}
@@ -914,12 +916,13 @@ export function QuestionAnswerInput({
       <div
         role="group"
         aria-labelledby={`label-${identity}`}
-        className="flex flex-wrap gap-3"
+        className={numeric ? styles.scores : q.question_type === "scale" ? styles.scale : styles.choices}
       >
-        {options.map((option) => (
+        {options.map((option, index) => (
           <label
             key={option}
-            className={`${styles.option} ${numeric ? "min-w-11 text-center" : "max-w-full"}`}
+            className={`${styles.option} ${numeric ? styles.score : styles.choice}`}
+            data-scale={q.question_type === "scale" ? index + 1 : undefined}
           >
             <input
               type={
@@ -944,11 +947,14 @@ export function QuestionAnswerInput({
                 )
               }
             />{" "}
-            <span>{label(option)}</span>
+            {q.question_type === "scale" && <span className={styles.scaleIndex} aria-hidden="true">
+              {(index + 1).toLocaleString(locale)}
+            </span>}
+            <span dir="auto">{label(option)}</span>
           </label>
         ))}
         {r.allow_other && ["single_choice", "multiple_choice"].includes(q.question_type) && (
-          <label className={`w-full max-w-xl ${styles.option}`}>
+          <label className={`${styles.option} ${styles.extraChoice}`}>
             <span className="flex items-center gap-2">
               <input
                 type={q.question_type === "multiple_choice" ? "checkbox" : "radio"}
@@ -993,7 +999,7 @@ export function QuestionAnswerInput({
           </label>
         )}
         {r.allow_none && q.question_type === "multiple_choice" && (
-          <label className={`w-full ${styles.option}`}>
+          <label className={`${styles.option} ${styles.extraChoice}`}>
             <input
               type="checkbox"
               checked={Array.isArray(value) && value.includes(NONE_VALUE)}
@@ -1002,7 +1008,7 @@ export function QuestionAnswerInput({
           </label>
         )}
         {q.question_type === "nps" && (
-          <div className="basis-full flex justify-between text-sm text-gray-600">
+          <div className={`basis-full flex justify-between text-sm ${styles.muted}`}>
             <span>{t("npsLow")}</span>
             <span>{t("npsHigh")}</span>
           </div>
