@@ -1845,7 +1845,7 @@ export default function Builder() {
                                 questions={survey.sections.flatMap(section => section.questions)}
                                 onDraft={validation_rules => previewChanges(q.id, { validation_rules })}
                                 save={validation_rules => questionUpdate(q, { validation_rules })}
-                              />
+                              >
                               {QUESTION_CAPABILITIES[q.question_type]?.options && (
                                 <OptionsEditor
                                   key={`${q.id}-${q.question_type}`}
@@ -1861,6 +1861,7 @@ export default function Builder() {
                                   }
                                 />
                               )}
+                              </RuleEditor>
                               <details className={styles.richEditor}>
                                 <summary>{appT("comments.title")}</summary>
                                 <QuestionComments
@@ -2481,11 +2482,13 @@ function localDateTime(value: string) {
 function RuleEditor({
   question,
   questions,
+  children,
   onDraft,
   save,
 }: {
   question: Question;
   questions: Question[];
+  children: ReactNode;
   onDraft: (rules: Question["validation_rules"]) => void;
   save: (rules: any) => Promise<void>;
 }) {
@@ -2586,6 +2589,35 @@ function RuleEditor({
           ))}
         </div>
       )}
+      {children}
+      {canLayout && (
+        <div className={styles.extraOptions}>
+          <div className={styles.extraActions}>
+            {(["allow_other", "allow_none"] as const).map(key => (
+              <button type="button" key={key} aria-pressed={!!rules[key]}
+                onClick={() => {
+                  update(key, !rules[key]);
+                  flush().catch(error => setStatus(String(error)));
+                }}>
+                <span aria-hidden="true">{rules[key] ? "✓" : "+"}</span>
+                {key === "allow_other" ? t("otherOption") : t("noneOfTheAbove")}
+              </button>
+            ))}
+          </div>
+          {rules.allow_other && (
+            <label className={styles.otherPrompt}>
+              {extra("otherPrompt")}
+              <input dir="auto" maxLength={160} value={rules.other_prompt || ""}
+                placeholder={t("otherOptionPlaceholder")}
+                onChange={event => update("other_prompt", event.target.value || undefined)}
+                onBlur={() => flush().catch(error => setStatus(String(error)))} />
+            </label>
+          )}
+          {rules.allow_none && question.question_type === "multiple_choice" && (
+            <p className={styles.extraHint}>{t("exclusiveNone")}</p>
+          )}
+        </div>
+      )}
       <details className={styles.logicEditor}>
         <summary>{question.question_type === "matrix" ? t("studio.matrixSettings") : t("logic")}</summary>
         <div className="space-y-4 pt-3">
@@ -2599,32 +2631,6 @@ function RuleEditor({
             }}
           />
           {extra("dropdownMode")}
-        </label>
-      )}
-      {["single_choice", "multiple_choice"].includes(question.question_type) && (
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={!!rules.allow_other}
-            onChange={(event) => {
-              update("allow_other", event.target.checked);
-              flush().catch((error) => setStatus(String(error)));
-            }}
-          />
-          {extra("allowOther")}
-        </label>
-      )}
-      {question.question_type === "multiple_choice" && (
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={!!rules.allow_none}
-            onChange={(event) => {
-              update("allow_none", event.target.checked);
-              flush().catch((error) => setStatus(String(error)));
-            }}
-          />
-          {extra("allowNone")}
         </label>
       )}
       {bounds.map(([key, label]) => (

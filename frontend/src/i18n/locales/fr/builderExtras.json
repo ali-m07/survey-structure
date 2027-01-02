@@ -69,6 +69,7 @@
   "group_choice": "Choix",
   "group_scale": "Échelles",
   "group_structured": "Données structurées",
+  "otherPrompt": "Indication pour la réponse Autre (facultatif)",
   "allowOther": "Ajouter « Autre » avec une réponse texte",
   "allowNone": "Ajouter « Aucune de ces réponses »",
   "dropdownMode": "Utiliser une liste déroulante avec recherche",

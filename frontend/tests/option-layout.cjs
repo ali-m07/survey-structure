@@ -17,6 +17,7 @@ async function verify(browser, width) {
     id: 8, revision: 1, status: "draft", can_edit: true, settings: { language: "en" },
     title: "Test", sections: [{ id: 4, title: "A", description: "", questions: [question] }],
   };
+  let submitted;
   const headers = {
     "access-control-allow-origin": origin, "access-control-allow-credentials": "true",
     "access-control-allow-headers": "authorization,content-type,x-tenant-id,if-match",
@@ -27,7 +28,10 @@ async function verify(browser, width) {
     let json = [];
     if (path.endsWith("/auth/me/")) json = { user: { id: 1, username: "QA" }, tenants: [{ tenant_id: "Studio", role: "admin" }] };
     else if (path.endsWith("/surveys/8/")) json = survey;
-    else if (path.endsWith("/questions/1/")) {
+    else if (path.endsWith("/submit/")) {
+      submitted = req.postDataJSON().answers;
+      json = { id: 1 };
+    } else if (path.endsWith("/questions/1/")) {
       Object.assign(question, req.postDataJSON());
       survey.revision++;
       json = { ...question, revision: survey.revision };
@@ -151,6 +155,61 @@ async function verify(browser, width) {
   await appended;
   assert.deepEqual(question.options, ["A", "B", "C", "D", "E", "F"]);
   assert.deepEqual(question.option_ids.slice(0, 4), initialIds);
+  survey.settings.partial_responses = { enabled: false };
+  for (const kind of ["multiple_choice", "single_choice", "scale"]) {
+    survey.published_version = (survey.published_version || 0) + 1;
+    question.question_type = kind;
+    question.validation_rules = {};
+    await page.goto(origin + "/surveys/8/edit");
+    const other = editor.getByRole("button", { name: "سایر", exact: true });
+    const none = editor.getByRole("button", { name: /هیچ‌کدام/ });
+    await other.click();
+    await none.click();
+    const hint = editor.getByLabel(/راهنمای پاسخ/);
+    await hint.fill("Tell us more");
+    const promptSaved = saved();
+    await hint.blur();
+    await promptSaved;
+    assert.ok(question.validation_rules.allow_other);
+    assert.ok(question.validation_rules.allow_none);
+    assert.equal(question.validation_rules.other_prompt, "Tell us more");
+    assert.equal(await other.getAttribute("aria-pressed"), "true");
+    const choices = preview.locator('input[type="radio"],input[type="checkbox"]');
+    await choices.last().check();
+    await choices.nth(1).check();
+    assert.equal(await choices.last().isChecked(), false);
+    await choices.nth(-2).check();
+    const input = preview.getByRole("textbox", { name: "Tell us more" });
+    await input.fill("More details");
+    assert.equal(await choices.nth(1).isChecked(), kind === "multiple_choice");
+    await choices.last().check();
+    assert.equal(await choices.and(preview.locator(":checked")).count(), 1);
+    assert.equal(await input.count(), 0);
+    const removed = saved();
+    await none.click();
+    await removed;
+    assert.equal(await choices.count(), question.options.length + 1);
+    const restored = saved();
+    await none.click();
+    await restored;
+    await page.goto(origin + "/survey/8");
+    const form = page.locator("form");
+    const extra = form.locator('input[type="radio"],input[type="checkbox"]');
+    await extra.nth(-2).check();
+    await form.getByRole("textbox", {name: "Tell us more"}).fill("Detail");
+    const posted = page.waitForResponse(response => response.url().endsWith("/submit/"));
+    await form.locator('button[type="submit"]').click();
+    await posted;
+    assert.deepEqual(submitted[0].answer_value, kind === "multiple_choice" ? ["__porsnama_other__:Detail"] : "__porsnama_other__:Detail");
+  }
+  question.question_type = "single_choice";
+  question.validation_rules.presentation = "dropdown";
+  await page.goto(origin + "/surveys/8/preview");
+  await page.locator("form select").selectOption("__porsnama_none__");
+  await page.locator("form select").selectOption("__porsnama_other__:");
+  await page.getByRole("textbox", { name: "Tell us more" }).fill("Dropdown");
+  await page.locator("form select").selectOption("__porsnama_none__");
+  assert.equal(await page.getByRole("textbox", { name: "Tell us more" }).count(), 0);
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -159,6 +218,6 @@ async function verify(browser, width) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   try {
     for (const width of [1440, 390]) await verify(browser, width);
-    console.log("Live preview, Enter, Excel paste, option IDs, layout and reload passed");
+    console.log("Live preview, Enter, Excel paste, option IDs, layout and extra choices passed");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

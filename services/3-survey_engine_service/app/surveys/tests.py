@@ -108,6 +108,31 @@ class SurveySecurityTests(TestCase):
         self.q.refresh_from_db()
         self.publish()
         self.assertEqual(self.submit([{'question':self.q.id,'value':OTHER_PREFIX+'Custom'}]).status_code,201)
+    def test_extra_choices_for_single_choice_and_scale(self):
+        from app.surveys.services.choices import NONE_VALUE, OTHER_PREFIX
+        self.auth()
+        for kind in ("single_choice", "scale"):
+            rules = {"allow_other": True, "allow_none": True, "other_prompt": "توضیح دهید"}
+            response = self.client.post(self.base + "questions/", {
+                "section": self.section.id, "question_text": "Choice", "question_type": kind,
+                "options": ["A", "B"], "validation_rules": rules,
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data["validation_rules"], rules)
+            url = self.base + "questions/%s/" % response.data["id"]
+            for invalid in (False, [], "a" * 161):
+                response = self.client.patch(url, {"validation_rules": {"other_prompt": invalid}}, format="json")
+                self.assertEqual(response.status_code, 400)
+        self.q.question_type = "scale"
+        self.q.options = ["A", "B"]
+        self.q.validation_rules = rules
+        self.q.save()
+        self.publish()
+        for value in (NONE_VALUE, OTHER_PREFIX + "توضیح"):
+            self.assertEqual(self.submit([{"question": self.q.id, "value": value}]).status_code, 201)
+        for value in (OTHER_PREFIX + " ", [NONE_VALUE, "A"]):
+            self.assertEqual(self.submit([{"question": self.q.id, "value": value}]).status_code, 400)
+
     def test_choice_layout_roundtrip_and_validation(self):
         self.auth()
         for kind in ("single_choice", "multiple_choice", "scale"):

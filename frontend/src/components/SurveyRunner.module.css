@@ -354,3 +354,19 @@
   }
   .scale[data-columns="2"] .choice .scaleIndex { flex-basis: 25px; min-height: 25px; }
 }
+
+.extraChoice:has(.extraLabel) { padding: 0; gap: 0; }
+.extraLabel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 12px 16px;
+  width: 100%;
+  cursor: pointer;
+}
+.extraChoice > input[type="text"] {
+  width: auto;
+  margin: 0 16px 16px;
+  min-height: 46px;
+}

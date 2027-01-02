@@ -69,6 +69,7 @@
   "group_choice": "Choices",
   "group_scale": "Scales",
   "group_structured": "Structured data",
+  "otherPrompt": "Hint for the Other response (optional)",
   "allowOther": "Add “Other” with a text response",
   "allowNone": "Add “None of the above”",
   "dropdownMode": "Use a searchable dropdown",

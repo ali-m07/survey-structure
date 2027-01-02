@@ -4,6 +4,8 @@ from math import isfinite, prod
 
 from rest_framework.exceptions import ValidationError
 
+from .choices import NONE_VALUE
+
 
 def matches(condition, values):
     if "all" in condition:
@@ -151,6 +153,8 @@ def check_reachability(questions, by_id, refs):
             options = list(range(11))
         elif q.question_type in ("single_choice", "scale"):
             options = list(q.options)
+            if q.validation_rules.get("allow_none"):
+                options.append(NONE_VALUE)
         else:
             return
         if not q.is_required:

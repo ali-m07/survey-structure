@@ -11,6 +11,7 @@ export type SurveyTranslations = Partial<Record<SurveyLocale, ContentTranslation
 export interface Rules {
   secondary_text?: string;
   allow_other?: boolean;
+  other_prompt?: string;
   allow_none?: boolean;
   presentation?: "dropdown";
   option_columns?: 1 | 2;

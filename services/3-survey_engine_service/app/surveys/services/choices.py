@@ -13,12 +13,14 @@ def option_ids(options, previous=None):
 
 
 def validate_options(kind, rules, options):
-    for key, kinds in (
-        ("allow_other", {"single_choice", "multiple_choice"}),
-        ("allow_none", {"multiple_choice"}),
-    ):
-        if key in rules and (type(rules[key]) is not bool or kind not in kinds):
+    supports_extras = kind in {"single_choice", "multiple_choice", "scale"}
+    for key in ("allow_other", "allow_none"):
+        if key in rules and (type(rules[key]) is not bool or not supports_extras):
             raise ValidationError({key: "Invalid setting for this question type."})
+    if "other_prompt" in rules:
+        prompt = rules["other_prompt"]
+        if not supports_extras or not isinstance(prompt, str) or len(prompt) > 160:
+            raise ValidationError({"other_prompt": "Use a text prompt of up to 160 characters."})
     if kind in CHOICE_TYPES and any(
         value == NONE_VALUE or isinstance(value, str) and value.startswith(OTHER_PREFIX)
         for value in options

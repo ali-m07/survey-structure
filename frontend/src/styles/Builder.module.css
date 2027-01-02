@@ -1057,3 +1057,39 @@
 }
 .pendingOption label { grid-column: 2 / -1; }
 .pendingOption input { border-color: #835590; }
+
+.extraOptions {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border-top: 1px solid #e8dee9;
+  padding-top: 14px;
+}
+.extraActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.question .extraActions button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1px dashed #aa8ab5;
+  background: white;
+  color: #583169;
+  font-weight: 600;
+  font-size: .9rem;
+}
+.question .extraActions button[aria-pressed=true] {
+  border-style: solid;
+  border-color: #70417e;
+  background: #f3ebf6;
+}
+.question .extraActions button:hover { background: #eadcf0; }
+.extraActions button span { font-size: 1.15rem; line-height: 1; }
+.otherPrompt { display: grid; gap: 6px; font-size: .88rem; font-weight: 550; }
+.otherPrompt input { width: 100%; min-height: 44px; }
+.extraHint { font-size: .85rem; color: #68566c; }

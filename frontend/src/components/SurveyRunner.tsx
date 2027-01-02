@@ -60,6 +60,8 @@ function validate(
     if (r.max_choices && value.length > r.max_choices)
       return t("maximumSelections", { value: r.max_choices });
   }
+  if (["single_choice", "scale"].includes(q.question_type) && value === NONE_VALUE && !r.allow_none)
+    return t("exclusiveNone");
   if (["single_choice", "scale"].includes(q.question_type) && typeof value === "string" && value.startsWith(OTHER_PREFIX)) {
     const text = value.slice(OTHER_PREFIX.length).trim();
     if (!r.allow_other || !text || text.length > 500) return t("otherRequired");
@@ -830,6 +832,18 @@ export function QuestionAnswerInput({
   };
   const r = q.validation_rules || {};
   const identity = inputId || String(q.id);
+  const otherInput = useRef<HTMLInputElement>(null);
+  const focusOther = useRef(false);
+  const multiple = q.question_type === "multiple_choice";
+  const selected = Array.isArray(value) ? value : [];
+  const otherValue = multiple
+    ? selected.find((item: string) => item.startsWith(OTHER_PREFIX))
+    : typeof value === "string" && value.startsWith(OTHER_PREFIX) ? value : undefined;
+  const otherPrompt = r.other_prompt?.trim() || t("otherOptionPlaceholder");
+  useEffect(() => {
+    if (focusOther.current && otherValue !== undefined) otherInput.current?.focus();
+    focusOther.current = false;
+  }, [otherValue]);
   const common = {
     "aria-labelledby": `label-${identity}`,
     className: styles.input,
@@ -910,7 +924,7 @@ export function QuestionAnswerInput({
         ? shuffleOptions(q.options, `${shuffleSeed}:${q.id}`)
         : q.options;
     if (QUESTION_CAPABILITIES[q.question_type]?.dropdown && r.presentation === "dropdown") {
-      return <FilteredChoice key={identity} options={options} labels={Object.fromEntries(options.map(option => [option, label(option)]))} labelId={common["aria-labelledby"]} value={value} onChange={onChange} allowOther={!!r.allow_other} otherOption={t("otherOption")} otherPlaceholder={t("otherOptionPlaceholder")} />;
+      return <FilteredChoice key={identity} options={options} labels={Object.fromEntries(options.map(option => [option, label(option)]))} labelId={common["aria-labelledby"]} value={value} onChange={onChange} allowOther={!!r.allow_other} allowNone={!!r.allow_none} noneOption={t("noneOfTheAbove")} otherOption={t("otherOption")} otherPlaceholder={otherPrompt} />;
     }
     return (
       <div
@@ -954,58 +968,46 @@ export function QuestionAnswerInput({
             <span dir="auto">{label(option)}</span>
           </label>
         ))}
-        {r.allow_other && ["single_choice", "multiple_choice"].includes(q.question_type) && (
-          <label className={`${styles.option} ${styles.extraChoice}`}>
-            <span className="flex items-center gap-2">
+        {r.allow_other && !numeric && (
+          <div className={`${styles.option} ${styles.extraChoice}`}>
+            <label className={styles.extraLabel}>
               <input
-                type={q.question_type === "multiple_choice" ? "checkbox" : "radio"}
+                type={multiple ? "checkbox" : "radio"}
                 name={`q-${identity}`}
-                checked={q.question_type === "multiple_choice"
-                  ? Array.isArray(value) && value.some((item: string) => item.startsWith(OTHER_PREFIX))
-                  : typeof value === "string" && value.startsWith(OTHER_PREFIX)}
-                onChange={(event) => {
-                  if (q.question_type === "multiple_choice") {
-                    const selected: string[] = Array.isArray(value) ? value : [];
-                    const withoutOther = selected.filter((item) => !item.startsWith(OTHER_PREFIX) && item !== NONE_VALUE);
-                    onChange(event.target.checked ? [...withoutOther, OTHER_PREFIX] : withoutOther);
-                  } else {
+                checked={otherValue !== undefined}
+                onChange={event => {
+                  focusOther.current = event.target.checked;
+                  if (!multiple) {
                     onChange(OTHER_PREFIX);
+                    return;
                   }
+                  const rest = selected.filter((item: string) => !item.startsWith(OTHER_PREFIX) && item !== NONE_VALUE);
+                  onChange(event.target.checked ? [...rest, OTHER_PREFIX] : rest);
                 }}
               />
               {t("otherOption")}
-            </span>
-            {(q.question_type === "multiple_choice"
-              ? Array.isArray(value) && value.some((item: string) => item.startsWith(OTHER_PREFIX))
-              : typeof value === "string" && value.startsWith(OTHER_PREFIX)) && (
-              <input
-                type="text"
-                dir="auto"
-                maxLength={500}
-                aria-label={t("otherOptionPlaceholder")}
-                placeholder={t("otherOptionPlaceholder")}
-                className={`mt-3 ${styles.input}`}
-                value={q.question_type === "multiple_choice"
-                  ? (Array.isArray(value) ? value.find((item: string) => item.startsWith(OTHER_PREFIX))?.slice(OTHER_PREFIX.length) : "") || ""
-                  : typeof value === "string" ? value.slice(OTHER_PREFIX.length) : ""}
-                onChange={(event) => {
-                  const nextOther = `${OTHER_PREFIX}${event.target.value}`;
-                  if (q.question_type === "multiple_choice") {
-                    const selected: string[] = Array.isArray(value) ? value : [];
-                    onChange(selected.map((item) => item.startsWith(OTHER_PREFIX) ? nextOther : item));
-                  } else onChange(nextOther);
+            </label>
+            {otherValue !== undefined && (
+              <input ref={otherInput} type="text" dir="auto" maxLength={500}
+                aria-label={otherPrompt} placeholder={otherPrompt}
+                className={styles.input} value={otherValue.slice(OTHER_PREFIX.length)}
+                onChange={event => {
+                  const next = OTHER_PREFIX + event.target.value;
+                  onChange(multiple ? selected.map((item: string) => item.startsWith(OTHER_PREFIX) ? next : item) : next);
                 }}
               />
             )}
-          </label>
+          </div>
         )}
-        {r.allow_none && q.question_type === "multiple_choice" && (
+        {r.allow_none && !numeric && (
           <label className={`${styles.option} ${styles.extraChoice}`}>
             <input
-              type="checkbox"
-              checked={Array.isArray(value) && value.includes(NONE_VALUE)}
-              onChange={(event) => onChange(event.target.checked ? [NONE_VALUE] : [])}
-            />{" "}{t("noneOfTheAbove")}
+              type={multiple ? "checkbox" : "radio"}
+              name={`q-${identity}`}
+              checked={multiple ? selected.includes(NONE_VALUE) : value === NONE_VALUE}
+              onChange={event => onChange(multiple ? event.target.checked ? [NONE_VALUE] : [] : NONE_VALUE)}
+            />
+            {t("noneOfTheAbove")}
           </label>
         )}
         {q.question_type === "nps" && (
@@ -1081,13 +1083,15 @@ function choiceLabel(q: Question, option: string, locale: "fa" | "en" | "fr") {
 }
 
 
-function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowOther, otherOption, otherPlaceholder }: {
+function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowOther, allowNone, noneOption, otherOption, otherPlaceholder }: {
   options: string[];
   labels?: Record<string, string>;
   labelId: string;
   value?: string;
   onChange: (value: string) => void;
   allowOther?: boolean;
+  allowNone?: boolean;
+  noneOption?: string;
   otherOption?: string;
   otherPlaceholder?: string;
 }) {
@@ -1096,18 +1100,29 @@ function FilteredChoice({ options, labels = {}, labelId, value, onChange, allowO
   const term = query.trim().toLocaleLowerCase();
   const matches = options.filter(option => (labels[option] || option).toLocaleLowerCase().includes(term));
   const otherSelected = !!value?.startsWith(OTHER_PREFIX);
+  const otherInput = useRef<HTMLInputElement>(null);
+  const focusOther = useRef(false);
+  useEffect(() => {
+    if (otherSelected && focusOther.current) otherInput.current?.focus();
+    focusOther.current = false;
+  }, [otherSelected]);
   return (
     <div className="space-y-2" role="group" aria-labelledby={labelId}>
       <input type="search" className={styles.input} aria-label={t("filterChoices")}
         placeholder={t("filterChoices")} value={query} onChange={event => setQuery(event.target.value)} />
       <select className={styles.input} aria-labelledby={labelId} value={otherSelected ? OTHER_PREFIX : value ?? ""}
-        onChange={event => { onChange(event.target.value === OTHER_PREFIX ? OTHER_PREFIX : event.target.value); setQuery(""); }}>
+        onChange={event => {
+          focusOther.current = event.target.value === OTHER_PREFIX;
+          onChange(event.target.value);
+          setQuery("");
+        }}>
         <option value="">{t("chooseAnswer")}</option>
         {value && !otherSelected && !matches.includes(value) && options.includes(value) && <option value={value}>{labels[value] || value}</option>}
         {matches.map(option => <option key={option} value={option}>{labels[option] || option}</option>)}
         {allowOther && <option value={OTHER_PREFIX}>{otherOption}</option>}
+        {allowNone && <option value={NONE_VALUE}>{noneOption}</option>}
       </select>
-      {allowOther && otherSelected && <input type="text" dir="auto" maxLength={500}
+      {allowOther && otherSelected && <input ref={otherInput} type="text" dir="auto" maxLength={500}
         aria-label={otherPlaceholder} placeholder={otherPlaceholder}
         className={styles.input} value={value?.slice(OTHER_PREFIX.length) || ""}
         onChange={event => onChange(`${OTHER_PREFIX}${event.target.value}`)} />}

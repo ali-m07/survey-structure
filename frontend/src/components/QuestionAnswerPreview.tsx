@@ -15,6 +15,16 @@ export default function QuestionAnswerPreview({
 }) {
   const [value, setValue] = useState<any>();
   useEffect(() => setValue(undefined), [question.id, question.question_type]);
+  useEffect(() => {
+    setValue((current: unknown) => {
+      const keep = (entry: string) => entry === "__porsnama_none__"
+        ? question.validation_rules?.allow_none
+        : !entry.startsWith("__porsnama_other__:") || question.validation_rules?.allow_other;
+      if (Array.isArray(current)) return current.filter(keep);
+      if (typeof current === "string" && !keep(current)) return undefined;
+      return current;
+    });
+  }, [question.validation_rules?.allow_other, question.validation_rules?.allow_none]);
   return (
     <div className="space-y-4" dir={language === "fa" ? "rtl" : language ? "ltr" : undefined}
       lang={language} style={theme ? themeCssVars(theme) : undefined} data-question-preview={question.question_type}>
