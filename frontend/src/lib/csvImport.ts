@@ -7,7 +7,7 @@ import { QUESTION_CAPABILITIES, QUESTION_TYPES, type Rules } from "../types/surv
 export type CsvTable = { headers: string[]; rows: string[][] };
 
 /** RFC-4180 parse: quoted fields, escaped quotes, CRLF/LF, BOM, multiline. */
-export function parseCsv(input: string): CsvTable {
+function readRows(input: string, separator: "," | "\t"): string[][] {
   let text = input;
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows: string[][] = [];
@@ -46,7 +46,7 @@ export function parseCsv(input: string): CsvTable {
       i += 1;
       continue;
     }
-    if (ch === ",") {
+    if (ch === separator) {
       pushField();
       i += 1;
       continue;
@@ -73,6 +73,18 @@ export function parseCsv(input: string): CsvTable {
   while (rows.length && rows[rows.length - 1].every((cell) => cell.trim() === "")) {
     rows.pop();
   }
+  return rows;
+}
+
+/** Spreadsheet clipboards use tabs. Keep the first row as data, not a header. */
+export function spreadsheetOptions(input: string): string[] {
+  return readRows(input, "\t")
+    .map(row => row.map(cell => cell.trim().replace(/[\r\n]+/g, " ")).filter(Boolean).join(" · "))
+    .filter(Boolean);
+}
+
+export function parseCsv(input: string): CsvTable {
+  const rows = readRows(input, ",");
   if (!rows.length) return { headers: [], rows: [] };
   const headers = rows[0].map((cell) => cell.trim());
   const body = rows.slice(1).map((cells) => {

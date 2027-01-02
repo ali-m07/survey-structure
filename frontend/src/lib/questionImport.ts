@@ -1,3 +1,4 @@
+import { spreadsheetOptions } from "./csvImport";
 import { QUESTION_CAPABILITIES, QUESTION_TYPES, Rules } from "../types/survey";
 
 type Message = (key: string, values?: { number: number }) => string;
@@ -38,7 +39,7 @@ function labels(raw: unknown, error: string): string[] {
 export function parseOptions(input: string, t: Message) {
   const raw = /^[\[{]/.test(input.trim())
     ? decode(input, t)
-    : input.split(/\r?\n/).filter(line => line.trim());
+    : spreadsheetOptions(input);
   return labels(record(raw) ? raw.options ?? raw.choices : raw, t("badLabels"));
 }
 

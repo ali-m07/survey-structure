@@ -11,6 +11,7 @@ import RichQuestionEditor from "../../../components/RichQuestionEditor";
 import { saveQuestionToBank } from "../../../lib/questionBank";
 import { scaleOptionIds } from "../../../lib/scaleOptionIds";
 import { parseOptions } from "../../../lib/questionImport";
+import { spreadsheetOptions } from "../../../lib/csvImport";
 import QuestionAnswerPreview from "../../../components/QuestionAnswerPreview";
 import GoalSurveyComposer from "../../../components/GoalSurveyComposer";
 import ThemeStudio from "../../../components/ThemeStudio";
@@ -2022,6 +2023,17 @@ function OptionsEditor({
   );
   const { t: extra } = useTranslation("builderExtras");
   const [optionInput, setOptionInput] = useState("");
+  const [pending, setPending] = useState<{ index: number; id: string }>();
+  const pendingInput = useRef<HTMLInputElement>(null);
+  const focusId = useRef<string>();
+  const inputs = useRef(new Map<string, HTMLInputElement>());
+  useEffect(() => {
+    if (pending) pendingInput.current?.focus();
+    else if (focusId.current) {
+      inputs.current.get(focusId.current)?.focus();
+      focusId.current = undefined;
+    }
+  }, [pending, draftIds]);
   const [optionError, setOptionError] = useState("");
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
@@ -2114,6 +2126,7 @@ function OptionsEditor({
     nextTranslations = translationsRef.current,
     immediately = false,
   ) => {
+    setOptionError("");
     draftRef.current = next;
     draftIdsRef.current = nextIds;
     translationsRef.current = nextTranslations;
@@ -2131,9 +2144,59 @@ function OptionsEditor({
         flush().catch(() => {});
       }, 900);
   };
+  function insertBlank(index: number) {
+    setOptionError("");
+    if (pending) {
+      pendingInput.current?.focus();
+      return;
+    }
+    setPending({ index, id: crypto.randomUUID() });
+  }
+
+  function applyList(next: string[], focusIndex?: number) {
+    if (!next.length || next.some(item => !item.trim()) || new Set(next.map(item => item.trim())).size !== next.length) {
+      setOptionError(extra("badLabels"));
+      return;
+    }
+    const previous = new Map(draftRef.current.map((item, index) => [item, draftIdsRef.current[index]]));
+    const ids = next.map(item => previous.get(item) ?? crypto.randomUUID());
+    const keep = new Set(ids);
+    const translations = Object.fromEntries(
+      Object.entries(translationsRef.current).filter(([id]) => keep.has(id))
+    );
+    if (focusIndex !== undefined) focusId.current = ids[focusIndex];
+    setPending(undefined);
+    change(next, ids, translations, true);
+    setOptionInput("");
+  }
+
+  function pasteRows(event: React.ClipboardEvent<HTMLInputElement>, index: number, blank = false) {
+    const clipboard = event.clipboardData.getData("text/plain");
+    if (!/[\r\n\t]/.test(clipboard)) return;
+    event.preventDefault();
+    const rows = spreadsheetOptions(clipboard);
+    if (!rows.length) return;
+    const items = draftRef.current;
+    const selected = event.currentTarget.selectionStart === 0 &&
+      event.currentTarget.selectionEnd === event.currentTarget.value.length;
+    const defaults = !isScale && items.length === 3 && items.every((item, pos) =>
+      (["fa", "en", "fr"] as const).some(lng => item === t("studio.optionNumber", { lng, number: pos + 1 }))
+    );
+    const replaceDefaults = defaults && !blank && rows.length > 1;
+    const replaceField = !blank && (selected || !items[index]?.trim());
+    const start = replaceDefaults ? 0 : blank || replaceField ? index : index + 1;
+    const count = replaceDefaults ? items.length : replaceField ? 1 : 0;
+    const next = [...items];
+    next.splice(start, count, ...rows);
+    applyList(next, start + rows.length - 1);
+  }
+
+  const rows = draft.map((option, index) => ({ option, index, id: draftIds[index] }));
+  if (pending) rows.splice(pending.index, 0, { option: "", ...pending });
   return (
     <div className={styles.options}>
       <h3>{t("options")}</h3>
+      <p className={styles.optionTips}>{extra("optionTips")}</p>
       {isScale && (
         <div className="mb-4">
           <label className="grid gap-2 text-sm font-semibold">
@@ -2176,7 +2239,7 @@ function OptionsEditor({
             <label className="mt-2 block">
               {extra("optionHint")}
               <textarea rows={3} dir="auto" className="mt-2 w-full rounded-lg border p-3"
-                placeholder={JSON.stringify([extra("optionOne"),extra("optionTwo")])}
+                placeholder={[extra("optionOne"), extra("optionTwo")].join("\n")}
                 value={optionInput} onChange={event => {
                   setOptionInput(event.target.value);
                   setOptionError("");
@@ -2190,27 +2253,45 @@ function OptionsEditor({
                       const parsed = parseOptions(optionInput, extra);
                       const append = mode === "appendOptions";
                       const next = append ? [...draft, ...parsed] : parsed;
-                      if (new Set(next).size !== next.length) throw Error(extra("badLabels"));
                       if (!append && !window.confirm(extra("confirmReplace"))) return;
-                      const previous = new Map(draft.map((text, index) => [text, draftIds[index]]));
-                      const ids = next.map(text => previous.get(text) ?? crypto.randomUUID());
-                      const keep = new Set(ids);
-                      const translations = Object.fromEntries(
-                        Object.entries(translationsRef.current).filter(([id]) => keep.has(id))
-                      );
-                      change(next, ids, translations, true);
-                      setOptionInput("");
-                      setOptionError("");
+                      applyList(next);
                     } catch (error) {
                       setOptionError(error instanceof Error ? error.message : extra("badLabels"));
                     }
                   }}>{extra(mode)}</button>
               )}
             </div>
-            {optionError && <p role="alert">{optionError}</p>}
           </details>
-          {draft.map((option, index) => (
-            <div key={draftIds[index]}
+          {optionError && <p className={styles.optionError} role="alert">{optionError}</p>}
+          {rows.map(({ option, index, id }) => id === pending?.id ? (
+            <div className={styles.optionRow + " " + styles.pendingOption} key={id}>
+              <span className={styles.optionGrip} aria-hidden="true">+</span>
+              <label>
+                {extra("newOption")}
+                <input ref={pendingInput} dir="auto" value="" enterKeyHint="next" placeholder={extra("newOption")}
+                  onPaste={event => pasteRows(event, index, true)}
+                  onKeyDown={event => {
+                    if (event.key === "Escape") {
+                      focusId.current = draftIdsRef.current[Math.max(0, index - 1)];
+                      setPending(undefined);
+                    }
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+                  }}
+                  onBlur={() => setPending(undefined)}
+                  onChange={event => {
+                    if (!event.target.value.trim()) return;
+                    const values = [...draftRef.current];
+                    const ids = [...draftIdsRef.current];
+                    values.splice(index, 0, event.target.value);
+                    ids.splice(index, 0, id);
+                    setPending(undefined);
+                    focusId.current = id;
+                    change(values, ids);
+                  }} />
+              </label>
+            </div>
+          ) : (
+            <div key={id}
               className={styles.optionRow + (marker?.id === draftIds[index] ? " " + (marker.after ? styles.optionAfter : styles.optionBefore) : "")}
               onDragOver={event => {
                 if (!dragged.current) return;
@@ -2245,7 +2326,19 @@ function OptionsEditor({
                 {t("studio.optionNumber", { number: index + 1 })}
                 <input
                   dir="auto"
+                  ref={node => {
+                    if (node) inputs.current.set(id, node);
+                    else inputs.current.delete(id);
+                  }}
                   value={option}
+                  enterKeyHint="next"
+                  onPaste={event => pasteRows(event, index)}
+                  onKeyDown={event => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
+                    event.preventDefault();
+                    if (!option.trim()) return;
+                    insertBlank(index + 1);
+                  }}
                   onChange={(event) => {
                     const next = [...draftRef.current];
                     next[index] = event.target.value;
@@ -2288,19 +2381,8 @@ function OptionsEditor({
               </button>
             </div>
           ))}
-          <button
-            onClick={() =>
-              change(
-                [
-                  ...draftRef.current,
-                  t("studio.optionNumber", { number: draftRef.current.length + 1 }),
-                ],
-                [...draftIdsRef.current, crypto.randomUUID()],
-                translationsRef.current,
-                true,
-              )
-            }
-          >
+          <button type="button" onClick={() => insertBlank(draft.length)}>
+            <span aria-hidden="true">+ </span>
             {t("studio.addOption")}
           </button>
       <span className="sr-only" role="status">{moved}</span>

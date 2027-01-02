@@ -9,6 +9,8 @@
   "jsonFile": "Load a JSON file",
   "jsonFileError": "Choose a valid JSON file up to 2 MB.",
   "pasteOptions": "Paste options",
+  "optionTips": "Press Enter to add an option. Paste Excel rows directly into an option field.",
+  "newOption": "New option",
   "optionHint": "One option per line or a JSON array",
   "appendOptions": "Append options",
   "replaceOptions": "Replace options",

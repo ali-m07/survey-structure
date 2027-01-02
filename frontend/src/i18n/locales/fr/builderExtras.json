@@ -9,6 +9,8 @@
   "jsonFile": "Charger un fichier JSON",
   "jsonFileError": "Sélectionnez un fichier JSON valide de 2 Mo maximum.",
   "pasteOptions": "Coller des choix",
+  "optionTips": "Appuyez sur Entrée pour ajouter un choix. Collez les lignes Excel dans un champ.",
+  "newOption": "Nouveau choix",
   "optionHint": "Un choix par ligne ou un tableau JSON",
   "appendOptions": "Ajouter les choix",
   "replaceOptions": "Remplacer les choix",

@@ -1042,3 +1042,18 @@
   .optionRow button:nth-of-type(2) { grid-column: 4; }
   .optionRow button:last-of-type { grid-column: 5; }
 }
+
+.optionTips {
+  color: #69576e;
+  font-size: .86rem;
+  line-height: 1.8;
+  margin-block-end: 4px;
+}
+.optionError {
+  background: #fff1ed;
+  color: #8d2923;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.pendingOption label { grid-column: 2 / -1; }
+.pendingOption input { border-color: #835590; }

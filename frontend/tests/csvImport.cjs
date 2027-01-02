@@ -21,6 +21,13 @@ new Function("exports", "require", csvModule.outputText)(lib, (id) => {
   throw new Error("Unexpected import: " + id);
 });
 
+// Clipboard rows are all options, including the first one.
+assert.deepEqual(lib.spreadsheetOptions("\ufeff  تهران \r\n\r\nتبریز\r\n"), ["تهران", "تبریز"]);
+assert.deepEqual(lib.spreadsheetOptions('A, B\t1\r\n"South\nWest"\t2\n'), ["A, B · 1", "South West · 2"]);
+assert.deepEqual(lib.spreadsheetOptions('A\rB\rC'), ["A", "B", "C"]);
+assert.deepEqual(lib.spreadsheetOptions('\t\n  \n'), []);
+assert.deepEqual(lib.spreadsheetOptions('"He said ""Hi"""\n2'), ['He said "Hi"', '2']);
+
 // --- parseCsv ---------------------------------------------------------------
 const basic = lib.parseCsv("question_text,type\nHello,text\n");
 assert.deepEqual(basic.headers, ["question_text", "type"]);
