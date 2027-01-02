@@ -1093,3 +1093,36 @@
 .otherPrompt { display: grid; gap: 6px; font-size: .88rem; font-weight: 550; }
 .otherPrompt input { width: 100%; min-height: 44px; }
 .extraHint { font-size: .85rem; color: #68566c; }
+
+.matrixEditor, .matrixAxis, .matrixPreset {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.matrixEditor {
+  padding: 14px;
+  background: #faf8fc;
+  border-radius: 14px;
+  border: 1px solid #e6deea;
+}
+.matrixEditor > p { font-size: .9rem; line-height: 1.8; color: #69576e; }
+.matrixAxis { gap: 6px; min-width: 0; }
+.matrixAxis h3 { font-weight: 700; font-size: 1rem; }
+.matrixAxis h3 span {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: .85rem;
+  color: #583169;
+  background: #ede3f2;
+}
+.matrixAxis details { background: white; border: 1px solid #e1d6e5; }
+.matrixAxis details textarea { width: 100%; margin-top: 6px; }
+.matrixActions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 10px; }
+.matrixAxis > button, .matrixActions button { min-height: 44px; font-size: .9rem; font-weight: 600; }
+.matrixAxis > button { border: 1px dashed #b599c1; color: #623371; }
+.matrixPreset { font-size: .9rem; font-weight: 600; margin-block: 12px 4px; }
+.matrixPreset select { width: 100%; min-height: 44px; }
+.matrixAxis .optionRow input { background: white; }
+.matrixAxis .optionRow button { background: #eee7f2; }
+.matrixAxis .optionRow button:hover:not(:disabled) { background: #e3d3ec; }
+.matrixActions button:disabled { opacity: .5; }

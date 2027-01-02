@@ -1,3 +1,5 @@
+import MatrixEditor, { validAxis } from "../../../components/MatrixEditor";
+import { agreementKeys, likertPresets } from "../../../lib/likertPresets";
 import SurveyScreens from "../../../components/SurveyScreens";
 import SurveyTabs from "../../../components/SurveyTabs";
 import LogicConditions from "../../../components/LogicConditions";
@@ -775,7 +777,7 @@ export default function Builder() {
           ),
         );
       }
-      const defaults = questionDefaults(type, t);
+      const defaults = questionDefaults(type, (key, options) => String(t(key, { lng: survey.settings?.language || locale, ...options })));
       const question = await mutate((headers) =>
         apiClient.post<Question>(
           `${SURVEY_API}/questions/`,
@@ -1503,6 +1505,7 @@ export default function Builder() {
                     {t("studio.startChoice")}
                   </button>
                   <button onClick={() => createQuestion("scale")}>{t("addScale")}</button>
+                  <button onClick={() => createQuestion("matrix")}>{t("type_matrix")}</button>
                 </div>
               )}
               {survey.sections.map(
@@ -1812,7 +1815,7 @@ export default function Builder() {
                                     action(() =>
                                       questionUpdate(q, {
                                         question_type: value,
-                                        ...questionDefaults(value, t),
+                                        ...questionDefaults(value, (key, options) => String(t(key, { lng: survey.settings?.language || locale, ...options }))),
                                       }),
                                     );
                                   }}
@@ -1842,6 +1845,7 @@ export default function Builder() {
                               <RuleEditor
                                 key={`${q.id}-${q.question_type}`}
                                 question={q}
+                                language={survey.settings?.language || locale}
                                 questions={survey.sections.flatMap(section => section.questions)}
                                 onDraft={validation_rules => previewChanges(q.id, { validation_rules })}
                                 save={validation_rules => questionUpdate(q, { validation_rules })}
@@ -1915,8 +1919,8 @@ export default function Builder() {
                       })}
                       <div role="group" aria-label={t("addQuestion")} className="rounded-2xl border border-dashed border-[#bda9c4] bg-white p-4">
                         <h3 className="mb-3 font-semibold">{t("addQuestion")}</h3>
-                        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-                          {(["single_choice", "multiple_choice", "scale", "text"] as const).map(type => (
+                        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+                          {(["single_choice", "multiple_choice", "scale", "matrix", "text"] as const).map(type => (
                             <button
                               key={type}
                               type="button"
@@ -2010,12 +2014,9 @@ function OptionsEditor({
 }) {
   const { t } = useTranslation("survey");
   const { locale } = useLocale();
-  const scalePresets = [
-    { id: "agreement3", label: t("studio.presetAgreement3"), keys: ["disagree", "neutral", "agree"] },
-    { id: "agreement5", label: t("studio.presetAgreement5"), keys: ["stronglyDisagree", "disagree", "neitherAgreeNorDisagree", "agree", "stronglyAgree"] },
-    { id: "agreement7", label: t("studio.presetAgreement7"), keys: ["stronglyDisagree", "disagree", "somewhatDisagree", "neitherAgreeNorDisagree", "somewhatAgree", "agree", "stronglyAgree"] },
-    { id: "satisfaction5", label: t("studio.presetSatisfaction5"), keys: ["satisfactionVeryDissatisfied", "satisfactionDissatisfied", "satisfactionNeutral", "satisfactionSatisfied", "satisfactionVerySatisfied"] },
-  ] as const;
+  const scalePresets = likertPresets.map(preset => ({
+    ...preset, label: t("studio." + preset.label),
+  }));
   const presetOptions = (preset: (typeof scalePresets)[number], language: "fa" | "en" | "fr") =>
     preset.keys.map((key) => t(`studio.${key}`, { lng: language }));
   const [draft, setDraft] = useState(value);
@@ -2438,15 +2439,9 @@ function questionDefaults(
   const options = ["single_choice", "multiple_choice", "ranking"].includes(type)
     ? [1, 2, 3].map((number) => t("studio.optionNumber", { number }))
     : type === "scale"
-      ? ["studio.stronglyDisagree", "studio.disagree", "studio.neitherAgreeNorDisagree", "studio.agree", "studio.stronglyAgree"].map((key) => t(key))
+      ? agreementKeys.map(key => t("studio." + key))
       : [];
-  const scaleKeys = [
-    "studio.stronglyDisagree",
-    "studio.disagree",
-    "studio.neitherAgreeNorDisagree",
-    "studio.agree",
-    "studio.stronglyAgree",
-  ];
+  const scaleKeys = agreementKeys.map(key => "studio." + key);
   const option_ids = type === "scale" ? scaleKeys.map(() => crypto.randomUUID()) : undefined;
   const option_translations = option_ids
     ? Object.fromEntries(option_ids.map((id, index) => [
@@ -2468,7 +2463,7 @@ function questionDefaults(
                 t("studio.rowNumber", { number: 1 }),
                 t("studio.rowNumber", { number: 2 }),
               ],
-              columns: [t("studio.disagree"), t("studio.agree")],
+              columns: scaleKeys.map(key => t(key)),
             }
           : {};
   return { options, option_ids, option_translations: option_translations || {}, validation_rules };
@@ -2481,12 +2476,14 @@ function localDateTime(value: string) {
 }
 function RuleEditor({
   question,
+  language,
   questions,
   children,
   onDraft,
   save,
 }: {
   question: Question;
+  language: "fa" | "en" | "fr";
   questions: Question[];
   children: ReactNode;
   onDraft: (rules: Question["validation_rules"]) => void;
@@ -2495,12 +2492,6 @@ function RuleEditor({
   const { t } = useTranslation("survey");
   const { t: extra } = useTranslation("builderExtras");
   const [rules, setRules] = useState(question.validation_rules || {});
-  const [matrixRows, setMatrixRows] = useState(
-    (question.validation_rules?.rows || []).join("\n"),
-  );
-  const [matrixColumns, setMatrixColumns] = useState(
-    (question.validation_rules?.columns || []).join("\n"),
-  );
   const [status, setStatus] = useState("");
   const rulesRef = useRef(rules);
   const rulesDirty = useRef(false);
@@ -2513,6 +2504,10 @@ function RuleEditor({
       .catch(() => {})
       .then(async () => {
         if (!rulesDirty.current) return;
+        if (question.question_type === "matrix" &&
+          (!validAxis(snapshot.rows || []) || !validAxis(snapshot.columns || question.options))) {
+          throw Error(extra("badLabels"));
+        }
         await saveRef.current(snapshot);
         if (JSON.stringify(snapshot) === JSON.stringify(rulesRef.current))
           rulesDirty.current = false;
@@ -2589,6 +2584,10 @@ function RuleEditor({
           ))}
         </div>
       )}
+      {question.question_type === "matrix" && (
+        <MatrixEditor rules={rules} columns={rules.columns || question.options}
+          language={language} change={update} save={() => void flush().catch(error => setStatus(String(error)))} />
+      )}
       {children}
       {canLayout && (
         <div className={styles.extraOptions}>
@@ -2619,7 +2618,7 @@ function RuleEditor({
         </div>
       )}
       <details className={styles.logicEditor}>
-        <summary>{question.question_type === "matrix" ? t("studio.matrixSettings") : t("logic")}</summary>
+        <summary>{t("logic")}</summary>
         <div className="space-y-4 pt-3">
       {question.question_type === "nps" && <p>{extra("npsFixed")}</p>}
       {QUESTION_CAPABILITIES[question.question_type]?.dropdown && (
@@ -2649,27 +2648,6 @@ function RuleEditor({
           />
         </label>
       ))}
-      {question.question_type === "matrix" &&
-        ["rows", "columns"].map((key) => (
-          <label key={key} className="block">
-            {t(key === "rows" ? "matrixRows" : "matrixColumns")}
-            <textarea
-              className="border p-2 w-full"
-              value={key === "rows" ? matrixRows : matrixColumns}
-              onChange={(e) => {
-                if (key === "rows") setMatrixRows(e.target.value);
-                else setMatrixColumns(e.target.value);
-                update(
-                  key,
-                  e.target.value
-                    .split("\n")
-                    .map((v) => v.trim())
-                    .filter(Boolean),
-                );
-              }}
-            />
-          </label>
-        ))}
       <div className={styles.logicSteps}>
       <LogicConditions
         question={question}

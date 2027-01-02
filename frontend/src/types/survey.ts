@@ -102,7 +102,7 @@ export const QUESTION_CAPABILITIES: Readonly<Record<string, Capability>> = {
   date: { group: "structured" },
 };
 export const QUESTION_TYPES = Object.keys(QUESTION_CAPABILITIES);
-export const COMMON_QUESTION_TYPES = ["text", "single_choice", "scale", "rating"];
+export const COMMON_QUESTION_TYPES = ["text", "single_choice", "scale", "matrix", "rating"];
 export const QUESTION_GROUPS = Array.from(
   new Set(QUESTION_TYPES.map(type => QUESTION_CAPABILITIES[type].group)),
 ).map(group => ({

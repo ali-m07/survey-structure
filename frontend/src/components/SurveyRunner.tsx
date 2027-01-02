@@ -1019,26 +1019,44 @@ export function QuestionAnswerInput({
       </div>
     );
   }
-  if (q.question_type === "matrix")
+  if (q.question_type === "matrix") {
+    const rows = r.rows || [];
+    const columns = r.columns || q.options;
+    const answers: Record<string, string> = value && typeof value === "object" ? value : {};
+    const columnLabel = (column: string) => label(column, "matrix_columns_");
+    const rowLabel = (row: string) => label(row, "matrix_rows_");
     return (
-      <div className="space-y-3">
-        {(r.rows || []).map((row) => (
-          <label key={row} className="block">
-            {label(row, "matrix_rows_")}
-            <select
-              {...common}
-              value={value?.[row] || ""}
-              onChange={(e) => onChange({ ...value, [row]: e.target.value })}
-            >
-              <option value="">{t("select")}</option>
-              {(r.columns || q.options).map((column) => (
-                <option key={column} value={column}>{label(column, "matrix_columns_")}</option>
-              ))}
-            </select>
-          </label>
-        ))}
+      <div className={styles.matrixWrap}>
+        <table className={styles.matrixTable} aria-labelledby={common["aria-labelledby"]}
+          data-wide={columns.length > 7 || undefined}>
+          <thead>
+            <tr>
+              <th scope="col">{t("matrixStatements")}</th>
+              {columns.map(column => <th key={column} scope="col"><bdi>{columnLabel(column)}</bdi></th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={row}>
+                <th scope="row"><bdi>{rowLabel(row)}</bdi></th>
+                {columns.map(column => (
+                  <td key={column}>
+                    <label className={styles.matrixCell}>
+                      <input type="radio" name={`q-${identity}-row-${index}`}
+                        aria-label={rowLabel(row) + " · " + columnLabel(column)}
+                        checked={Object.prototype.hasOwnProperty.call(answers, row) && answers[row] === column}
+                        onChange={() => onChange({ ...answers, [row]: column })} />
+                      <bdi>{columnLabel(column)}</bdi>
+                    </label>
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     );
+  }
   if (q.question_type === "ranking") {
     const selected: string[] = Array.isArray(value) ? value : [];
     return (
