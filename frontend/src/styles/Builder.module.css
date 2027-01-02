@@ -922,3 +922,123 @@
 .pageControls label:first-child { display: grid; gap: 6px; flex: 1 1 220px; }
 .pageControls select { min-height: 44px; width: 100%; }
 .pageControls input { width: 18px; height: 18px; accent-color: #482c50; }
+
+/* Keep the live answer beside its editor, including when the UI is left-to-right. */
+.canvas { container-type: inline-size; }
+.activeCard {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.activeCard > .answerPreview {
+  min-width: 0;
+  align-self: start;
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: 18px;
+  background: #f6f3f8;
+  border-color: #e3dce5;
+  overflow-wrap: anywhere;
+}
+.answerPreview h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: #573765;
+}
+.answerPreview h3::before {
+  content: "";
+  background: #268166;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.answerPreview [data-question-preview] {
+  background: var(--pn-bg, #fff);
+  color: var(--pn-text, #322138);
+  font-family: var(--pn-font, inherit);
+  border-radius: var(--pn-radius, 16px);
+  padding: clamp(14px, 2vw, 24px);
+  box-shadow: 0 6px 20px #34223a0b;
+}
+.answerPreview [data-question-preview] > div:first-child {
+  font-size: 1.1rem;
+  line-height: 1.75;
+}
+@container (min-width: 760px) {
+  .activeCard {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "editor preview";
+  }
+  .activeCard:dir(ltr) { grid-template-areas: "preview editor"; }
+  .activeCard > .question { grid-area: editor; padding: 18px; }
+  .activeCard > .answerPreview {
+    grid-area: preview;
+    position: sticky;
+    top: 16px;
+    max-height: calc(100dvh - 32px);
+    overflow: auto;
+  }
+}
+.columnPicker {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: .9rem;
+  font-weight: 600;
+}
+.columnPicker > span { margin-inline-end: auto; }
+.question .columnPicker button {
+  min-height: 44px;
+  border-radius: 10px;
+  padding-inline: 12px;
+}
+.question .columnPicker button[aria-pressed=true] {
+  color: white;
+  background: #482c50;
+}
+.optionRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) repeat(3, 34px);
+  align-items: end;
+  gap: 6px;
+  padding-block: 4px;
+}
+.optionRow label { font-size: .85rem; font-weight: 550; }
+.optionRow label input { display: block; width: 100%; min-height: 44px; margin-top: 4px; }
+.optionRow button, .optionGrip {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px;
+}
+.optionRow button:disabled { opacity: .4; }
+.optionGrip { cursor: grab; user-select: none; color: #74557e; font-size: 20px; }
+.optionGrip:active { cursor: grabbing; }
+.optionBefore::before, .optionAfter::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  background: #804899;
+  pointer-events: none;
+  border-radius: 4px;
+}
+.optionBefore::before { top: -4px; }
+.optionAfter::after { bottom: -4px; }
+@container (max-width: 460px) {
+  .optionRow { grid-template-columns: 24px minmax(0,1fr) repeat(3, 32px); gap: 4px; }
+  .optionRow button { padding: 3px; }
+}
+@media (max-width: 520px) {
+  .optionRow { grid-template-columns: 24px minmax(0, 1fr) repeat(3, 44px); gap: 4px; }
+  .optionRow label { grid-column: 2 / -1; }
+  .optionRow button { min-width: 44px; justify-self: end; }
+  .optionRow button:first-of-type { grid-column: 3; }
+  .optionRow button:nth-of-type(2) { grid-column: 4; }
+  .optionRow button:last-of-type { grid-column: 5; }
+}

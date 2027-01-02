@@ -4,12 +4,14 @@ import { registerSave } from "../services/autosave";
 export function AutoField({
   value,
   onSave,
+  onDraft,
   label,
   multiline = false,
   disabled = false,
 }: {
   value: string;
   onSave: (v: string) => Promise<void>;
+  onDraft?: (v: string) => void;
   label: string;
   multiline?: boolean;
   disabled?: boolean;
@@ -68,6 +70,7 @@ export function AutoField({
   }, []);
   const change = (v: string) => {
     setDraft(v);
+    onDraft?.(v);
     pending.current = v;
     setFailed(false);
     setStatus("unsaved");

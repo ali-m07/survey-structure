@@ -13,6 +13,7 @@ export interface Rules {
   allow_other?: boolean;
   allow_none?: boolean;
   presentation?: "dropdown";
+  option_columns?: 1 | 2;
   min?: number;
   max?: number;
   min_length?: number;

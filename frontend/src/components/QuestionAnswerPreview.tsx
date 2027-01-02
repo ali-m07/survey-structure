@@ -7,14 +7,17 @@ import { QuestionAnswerInput } from "./SurveyRunner";
 export default function QuestionAnswerPreview({
   question,
   theme,
+  language,
 }: {
   question: Question;
   theme?: Theme;
+  language?: "fa" | "en" | "fr";
 }) {
   const [value, setValue] = useState<any>();
   useEffect(() => setValue(undefined), [question.id, question.question_type]);
   return (
-    <div className="space-y-4" style={theme ? themeCssVars(theme) : undefined} data-question-preview={question.question_type}>
+    <div className="space-y-4" dir={language === "fa" ? "rtl" : language ? "ltr" : undefined}
+      lang={language} style={theme ? themeCssVars(theme) : undefined} data-question-preview={question.question_type}>
       <div id={`label-preview-${question.id}`} className="font-semibold">
         <QuestionContent
           text={question.question_text}
@@ -29,6 +32,7 @@ export default function QuestionAnswerPreview({
       </div>
       <QuestionAnswerInput
         q={question}
+        primary={language}
         value={value}
         onChange={setValue}
         inputId={`preview-${question.id}`}

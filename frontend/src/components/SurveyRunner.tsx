@@ -917,6 +917,7 @@ export function QuestionAnswerInput({
         role="group"
         aria-labelledby={`label-${identity}`}
         className={numeric ? styles.scores : q.question_type === "scale" ? styles.scale : styles.choices}
+        data-columns={numeric ? undefined : r.option_columns}
       >
         {options.map((option, index) => (
           <label

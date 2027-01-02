@@ -72,6 +72,13 @@ export default function Builder() {
 
   const [selectedSection, setSelectedSection] = useState<number>();
   const [selectedQuestion, setSelectedQuestion] = useState<number>();
+  const [liveDraft, setLiveDraft] = useState<{ id: number; changes: Partial<Question> }>();
+  const previewChanges = (id: number, changes: Partial<Question>) => {
+    setLiveDraft(current => ({
+      id,
+      changes: { ...(current?.id === id ? current.changes : {}), ...changes },
+    }));
+  };
   const history = useBuilderHistory();
   const revisionRef = useRef<number | undefined>(undefined);
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -120,6 +127,7 @@ export default function Builder() {
         return false;
       }
       revisionRef.current = current.revision;
+      setLiveDraft(undefined);
       setSurvey(current);
       setSaved(true);
       setError("");
@@ -1618,7 +1626,7 @@ export default function Builder() {
                             onDragEnd={endDrag} aria-hidden="true">⋮⋮</span>
                         );
                         return (
-                          <div key={q.id} className={styles.cardTarget + " " + marker}
+                          <div key={q.id} className={styles.cardTarget + " " + marker + (active ? " " + styles.activeCard : "")}
                             onDragOver={event => handleDragOver(event, target)}
                             onDragLeave={clearDropTarget}
                             onDrop={event => handleDrop(event, target)}>
@@ -1764,6 +1772,7 @@ export default function Builder() {
                               <AutoField
                                 label={t("studio.questionWording")}
                                 value={q.question_text}
+                                onDraft={question_text => previewChanges(q.id, { question_text })}
                                 multiline
                                 onSave={(question_text) =>
                                   questionUpdate(q, { question_text })
@@ -1829,6 +1838,13 @@ export default function Builder() {
                                 />{" "}
                                 {t("required")}
                               </label>
+                              <RuleEditor
+                                key={`${q.id}-${q.question_type}`}
+                                question={q}
+                                questions={survey.sections.flatMap(section => section.questions)}
+                                onDraft={validation_rules => previewChanges(q.id, { validation_rules })}
+                                save={validation_rules => questionUpdate(q, { validation_rules })}
+                              />
                               {QUESTION_CAPABILITIES[q.question_type]?.options && (
                                 <OptionsEditor
                                   key={`${q.id}-${q.question_type}`}
@@ -1836,19 +1852,14 @@ export default function Builder() {
                                   optionIds={q.option_ids || []}
                                   optionTranslations={q.option_translations || {}}
                                   isScale={q.question_type === "scale"}
+                                  onDraft={(options, option_ids, option_translations) =>
+                                    previewChanges(q.id, { options, option_ids, option_translations })
+                                  }
                                   save={(options, option_ids, option_translations) =>
                                     questionUpdate(q, { options, option_ids, option_translations })
                                   }
                                 />
                               )}
-                              <section className={styles.answerPreview}>
-                                <h3>{extra("answerPreview")}</h3>
-                                <QuestionAnswerPreview
-                                  theme={theme}
-                                  key={`${q.id}-${q.question_type}`}
-                                  question={q}
-                                />
-                              </section>
                               <details className={styles.richEditor}>
                                 <summary>{appT("comments.title")}</summary>
                                 <QuestionComments
@@ -1879,25 +1890,6 @@ export default function Builder() {
                               >
                                 {appT("bank.saveToBank")}
                               </button>
-                              <details className={styles.logicEditor}>
-                                <summary>
-                                  {q.question_type === "matrix"
-                                    ? t("studio.matrixSettings")
-                                    : t("logic")}
-                                </summary>
-                                <RuleEditor
-                                  key={`${q.id}-${q.question_type}`}
-                                  question={q}
-                                  questions={survey.sections.flatMap(
-                                    (s) => s.questions,
-                                  )}
-                                  save={(rules) =>
-                                    questionUpdate(q, {
-                                      validation_rules: rules,
-                                    })
-                                  }
-                                />
-                              </details>
                               <MetricSetting
                                 key={`metric-${q.id}-${q.question_type}`}
                                 question={q}
@@ -1907,6 +1899,15 @@ export default function Builder() {
                               />
                             </article>
                             )}
+                            {active && <aside className={styles.answerPreview} aria-label={extra("answerPreview")}>
+                              <h3>{extra("answerPreview")}</h3>
+                              <QuestionAnswerPreview
+                                theme={theme}
+                                language={survey.settings?.language || locale}
+                                key={`${q.id}-${q.question_type}`}
+                                question={liveDraft?.id === q.id ? { ...q, ...liveDraft.changes } : q}
+                              />
+                            </aside>}
                           </div>
                         );
                       })}
@@ -1995,12 +1996,14 @@ function OptionsEditor({
   optionIds,
   optionTranslations,
   isScale = false,
+  onDraft,
   save,
 }: {
   value: string[];
   optionIds: string[];
   optionTranslations: Record<string, Partial<Record<"fa" | "en" | "fr", string>>>;
   isScale?: boolean;
+  onDraft: (options: string[], ids: string[], translations: NonNullable<Question["option_translations"]>) => void;
   save: (options: string[], optionIds: string[], translations: Record<string, Partial<Record<"fa" | "en" | "fr", string>>>) => Promise<void>;
 }) {
   const { t } = useTranslation("survey");
@@ -2030,8 +2033,22 @@ function OptionsEditor({
         ),
       )
     : undefined;
-  const [customize, setCustomize] = useState(false);
-  const showInputs = !currentPreset || customize;
+  const dragged = useRef<string>();
+  const [marker, setMarker] = useState<{ id: string; after: boolean }>();
+  const [moved, setMoved] = useState("");
+  const moveOption = (from: number, to: number) => {
+    const ids = [...draftIdsRef.current];
+    if (from < 0 || to < 0 || to >= ids.length || from === to) return;
+    const values = [...draftRef.current];
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    values.splice(to, 0, ...values.splice(from, 1));
+    change(values, ids, translationsRef.current, true);
+    setMoved(t("studio.optionNumber", { number: to + 1 }) + " · " + values[to]);
+  };
+  const clearDrag = () => {
+    dragged.current = undefined;
+    setMarker(undefined);
+  };
   const draftRef = useRef(value);
   const draftIdsRef = useRef(draftIds);
   const translationsRef = useRef(optionTranslations);
@@ -2102,6 +2119,7 @@ function OptionsEditor({
     translationsRef.current = nextTranslations;
     setDraft(next);
     setDraftIds(nextIds);
+    onDraft(next, nextIds, nextTranslations);
     revision.current++;
     dirty.current = true;
     setFailed(false);
@@ -2120,20 +2138,16 @@ function OptionsEditor({
         <div className="mb-4">
           <label className="grid gap-2 text-sm font-semibold">
             {t("studio.likertPresets")}
-            <select value={customize ? "custom" : currentPreset?.id || "custom"} className="min-h-12"
+            <select value={currentPreset?.id || "custom"} className="min-h-12"
               onChange={event => {
                 const preset = scalePresets.find(item => item.id === event.target.value);
-                if (!preset) {
-                  setCustomize(true);
-                  return;
-                }
+                if (!preset) return;
                 if (!currentPreset && !window.confirm(t("studio.replaceCustomOptions"))) return;
                   const nextOptions = presetOptions(preset, locale);
                   const nextIds = scaleOptionIds(
                     draftRef.current, draftIdsRef.current, currentPreset?.keys,
                     nextOptions, preset.keys, () => crypto.randomUUID(),
                   );
-                  setCustomize(false);
                   const nextTranslations = Object.fromEntries(
                     preset.keys.map((key, index) => {
                       const id = nextIds[index];
@@ -2152,31 +2166,11 @@ function OptionsEditor({
               {scalePresets.map(preset => (
                 <option key={preset.id} value={preset.id}>{preset.label}</option>
               ))}
-              <option value="custom">{extra("customScale")}</option>
+              <option value="custom" disabled>{extra("customScale")}</option>
             </select>
           </label>
-          {currentPreset && (
-            <>
-              <ol className="my-3 grid list-none grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-2 p-0" aria-label={currentPreset.label}>
-                {draft.map((option, index) => (
-                  <li key={draftIds[index]} className="flex min-w-20 flex-1 flex-col items-center gap-1 rounded-xl bg-[#f7f4fa] p-2 text-center text-xs leading-5 text-[#482753]">
-                    <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-full border border-[#d9c7df] bg-white font-semibold">
-                      {(index + 1).toLocaleString(locale)}
-                    </span>
-                    <bdi>{option}</bdi>
-                  </li>
-                ))}
-              </ol>
-              <button type="button" aria-expanded={customize} onClick={() => setCustomize(!customize)}
-                className="min-h-10 rounded-lg px-2 text-sm font-semibold text-[#663877] hover:bg-[#f3ebf6]">
-                <span aria-hidden="true">{customize ? "−" : "+"}</span>{" "}{extra("customScale")}
-              </button>
-            </>
-          )}
         </div>
       )}
-      {showInputs && (
-        <>
           <details>
             <summary className="cursor-pointer font-semibold">{extra("pasteOptions")}</summary>
             <label className="mt-2 block">
@@ -2216,10 +2210,41 @@ function OptionsEditor({
             {optionError && <p role="alert">{optionError}</p>}
           </details>
           {draft.map((option, index) => (
-            <div className={styles.optionRow} key={draftIds[index]}>
+            <div key={draftIds[index]}
+              className={styles.optionRow + (marker?.id === draftIds[index] ? " " + (marker.after ? styles.optionAfter : styles.optionBefore) : "")}
+              onDragOver={event => {
+                if (!dragged.current) return;
+                event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = "move";
+                const box = event.currentTarget.getBoundingClientRect();
+                setMarker({ id: draftIds[index], after: event.clientY > box.top + box.height / 2 });
+              }}
+              onDragLeave={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMarker(undefined);
+              }}
+              onDrop={event => {
+                if (!dragged.current) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const from = draftIdsRef.current.indexOf(dragged.current);
+                const box = event.currentTarget.getBoundingClientRect();
+                const after = event.clientY > box.top + box.height / 2;
+                clearDrag();
+                moveOption(from, index + Number(after) - Number(from < index));
+              }}>
+              <span className={styles.optionGrip} draggable title={t("studio.dragHandle")} aria-hidden="true"
+                onDragStart={event => {
+                  event.stopPropagation();
+                  dragged.current = draftIds[index];
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", draftIds[index]);
+                }}
+                onDragEnd={clearDrag}>⋮⋮</span>
               <label>
                 {t("studio.optionNumber", { number: index + 1 })}
                 <input
+                  dir="auto"
                   value={option}
                   onChange={(event) => {
                     const next = [...draftRef.current];
@@ -2231,7 +2256,13 @@ function OptionsEditor({
                   }}
                 />
               </label>
-              <button
+              <button type="button" disabled={index === 0}
+                aria-label={t("moveUp") + " · " + t("studio.optionNumber", { number: index + 1 })}
+                onClick={() => moveOption(index, index - 1)}>↑</button>
+              <button type="button" disabled={index === draft.length - 1}
+                aria-label={t("moveDown") + " · " + t("studio.optionNumber", { number: index + 1 })}
+                onClick={() => moveOption(index, index + 1)}>↓</button>
+              <button type="button"
                 disabled={draft.length <= 2}
                 aria-label={t("studio.removeOption", { number: index + 1 })}
                 onClick={() =>
@@ -2272,8 +2303,7 @@ function OptionsEditor({
           >
             {t("studio.addOption")}
           </button>
-        </>
-      )}
+      <span className="sr-only" role="status">{moved}</span>
       <p role="status">
         {failed ? t("error", { message: status }) : status ? t(status) : ""}
       </p>
@@ -2369,10 +2399,12 @@ function localDateTime(value: string) {
 function RuleEditor({
   question,
   questions,
+  onDraft,
   save,
 }: {
   question: Question;
   questions: Question[];
+  onDraft: (rules: Question["validation_rules"]) => void;
   save: (rules: any) => Promise<void>;
 }) {
   const { t } = useTranslation("survey");
@@ -2425,9 +2457,11 @@ function RuleEditor({
         : [];
   const update = (key: string, value: any) => {
     const next = { ...rulesRef.current, [key]: value };
+    if (value === undefined) delete next[key as keyof typeof next];
     rulesRef.current = next;
     rulesDirty.current = true;
     setRules(next);
+    onDraft(next);
     setStatus(t("unsaved"));
   };
   const triggerOptions =
@@ -2446,8 +2480,33 @@ function RuleEditor({
               (_, i) => String(i + (rules.min ?? 1)),
             )
           : question.options || [];
+  const { locale } = useLocale();
+  const text = (fa: string, en: string, fr: string) => ({ fa, en, fr })[locale];
+  const canLayout = ["single_choice", "multiple_choice", "scale"].includes(question.question_type);
   return (
-    <div className="space-y-4 pt-3">
+    <>
+      {canLayout && rules.presentation !== "dropdown" && (
+        <div className={styles.columnPicker} role="group" aria-label={text("چیدمان گزینه‌ها", "Choice layout", "Disposition des choix")}>
+          <span>{text("چیدمان گزینه‌ها", "Choice layout", "Disposition des choix")}</span>
+          <button type="button" aria-pressed={rules.option_columns === undefined}
+            onClick={() => {
+              update("option_columns", undefined);
+              flush().catch(error => setStatus(String(error)));
+            }}>{text("خودکار", "Auto", "Auto")}</button>
+          {([1, 2] as const).map(count => (
+            <button type="button" key={count} aria-pressed={rules.option_columns === count}
+              onClick={() => {
+                update("option_columns", count);
+                flush().catch(error => setStatus(String(error)));
+              }}>
+              {count === 1 ? text("یک ستون", "One column", "Une colonne") : text("دو ستون", "Two columns", "Deux colonnes")}
+            </button>
+          ))}
+        </div>
+      )}
+      <details className={styles.logicEditor}>
+        <summary>{question.question_type === "matrix" ? t("studio.matrixSettings") : t("logic")}</summary>
+        <div className="space-y-4 pt-3">
       {question.question_type === "nps" && <p>{extra("npsFixed")}</p>}
       {QUESTION_CAPABILITIES[question.question_type]?.dropdown && (
         <label className="flex items-center gap-2">
@@ -2584,8 +2643,10 @@ function RuleEditor({
       >
         {t("saveLogic")}
       </button>
-      <p role="status">{status}</p>
-    </div>
+        </div>
+      </details>
+      {status && <p role="status">{status}</p>}
+    </>
   );
 }
 

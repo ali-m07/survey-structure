@@ -88,8 +88,8 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
       await cards.nth(2).waitFor();
       const preset = page.locator("#question-1 select").filter({ has: page.locator('option[value="agreement5"]') });
       await preset.selectOption("agreement3");
-      await page.locator("#question-1 ol li").nth(2).waitFor();
-      assert.equal(await page.locator("#question-1 ol li").count(), 3);
+      await page.locator("#question-1 [class*=optionRow]").nth(2).waitFor();
+      assert.equal(await page.locator("#question-1 [class*=optionRow]").count(), 3);
       await cards.nth(1).locator("button").click();
       await page.locator("#question-2").waitFor();
       assert.equal(await page.locator("article[id^=question-]").count(), 1);
@@ -111,7 +111,7 @@ const origin = process.env.DESK_URL || "http://127.0.0.1:3018";
         await page.waitForTimeout(650);
         await target.scrollIntoViewIfNeeded();
         const box = await target.boundingBox();
-        await cards.nth(1).locator('[draggable="true"]').dragTo(target, {
+        await cards.nth(1).locator('[class*="cardGrip"][draggable="true"]').dragTo(target, {
           targetPosition: { x: box.width / 2, y: 8 },
         });
       } else {

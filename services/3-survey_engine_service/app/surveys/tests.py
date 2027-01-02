@@ -108,6 +108,27 @@ class SurveySecurityTests(TestCase):
         self.q.refresh_from_db()
         self.publish()
         self.assertEqual(self.submit([{'question':self.q.id,'value':OTHER_PREFIX+'Custom'}]).status_code,201)
+    def test_choice_layout_roundtrip_and_validation(self):
+        self.auth()
+        for kind in ("single_choice", "multiple_choice", "scale"):
+            response = self.client.post(self.base + "questions/", {
+                "section": self.section.id, "question_text": "Layout", "question_type": kind,
+                "options": ["A", "B"], "validation_rules": {"option_columns": 2},
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            url = self.base + "questions/%s/" % response.data["id"]
+            self.assertEqual(self.client.get(url).data["validation_rules"]["option_columns"], 2)
+            for invalid in (0, 3, True, "2", None):
+                result = self.client.patch(url, {"validation_rules": {"option_columns": invalid}}, format="json")
+                self.assertEqual(result.status_code, 400)
+            result = self.client.patch(url, {"validation_rules": {"option_columns": 1}}, format="json")
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.data["validation_rules"]["option_columns"], 1)
+        result = self.client.patch(self.base + f"questions/{self.q.id}/", {
+            "validation_rules": {"option_columns": 2},
+        }, format="json")
+        self.assertEqual(result.status_code, 400)
+
     def test_malformed_settings(self):
         self.auth()
         self.assertEqual(self.client.patch(self.base+f'surveys/{self.survey.id}/',{'settings':[]},format='json').status_code,400)

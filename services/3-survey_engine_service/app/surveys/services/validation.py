@@ -68,6 +68,11 @@ def cached_questions(survey):
 from .logic import matches, path, validate_flow
 
 def validate_presentation(kind, rules):
+    if "option_columns" in rules:
+        columns = rules["option_columns"]
+        if (kind not in ("single_choice", "multiple_choice", "scale")
+                or type(columns) is not int or columns not in (1, 2)):
+            raise ValidationError({"option_columns": "Choose one or two columns for choice or scale questions."})
     if "presentation" in rules and (kind != "single_choice" or rules["presentation"] != "dropdown"):
         raise ValidationError({"presentation": "Dropdown presentation requires a single-choice question."})
 
